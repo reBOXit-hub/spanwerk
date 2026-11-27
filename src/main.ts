@@ -21,6 +21,10 @@ const game = new Phaser.Game({
     mode: Phaser.Scale.NONE,
     zoom: computeIntegerZoom(window.innerWidth, window.innerHeight),
   },
+  // Noch keine Sounds (kommen in M6). Ohne diese Zeile legt Phaser schon beim
+  // Laden einen AudioContext an, und der Browser warnt, weil noch niemand geklickt hat.
+  // In M6 erzeugt src/audio/ den AudioContext selbst beim ersten Klick.
+  audio: { noAudio: true },
   scene: [BootScene, TitleScene],
 });
 

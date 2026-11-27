@@ -6,16 +6,17 @@ Das vollständige Spielkonzept steht in `docs/GAME_DESIGN.md`. Bei Fragen zu Inh
 - Der Entwickler ist Programmier-Anfänger. **Antworte immer auf Deutsch**, erkläre kurz, was du tust, und sag dazu, wie man es testet.
 - Gearbeitet wird in kleinen Schritten nach den Meilensteinen M0–M10 (Konzept Abschnitt 21). Baue nur, was zum aktuellen Meilenstein gehört.
 - Vor größeren Änderungen erst einen Plan zeigen und auf Freigabe warten.
-- Commits nur auf Wunsch. Nichts ohne Rückfrage auf GitHub hochladen oder veröffentlichen.
+- Commits nur auf Wunsch. Nach jedem funktionierenden Schritt (Prüfungen grün) aktiv anbieten, den Stand zu committen.
+- Nichts ohne Rückfrage auf GitHub hochladen (push) oder veröffentlichen.
 
-## Design-Säulen (bei jedem Feature prüfen)
-1. **Echtes Können lernen:** Bedienung und Programmierung folgen der Logik echter dialoggeführter Drehsteuerungen (Vorbild ShopTurn).
-2. **Programmieren bleibt Chefsache:** Automation und Personal fertigen, programmieren aber nie.
-3. **Fehler sind Lehrer:** Crash, Ausschuss und Maßfehler werden immer erklärt. Die Simulation zeigt Fehler, bevor sie teuer werden.
-4. **Gemütlich statt hektisch:** Druck entsteht über Liefertermine, nie über Reaktionszeit. Im Editor steht die Zeit (einstellbar).
-5. **Alles aus Code:** keine Bild- oder Audiodateien.
+## Design-Säulen (Details: Konzept Abschnitt 2, bei jedem Feature prüfen)
+1. Echtes Können lernen: Logik echter Dialogsteuerungen (Vorbild ShopTurn).
+2. Programmieren bleibt Chefsache: Automation und Personal programmieren nie.
+3. Fehler sind Lehrer: jeder Fehler wird erklärt, die Simulation warnt vorher.
+4. Gemütlich statt hektisch: Druck über Liefertermine, nie über Reaktionszeit.
+5. Alles aus Code: keine Bild- oder Audiodateien.
 
-Vereinfachen ist erlaubt, verfälschen nicht: Das Spiel darf weniger Parameter zeigen, aber nie falsche fachliche Zusammenhänge.
+Vereinfachen ja, verfälschen nie.
 
 ## Technik
 - TypeScript (strict), Vite, Phaser 4, Vitest. Phaser wird mit `import * as Phaser from 'phaser'` eingebunden.

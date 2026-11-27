@@ -1,0 +1,843 @@
+# Spielkonzept SPANWERK – CNC-Werkstatt-Spiel
+
+Nov 27, 2026 · @Aaron
+
+## 1. Überblick
+
+SPANWERK (Arbeitstitel) ist eine gemütliche 2D-Aufbausimulation: Du lernst dialoggeführtes CNC-Programmieren und machst aus einer Garage mit einer alten Drehmaschine eine automatisierte Lohnfertigung.
+
+| Punkt | Festlegung |
+| --- | --- |
+| Arbeitstitel | SPANWERK (Alternativen: „Nullpunkt“, „Span & Spindel“) |
+| Genre | Aufbau- und Wirtschaftssimulation mit Programmier-Puzzle und Lernspiel |
+| Plattform | Browser-Spiel: lokal auf dem PC und online über GitHub Pages, später optional als Desktop-App |
+| Grafik | 2D-Pixel-Art im Stil von Stardew Valley und RollerCoaster Tycoon, komplett im Code erzeugt |
+| Zielgruppe | Azubis in der Zerspanung, Techniker- und Meisterschüler, Hobby-Zerspaner, Tycoon-Fans |
+| Sprache | Deutsch, Englisch optional später |
+| Spieldauer (Ziel) | Tutorial ca. 1 Stunde, Kampagne 20–40 Stunden, danach freies Spiel |
+
+**Pitch:** Du übernimmst die Garagenwerkstatt deines Großonkels samt alter CNC-Drehmaschine. Meister Heinz aus der Nachbarschaft bringt dir die Steuerung bei. Du programmierst jedes Teil selbst, entscheidest, welche Aufträge du annimmst, und investierst das Geld in Werkzeuge, Maschinen, Automation und Personal.
+
+**So nutzt du dieses Dokument:** Dieser Tab ist die Vorlage für Claude Code. Exportiere ihn als Markdown (Klick auf den Dokumentnamen → Export; exportiert wird nur der geöffnete Tab) und lege ihn im Projekt als `docs/GAME_DESIGN.md` ab. Alle Zahlen (Preise, Zeiten, Schnittwerte) sind Startwerte fürs Balancing. Wie du Claude Code installierst und damit arbeitest, steht im Tab Claude Code – Anleitung.
+
+## 2. Design-Säulen
+
+Fünf Regeln entscheiden bei jedem Feature, ob es ins Spiel passt.
+
+1. **Echtes Können lernen.** Programmierung und Bedienung folgen der Logik echter dialoggeführter Drehsteuerungen, angelehnt an Siemens ShopTurn. Wer das Spiel beherrscht, findet sich an der echten Maschine schneller zurecht.
+2. **Programmieren bleibt Chefsache.** Automation und Personal übernehmen das Fertigen, nie das Programmieren. Jedes neue Teil programmierst du selbst, auch im Lategame.
+3. **Fehler sind Lehrer.** Crash, Ausschuss und Maßabweichung kosten Geld, werden aber immer erklärt. Die Simulation zeigt Fehler, bevor sie teuer werden.
+4. **Gemütlich statt hektisch.** Beim Programmieren steht die Uhr still (einstellbar). Druck entsteht über Liefertermine, nie über Reaktionszeit.
+5. **Alles aus Code.** Grafik, Sound und Musik erzeugt das Spiel selbst; es braucht keine Bild- oder Audiodateien.
+
+Vereinfachen ist erlaubt, verfälschen nicht: Das Spiel zeigt manchmal weniger Parameter als eine echte Steuerung, aber nie falsche Zusammenhänge.
+
+## 3. Spielablauf
+
+Jeder Auftrag durchläuft denselben Kreislauf; das verdiente Geld fließt in bessere Ausstattung und macht den nächsten Durchlauf schneller.
+
+&#91;embedded content: Kern-Kreislauf · 10 Schritte\]
+
+Automation und Personal übernehmen nach und nach Einrichten, Fertigen und Liefern; das Programmieren bleibt immer bei dir.
+
+| Schritt | Was du tust | Was du dabei lernst |
+| --- | --- | --- |
+| 1. Auftrag prüfen | Zeichnung, Menge, Termin und Preis ansehen; annehmen oder ablehnen | Zeichnungen lesen, Machbarkeit einschätzen |
+| 2. Arbeitsvorbereitung | Werkstoff und Rohteilmaß wählen; Werkzeuge und Spannmittel wählen oder kaufen | Werkstoffkunde, Werkzeugauswahl |
+| 3. Programmieren | Arbeitsschritte im Dialog-Editor anlegen, je Aufspannung ein Programm | Zyklen, Technologiedaten |
+| 4. Simulieren | Programm in der 2D-Simulation prüfen, Kollisionen finden | Programmprüfung |
+| 5. Einrichten | Rohteil spannen, Werkzeuge einsetzen und vermessen, Nullpunkt setzen | Rüsten |
+| 6. Einfahren | Erstteil im Einzelsatz mit reduziertem Eilgang fahren | sicheres Einfahren |
+| 7. Messen & Korrigieren | Erstteil messen, Verschleißkorrektur eintragen | Messtechnik, Korrekturwerte |
+| 8. Fertigen | Restmenge fertigen: von Hand umspannen oder automatisiert | Fertigungsabläufe |
+| 9. Liefern | Teile prüfen, verpacken, ausliefern; Geld und Ruf erhalten | Qualität, Termintreue |
+| 10. Investieren | Werkzeuge, Maschinen, Automation, Personal, Halle | Kalkulation |
+
+### Zeit im Spiel
+
+- Ein Spieltag läuft von 6 bis 22 Uhr und dauert bei 1× etwa 12 Minuten Echtzeit.
+- Geschwindigkeiten: Pause, 1×, 2×, 4×. Nachts laufen nur automatisierte Maschinen weiter.
+- Im Programmier-Editor, in der Zeichnung und im Shop steht die Zeit still (Einstellung, Standard: an).
+- Bearbeitungszeiten berechnet das Spiel echt aus deinem Programm; die Spieluhr läuft nur schneller als die Echtzeit.
+
+### Ein typischer Spieltag
+
+1. Morgens liegen zwei Anfragen im Fax. Du nimmst fünf Lagerbolzen für Hof Brinkmann an und lehnst die Titanwelle ab, weil dir das Werkzeug fehlt.
+2. Du bestellst Rundstahl Ø 30 und kaufst eine Schlichtplatte mit kleinerem Eckenradius.
+3. Im Editor programmierst du Seite 1 und Seite 2, simulierst und behebst eine Kollision mit dem Futter.
+4. An der Maschine vermisst du die Werkzeuge, setzt den Nullpunkt und fährst das Erstteil im Einzelsatz ein.
+5. Das Erstteil ist 0,04 mm zu dick. Du trägst die Verschleißkorrektur ein und fertigst die restlichen vier Teile.
+6. Abends lieferst du aus, kassierst 240 € und gewinnst Ruf.
+
+## 4. Story & Tutorial
+
+Das Tutorial ist der erste Spieltag in der Garage: Meister Heinz führt dich in sechs Lektionen von der ersten Achsbewegung bis zum ersten bezahlten Auftrag.
+
+### Startsituation
+
+- Du erbst die Garagenwerkstatt deines Großonkels: eine CNC-Drehmaschine von 1994, Werkbank, Regal, Bandsäge, Faxgerät und 2.000 € Startkapital.
+- Meister Heinz, pensionierter Zerspanungsmeister von nebenan, ist Mentor und Erklärer. Er hat für jede Lage einen Spruch („Früher haben wir das mit der Feile gemacht.“).
+- Startwerkzeuge: HSS-Spiralbohrer Ø 6, 8 und 10 mm, ein Schrupp-Drehmeißel und ein Schlicht-Drehmeißel, beide mit Wendeschneidplatte (WSP).
+
+### Tutorial-Lektionen
+
+| Lektion | Bauteil | Lernziel | Neu freigeschaltet |
+| --- | --- | --- | --- |
+| T1 Erster Span | Probestück | Maschine einschalten, Referenzpunkt anfahren, Achsen mit JOG und Handrad bewegen, Planfläche von Hand andrehen, Not-Aus | Betriebsart JOG, Handrad |
+| T2 Anschlagbolzen | Ø 20 × 30 mm, nur Seite 1 | Programmkopf mit Rohteil, erster Zyklus „Abspanen“, Simulation | Programm-Editor, Simulation |
+| T3 Distanzbolzen | Ø 20 × 40 mm, Fasen beidseitig | zwei Aufspannungen, von Hand umspannen, auf Länge planen | Programm für Seite 2 |
+| T4 Distanzhülse | Ø 25 × 20 mm, Bohrung Ø 10 | Zentrieren und Bohren in der Drehmitte; erster Einkauf im Shop: Zentrierbohrer | Werkzeugshop, Bohrzyklen |
+| T5 Stufenbolzen | drei Durchmesser, Radius R2, Ø 16 h9 | Kontur im Konturrechner zeichnen, schruppen und schlichten, Werkzeug vermessen | Konturdrehen, Werkzeug messen |
+| T6 Erstteilprüfung | Stufenbolzen aus T5 | mit dem Messschieber messen, Verschleißkorrektur eintragen, Teil freigeben | Messplatz, Korrekturen |
+
+- Jede Lektion: kurze Erklärung (höchstens drei Sprechblasen), selbst ausführen, Nachbesprechung mit Heinz.
+- Wer länger als 60 Sekunden festhängt, bekommt im Lernmodus einen Tipp.
+- Abschluss: Heinz überreicht den „Spanführerschein“. Danach kommt der erste echte Auftrag: zwei Lagerbuchsen für Hof Brinkmann.
+
+## 5. Aufträge & Kunden
+
+Aufträge sind die Haupteinnahmequelle; ob sich einer lohnt, entscheidest du anhand der Auftragskarte, bevor du zusagst.
+
+### Die Auftragskarte
+
+| Feld | Beispiel |
+| --- | --- |
+| Kunde | Hof Brinkmann (Landwirtschaft) |
+| Teil und Zeichnungsnummer | Lagerbolzen, HB-0042 |
+| Werkstoff | C45, vorgegeben (manchmal „nach Wahl“) |
+| Stückzahl | 5 |
+| Liefertermin | Spieltag 6, 18:00 Uhr |
+| Preis | 48 € pro Stück, Eilzuschlag +30 % bei Lieferung vor Tag 5 |
+| Anforderungen | Ø 25 h7, Ra 1,6, sonst Allgemeintoleranz ISO 2768-m |
+| Vertragsstrafe | −20 % bei Verspätung |
+| Machbarkeit (nur Lernmodus) | „Dir fehlt ein Stechdrehmeißel.“ |
+
+### Entscheidungen
+
+- **Annehmen:** Der Auftrag landet im Auftragsbuch; Material kannst du sofort bestellen.
+- **Ablehnen:** keine Strafe. Wer einen Kunden oft ablehnt, bekommt von ihm seltener Anfragen.
+- **Nachverhandeln** (ab Ruf 2): Preis oder Termin ändern; der Erfolg hängt von Ruf und Kundenbeziehung ab.
+- **Angebot schreiben** (ab Kapitel 3): Bei Anfragen kalkulierst du den Preis selbst und trittst gegen andere Betriebe an.
+- **Zu spät oder fehlerhaft geliefert:** Vertragsstrafe, Reklamation, Ruf sinkt deutlich.
+
+Die Auftragsquellen wachsen mit: Faxgerät in der Garage, E-Mail am Büro-PC ab der kleinen Halle, Telefon für Eilaufträge, Messe-Events für neue Kunden und Rahmenverträge mit wiederkehrenden Lieferungen.
+
+### Kunden (alle Namen fiktiv)
+
+| Kunde | Branche | Typische Teile | Anforderungen | Freischaltung |
+| --- | --- | --- | --- | --- |
+| Hof Brinkmann | Landwirtschaft | Bolzen, Buchsen, Ersatzteile | grobe Toleranzen, 1–5 Stück | Start |
+| Radladen Kettenblatt | Fahrradwerkstatt | Distanzhülsen, Achsen aus Alu | mittlere Toleranzen, schöne Oberfläche | Ruf 1 |
+| Modellbahnclub Spur 1 | Hobby | kleine Messingteile | kleine Durchmesser, saubere Kanten | Ruf 1 |
+| Druckwerk Hydraulik | Hydraulik | Anschlussnippel, Gewindeteile | Dichtflächen Ra 0,8, 100–1.000 Stück | Ruf 3, Gewindedrehen |
+| Armaturen Wasserlein | Sanitär | Messing-Drehteile | 5.000+ Stück, Stangenlader nötig | Ruf 4 |
+| Medivia Implantate | Medizintechnik | Teile aus Titan und Edelstahl | enge Toleranzen, Prüfprotokoll, ISO 13485 | Ruf 5, Zertifikat |
+| Skyline Aerotech | Luftfahrt | Präzisionsbuchsen | EN 9100, Erstmusterprüfbericht | Ruf 6, Zertifikat |
+| Formula-Student-Team | Hochschule | Einzelteile mit kniffliger Geometrie | knappe Termine, Ruf-Bonus | Event |
+
+### Stückzahlen und Wiederholaufträge
+
+- Die Mengen wachsen mit dem Fortschritt: Einzelteil (1–5), Kleinserie (10–50), Mittelserie (100–1.000), Großserie (5.000+), Rahmenvertrag (z. B. 500 Stück pro Monat über 6 Monate).
+- Bestellt ein Kunde ein Teil erneut, nutzt du dein gespeichertes Programm aus der Programmbibliothek. Mitarbeiter dürfen freigegebene Programme fahren, aber keine neuen schreiben.
+
+## 6. Zeichnungen & Bauteile
+
+Jedes Teil kommt als technische Zeichnung, die das Spiel aus Bauteildaten erzeugt; dieselben Daten prüfen am Ende, ob dein gefertigtes Teil passt.
+
+### Zeichnungsansicht
+
+- **Darstellung:** Seitenansicht mit Halbschnitt im Papier- oder Blaupausen-Look, Schriftfeld mit Kunde, Zeichnungsnummer, Werkstoff, Maßstab und Allgemeintoleranz.
+- **Inhalte:** Durchmesser- und Längenmaße, Passungen (z. B. Ø 20 h7), Plus-minus-Toleranzen, Oberflächenangaben (Ra 3,2 / 1,6 / 0,8), Fasen, Radien, Gewinde (M10, M16 × 1,5), Freistiche (DIN 509 Form E und F, DIN 76).
+- **Bedienung:** zoomen, verschieben, Maße anklicken. Im Lernmodus erklärt ein Klick das Symbol, etwa: „Ø 20 h7 heißt hier 19,979 bis 20,000 mm.“
+- Die Zeichnung bleibt als verschiebbares Fenster neben dem Programm-Editor offen.
+
+### Bauteildaten (Vorgabe für die Umsetzung)
+
+- **Außenkontur:** Liste von Konturelementen (Gerade, Kreisbogen) mit Fasen und Radien an den Übergängen, Start am Werkstück-Nullpunkt.
+- **Innenkontur:** Bohrungen und Innendrehkonturen.
+- **Merkmale:** Einstiche, Freistiche, Gewinde; später Fräsmerkmale wie Schlüsselflächen, Querbohrungen und Nuten.
+- **Prüfmerkmale:** Jedes tolerierte Maß ist ein eigenes Prüfmerkmal mit Sollwert, oberem und unterem Abmaß und empfohlenem Messmittel.
+- **Metadaten:** Werkstoff, Stückzahlbereich, Schwierigkeit 1–10, benötigte Zyklen und Werkzeuge.
+
+### Woher die Teile kommen
+
+- **Handgemachte Teile** für Tutorial, Story-Aufträge und besondere Kunden.
+- **Teilegenerator** für Zufallsaufträge: Er setzt fertigbare Teile aus Bausteinen zusammen (Zylinder, Absatz, Fase, Radius, Einstich, Gewinde, Bohrung), passend zur Schwierigkeit und zu deinen freigeschalteten Werkzeugen.
+- **Teile als Datendateien (JSON):** So kannst du später eigene Teile ergänzen (Modding).
+
+### Beispielteile nach Schwierigkeit
+
+| Teil | Merkmale | Schwierigkeit |
+| --- | --- | --- |
+| Distanzbolzen | Zylinder, Fasen | 1 |
+| Distanzhülse | Bohrung in der Drehmitte | 2 |
+| Stufenbolzen | drei Absätze, Radius, h9 | 3 |
+| Lagerbolzen | h7, Ra 1,6, Einstich für Sicherungsring | 4 |
+| Gewindebolzen | M16 × 1,5, Gewindefreistich | 5 |
+| Hydraulik-Nippel | Innen- und Außengewinde, Dichtkegel, Sechskant (gefräst) | 7 |
+| Implantat-Buchse | Titan, ±0,01 mm, Prüfprotokoll | 9 |
+
+## 7. Werkstoffe & Rohteile
+
+Den Werkstoff gibt meist die Zeichnung vor; das Rohteilmaß wählst du selbst, und zu knapp oder zu großzügig kostet Geld.
+
+| Werkstoff | Bezeichnung (Werkstoff-Nr.) | Zerspanbarkeit | vc Hartmetall in m/min | vc HSS in m/min | Besonderheit im Spiel |
+| --- | --- | --- | --- | --- | --- |
+| Automatenstahl | 11SMnPb30 (1.0718) | sehr gut | 200–300 | 40–60 | Tutorial-Material, kurze Späne |
+| Baustahl | S235JR (1.0038) | gut | 180–260 | 30–40 | günstig, neigt zu Fließspänen |
+| Vergütungsstahl | C45 (1.0503) | mittel | 150–220 | 20–30 | häufigster Kundenwerkstoff |
+| Vergütungsstahl | 42CrMo4 (1.7225) | mittel bis schwer | 120–180 | 15–20 | höherer Werkzeugverschleiß |
+| Edelstahl | X5CrNi18-10 (1.4301) | schwer | 120–180 | 10–15 | verfestigt sich, lange Späne |
+| Automaten-Aluminium | EN AW-2007 | sehr gut | 300–800 | 60–120 | Aufbauschneide bei zu kleiner vc |
+| Aluminium | EN AW-6082 | gut | 300–600 | 60–100 | weich, Gratbildung |
+| Messing | CuZn39Pb3 (CW614N) | sehr gut | 200–400 | 50–100 | Serienliebling, Späne bringen Geld |
+| Kunststoff | POM-C | gut | 200–400 | 100–150 | Wärme, Grat, Maß ändert sich |
+| Titan | Ti6Al4V (3.7165) | sehr schwer | 40–80 | nicht geeignet | teuer, nur mit Kühlung, Endgame |
+
+Die Schnittwerte sind Spiel-Richtwerte zum Balancing, angelehnt an übliche Herstellerangaben; sie sind keine Freigabe für echte Maschinen.
+
+### Rohteil wählen
+
+- **Formen:** Rundmaterial als 3-m-Stange oder Zuschnitt, Rohr, später Sechskant.
+- **Lagerdurchmesser:** 10, 12, 16, 20, 25, 30, 32, 36, 40, 45, 50, 60, 70, 80, 100 mm.
+- **Faustregel (Lernmodus):** Rohteil-Ø = größter Fertig-Ø + 2 bis 5 mm; Länge = Fertiglänge + 2 × Planaufmaß (je ca. 1 mm).
+- **Zu klein:** Die Simulation meldet „Rohteil zu klein“, das Teil ist nicht fertigbar.
+- **Zu groß:** mehr Materialkosten, längere Bearbeitung, mehr Verschleiß.
+- **Falscher Werkstoff:** Der Kunde reklamiert, das Teil ist Ausschuss.
+
+### Material einkaufen
+
+Der Händler „Stahlkontor Eisenmann“ (fiktiv) rechnet nach Gewicht ab, und das Spiel rechnet dir das Gewicht vor:
+
+```latex
+m = \frac{\pi}{4} \cdot d^2 \cdot L \cdot \rho
+```
+
+Beispiel: Rundstahl Ø 30 mm wiegt bei ρ = 7,85 g/cm³ etwa 5,55 kg pro Meter.
+
+- Lieferung sofort (+40 %), am nächsten Morgen (Normalpreis) oder als Großmenge (−15 %, 3 Tage).
+- Die Bandsäge schneidet Stangen auf Länge; das kostet Zeit und 2 mm Schnittverlust je Schnitt.
+- Das Stangenregal hat begrenzten Platz.
+- Späne sammelst du im Container und verkaufst sie als Schrott; Messingspäne bringen am meisten.
+
+## 8. Werkzeuge & Werkzeugshop
+
+Werkzeuge sind dein wichtigstes Kapital: Ohne passendes Werkzeug ist ein Merkmal nicht fertigbar, und jede Schneide verschleißt mit jeder Schnittminute.
+
+### Startwerkzeuge
+
+| Werkzeug | Ausführung | Einsatz |
+| --- | --- | --- |
+| Schrupp-Drehmeißel außen | WSP 80° rhombisch, Eckenradius 0,8 mm | Plandrehen, Längsdrehen schruppen |
+| Schlicht-Drehmeißel außen | WSP 35° rhombisch, Eckenradius 0,4 mm | Schlichten, Konturen mit Freiwinkel |
+| HSS-Spiralbohrer | Ø 6, 8 und 10 mm | Bohren in der Drehmitte |
+
+### Sortiment im Shop
+
+| Kategorie | Beispiele | Freischaltung |
+| --- | --- | --- |
+| Drehen außen | weitere Plattenformen (55°, 80°, rund), Eckenradien 0,2–1,2 mm | Start |
+| Drehen innen | Bohrstangen zum Innendrehen | Kapitel 1 |
+| Stechen und Abstechen | Stechdrehmeißel 3 mm, Abstechschwert | Kapitel 1 und 3 |
+| Gewinde | Gewindedrehmeißel außen und innen, Gewindebohrer | Kapitel 1 und 2 |
+| Bohren | Zentrierbohrer, HSS-Bohrer, Hartmetallbohrer mit Innenkühlung, Reibahle | Start bis Kapitel 3 |
+| Angetriebene Werkzeuge | Schaftfräser, Bohrer axial und radial, Gravierstichel | Kapitel 4 |
+| Messmittel | siehe Abschnitt 11 | Start bis Kapitel 5 |
+| Spannmittel | harte und weiche Backen, Spannzangen, Reitstockspitze | Start bis Kapitel 3 |
+
+Händler und Marken im Shop sind fiktiv; Sonderangebote und ein Gebrauchtmarkt sorgen für Abwechslung.
+
+### Werkzeugeigenschaften
+
+- **Schneidstoff:** HSS, Hartmetall unbeschichtet oder beschichtet, Cermet, später CBN und PKD.
+- **Plattenform und Eckenradius:** bestimmen, welche Konturen erreichbar sind und wie glatt die Oberfläche wird.
+- **Spanformer F / M / R** (Schlichten, Mittel, Schruppen): entscheidet, ob Späne brechen.
+- **Einsatzbereich:** maximale Schnitttiefe, Vorschubbereich, Einstellwinkel, Schneidenlage.
+- **Standzeit** in Schnittminuten und Zahl der nutzbaren Ecken je Platte (z. B. 2 oder 4).
+- **Kosten:** Halter einmalig, Platten als Verbrauchsmaterial.
+
+### Verschleiß
+
+Die Standzeit sinkt stark mit steigender Schnittgeschwindigkeit. Das Spiel nutzt dafür die vereinfachte Taylor-Gleichung:
+
+```latex
+T = \left( \frac{C}{v_c} \right)^{1/n}
+```
+
+T ist die Standzeit in Minuten, vc die Schnittgeschwindigkeit in m/min; C und n hängen von Werkstoff und Schneidstoff ab (Hartmetall etwa n = 0,25). Mit n = 0,25 halbieren 20 % mehr vc ungefähr die Standzeit.
+
+- Mit dem Verschleiß wandert das Maß (Außendurchmesser werden dicker), die Oberfläche wird rauer, das Schnittgeräusch ändert sich.
+- Bei 100 % bricht die Schneide: Ausschuss, im schlimmsten Fall ein kleiner Crash.
+- Gegenmittel: Ecke drehen, Platte wechseln, Verschleißkorrektur eintragen, später Schwesterwerkzeuge.
+
+## 9. Maschinen
+
+Du startest mit einer alten 2-Achs-Drehmaschine und arbeitest dich bis zur Doppelspindel-Maschine hoch; ein Fräszentrum folgt als Erweiterung.
+
+| Maschine (fiktiv) | Ausstattung | Max. Ø × Drehlänge | Drehzahl | Spindelleistung | Revolver | Preis (Startwert) | Ab |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Bauer DL 180 (Bj. 1994) | X/Z, Handspannfutter, Tür von Hand, kein Späneförderer | 180 × 300 mm | 3.000 1/min | 7,5 kW | 8 Plätze | geerbt | Start |
+| Kraft TC 250 (gebraucht) | X/Z, Hydraulikfutter, Späneförderer, Schnittstelle für Stangenlader | 250 × 500 mm | 4.500 1/min | 15 kW | 12 Plätze | 38.000 € | Kapitel 2 |
+| Kraft TC 250 M | dazu angetriebene Werkzeuge und C-Achse | 250 × 500 mm | 4.500 1/min | 15 kW | 12 Plätze | 95.000 € | Kapitel 4 |
+| Kraft TC 250 MY | dazu Y-Achse für außermittiges Fräsen | 250 × 500 mm | 4.500 1/min | 15 kW | 12 Plätze | 140.000 € | Kapitel 4 |
+| Duplex TT 65 | Haupt- und Gegenspindel, Y-Achse, Komplettbearbeitung | 200 × 400 mm | 5.000 1/min | 2 × 18 kW | 2 × 12 Plätze | 280.000 € | Ende Kapitel 4 |
+| Kraft VMC 600 (Erweiterung) | 3-Achs-Fräszentrum mit eigener Dialogsteuerung fürs Fräsen | Verfahrweg 600 × 400 × 400 mm | 10.000 1/min | 15 kW | 24er-Magazin | 120.000 € | später |
+
+### Maschinenwerte im Spiel
+
+Die Spindelleistung begrenzt, wie viel du auf einmal zerspanen kannst; wird sie überschritten, rattert die Maschine oder die Spindel bleibt stehen.
+
+```latex
+P_c = \frac{a_p \cdot f \cdot v_c \cdot k_c}{60\,000}
+```
+
+Pc ist die Schnittleistung in kW, ap die Schnitttiefe in mm, f der Vorschub in mm/U, vc die Schnittgeschwindigkeit in m/min und kc die spezifische Schnittkraft in N/mm². Beispiel C45 mit ap = 3 mm, f = 0,3 mm/U, vc = 180 m/min und kc ≈ 2.000 N/mm²: Pc ≈ 5,4 kW, für die alte DL 180 schon nah am Limit.
+
+- **Genauigkeit:** Alte Maschinen streuen stärker und wandern beim Warmlaufen (Wärmegang); neue halten engere Toleranzen.
+- **Nebenzeiten:** Eilgang, Werkzeugwechsel und Spannen bestimmen, wie viel Zeit ohne Span vergeht.
+- **Zustand 0–100 %:** sinkt mit Betriebsstunden und Crashs; Wartung (Öl, Filter, Schmierung) hält ihn hoch; unter 30 % drohen Ausfälle.
+- **Revolver:** Jedes Werkzeug braucht einen Platz; lange Bohrer und Bohrstangen können mit dem Futter kollidieren.
+- **Aufstellung:** Platzbedarf in Kacheln, Stromanschluss und Druckluft sind Bauvoraussetzung.
+- **Gebrauchtmarkt:** günstiger, aber mit unbekanntem Zustand; ein Probelauf vor dem Kauf deckt Mängel auf.
+
+## 10. Die CNC-Steuerung „DIALOG-T“
+
+Die fiktive Steuerung DIALOG-T (Arbeitsname) ist an Siemens ShopTurn angelehnt: Du programmierst mit ausfüllbaren Masken statt mit G-Code, und jeder Arbeitsschritt erscheint als Zeile im Arbeitsplan.
+
+### 10.1 Bildschirm und Bedienfeld
+
+- **Bildschirm:** Statuszeile (Betriebsart, Programm, Alarme), Arbeitsbereich (Arbeitsplan, Masken, Simulation), Softkeys unten (horizontal) und rechts (vertikal).
+- **Maschinensteuertafel:** Betriebsarten JOG, MDA, AUTO und REF; NC-Start (grün), NC-Stopp (rot), Reset, Einzelsatz; Drehschalter für Vorschub-Override (0–120 %) und Spindel-Override (50–120 %); Eilgang-Override; Spindel, Kühlmittel, Tür; Not-Aus.
+- **Handrad:** elektronisch, mit Schrittweiten 0,001 / 0,01 / 0,1 mm.
+- **Bedienbereiche:** Maschine, Parameter (Werkzeugliste, Verschleiß, Nullpunkte), Programm, Programm-Manager, Diagnose.
+- **Werkzeugliste:** Platz, Typ, Name, Schneide D, Länge X und Z, Radius, Schneidenlage, Plattenwinkel, Verschleiß ΔX und ΔZ.
+- **Hilfebild:** Jede Eingabemaske zeigt eine Skizze, die den gerade gewählten Parameter markiert.
+- **Eingabe:** Maus und Tastatur; Dezimalpunkt und Dezimalkomma werden beide angenommen.
+
+### 10.2 Programmaufbau
+
+Ein Programm ist ein Arbeitsplan aus Arbeitsschritten; eine Kontur und ihr Abspan-Schritt werden mit einer Klammer verkettet angezeigt. Je Aufspannung gibt es ein eigenes Programm (z. B. HB0042\_S1 und HB0042\_S2), mit Gegenspindel später ein gemeinsames.
+
+Der erste Schritt ist immer der Programmkopf:
+
+| Parameter | Bedeutung |
+| --- | --- |
+| Maßeinheit | mm |
+| Nullpunktverschiebung | z. B. G54 |
+| Rohteil | Zylinder, Rohr oder Mehrkant |
+| XA, XI | Außen- und Innendurchmesser des Rohteils |
+| ZA, ZI | Aufmaß an der Planseite und Rohteilende |
+| ZB | Bearbeitungsgrenze vor dem Futter |
+| Rückzug | einfach, erweitert oder alle, mit den Rückzugsebenen XRA und ZRA |
+| XT, ZT | Werkzeugwechselpunkt |
+| SC | Sicherheitsabstand |
+| S1 | Drehzahlgrenze für konstante Schnittgeschwindigkeit |
+
+Das Programmende kann „Wiederholen“ auslösen; damit läuft im Stangenbetrieb Teil für Teil durch.
+
+### 10.3 Arbeitsschritte (Zyklen)
+
+| Menü | Arbeitsschritt | Wofür | Wichtige Parameter | Ab |
+| --- | --- | --- | --- | --- |
+| Gerade/Kreis | Werkzeug, Gerade, Kreis | einzelne Bewegungen, Anfahren | T, D, F, V oder S, X, Z, Eilgang | T2 |
+| Drehen | Abspanen | Absätze plan oder längs schruppen und schlichten | Bearbeitung, Lage, X0, Z0, X1, Z1, D, UX, UZ | T2 |
+| Drehen | Einstich | Nuten, etwa für Sicherungsringe | Breite, Tiefe, Fasen/Radien, D, UX, UZ, Anzahl N, Abstand DP | Kapitel 1 |
+| Drehen | Freistich | Form E und F, Gewindefreistich DIN 76 | Form, Größe | Kapitel 1 |
+| Drehen | Gewinde | Längs-, Kegel- und Plangewinde | Steigung P, Gewindetiefe, Zahl der Schnitte, Zustellart, Leerschnitte | Kapitel 1 |
+| Drehen | Abstich | Teil von der Stange trennen | Durchmesser, Fase, Drehzahlgrenze | Kapitel 3 |
+| Konturdrehen | Neue Kontur | Kontur im Konturrechner aus Geraden, Bögen, Fasen und Radien | Startpunkt, Elemente, Übergänge | T5 |
+| Konturdrehen | Abspanen, Abspanen Rest | Kontur schruppen und schlichten, Restmaterial mit zweitem Werkzeug | D, UX, UZ, Bearbeitungsrichtung | T5 und Kapitel 2 |
+| Konturdrehen | Stechen, Stechdrehen | tiefe Konturen und steile Flanken | Stechbreite, Zustellung | Kapitel 2 |
+| Bohren | Zentrieren, Bohren mittig, Tieflochbohren, Reiben, Gewinde mittig | Bohrungen in der Drehachse | Durchmesser, Tiefe, Spanbruch, Steigung | T4 bis Kapitel 2 |
+| Fräsen | Tasche, Zapfen, Mehrkant, Nut, Gravur, Konturfräsen | Fräsen mit angetriebenen Werkzeugen | Lage, Maße, Zustellung, Gleich- oder Gegenlauf | Kapitel 4 |
+| Div. | Unterprogramm, Wiederholen, Gegenspindel, Stangenvorschub | Ablauf und Automation | je Funktion | Kapitel 3 und 4 |
+
+Namen und Parameter orientieren sich an Lehrunterlagen zu ShopTurn ([Siemens SCE: ShopTurn-Grundlagen](https://www.automation.siemens.com/sce-static/learning-training-documents/additional/cnc/sce-700-020-cnc-shopturn-basics-r1508-de.pdf), [Siemens: Stechen und Stechdrehen](https://static.dc.siemens.com/cnc4you/tips-n-tricks/SINUMERIK-live/sinumerik-live-stechdrehen-laengsdrehen-cnc4you-de.pdf), [Nachwuchsstiftung: ShopTurn-Handbuch, Leseprobe](https://shop.nachwuchsstiftung-maschinenbau.de/media/pdf/65/17/25/978_3_942817_63_9_SIN_Operate_ShopTurn_Hand_Lese.pdf)). Ohne angetriebene Werkzeuge bohrt die Startmaschine nur in der Drehmitte; außermittige Bohrungen brauchen C-Achse und angetriebene Werkzeuge.
+
+### 10.4 Technologie und Lernmechaniken
+
+Die Technologiedaten entscheiden über Zeit, Verschleiß und Qualität; das Spiel rechnet mit echten Formeln und zeigt die Folgen sofort.
+
+Drehzahl aus der Schnittgeschwindigkeit:
+
+```latex
+n = \frac{v_c \cdot 1000}{\pi \cdot d}
+```
+
+Bei vc = 200 m/min an Ø 20 mm ergibt das etwa 3.183 1/min. Beim Plandrehen zur Mitte wächst n immer weiter; deshalb braucht konstante Schnittgeschwindigkeit eine Drehzahlgrenze (S1).
+
+Theoretische Rautiefe:
+
+```latex
+R_t \approx \frac{f^2}{8 \cdot r_\varepsilon} \cdot 1000
+```
+
+Rt in µm, f in mm/U, rε (Eckenradius) in mm. Mit f = 0,1 mm/U und rε = 0,4 mm ergibt das etwa 3,1 µm; doppelter Vorschub vervierfacht die Rautiefe.
+
+Hauptzeit je Schnitt:
+
+```latex
+t_h = \frac{L}{n \cdot f}
+```
+
+th in min, L Vorschubweg in mm. Mit L = 50 mm, n = 2.000 1/min und f = 0,25 mm/U dauert ein Schnitt 0,1 min, also 6 s.
+
+Folgen im Spiel:
+
+- **Spanform:** Falscher Spanformer oder zu kleiner Vorschub erzeugt Wirrspäne, die sich ums Teil wickeln; du musst sie von Hand entfernen, sonst gibt es Kratzer.
+- **Rattern:** Zu große Auskraglänge oder Schnitttiefe hinterlässt sicht- und hörbare Ratterspuren; die Oberfläche fällt durch.
+- **Schneidenradiuskorrektur:** Ohne Korrektur werden Fasen und Radien verzerrt; die Messung zeigt die Abweichung.
+- **Aufbauschneide:** Zu kleine Schnittgeschwindigkeit in Alu und Stahl verschlechtert die Oberfläche.
+- **Kühlschmierstoff:** wirkt auf Standzeit, Oberfläche und Spänefarbe; Titan ohne Kühlung zerstört die Schneide.
+- **Durchmesserprogrammierung:** X-Werte sind Durchmesser; der Radius-Denkfehler ist der Klassiker im Tutorial.
+
+### 10.5 G-Code-Ansicht (optional)
+
+- Ein Schalter zeigt den Arbeitsplan als vereinfachten DIN/ISO-Code (G0, G1, G2/G3, G95/G96, M3/M4).
+- Für Profis später: kleine G-Code-Rätsel und ein freier DIN-Editor als Herausforderung.
+
+## 11. Einrichten, Einfahren & Messen
+
+Vor jedem neuen Teil richtest du die Maschine ein; ein sauber eingefahrenes und gemessenes Erstteil entscheidet, ob die Serie gelingt.
+
+### Einrichtablauf
+
+1. Maschine einschalten, Referenzpunkt anfahren (nur alte Maschinen; neue haben Absolutwertgeber).
+2. Spannmittel wählen: harte Backen fürs Rohteil, weiche Backen für die zweite Aufspannung (müssen erst ausgedreht werden), Spannzange für kleine Durchmesser. Spanndruck einstellen: Zu niedrig, und das Teil rutscht oder fliegt heraus; zu hoch, und dünne Rohre werden unrund.
+3. Rohteil spannen und die Ausspannlänge per Ziehen festlegen. Faustregel ohne Reitstock: höchstens 3 × Durchmesser.
+4. Werkzeuge in den Revolver setzen und in der Werkzeugliste anlegen.
+5. Werkzeuge vermessen: per Handrad ankratzen (Funken und Ton als Rückmeldung) und den gemessenen Durchmesser eintragen; später automatisch mit dem Messarm.
+6. Werkstück-Nullpunkt setzen: Planfläche ankratzen oder andrehen und Z0 übernehmen.
+7. Programm wählen und simulieren.
+8. Einfahren: AUTO, Einzelsatz an, Eilgang-Override 25 %, Vorschub-Override reduziert; nach jedem Satz den Restweg prüfen und mit NC-Start weiter.
+9. Erstteil messen und korrigieren.
+10. Serie freigeben.
+
+### Messen & Qualität
+
+| Messmittel | Auflösung | Geeignet für | Preis (Startwert) |
+| --- | --- | --- | --- |
+| Messschieber | 0,02 mm (digital 0,01 mm) | Allgemeintoleranzen, ±0,1 mm | Start |
+| Bügelmessschraube 0–25 und 25–50 mm | 0,01 mm (fein 0,001 mm) | Passungen IT7 bis IT9 | 90 € |
+| Innenmessschraube | 0,01 mm | Bohrungen bis H7 | 250 € |
+| Grenzlehrdorn, Grenzrachenlehre | Gut/Ausschuss | schnelle Serienprüfung | 60 € je Maß |
+| Gewindelehrdorn, Gewindelehrring | Gut/Ausschuss | Gewinde | 80 € |
+| Rauheitsmessgerät | Ra/Rz | Oberflächen | 1.800 € |
+| Koordinatenmessmaschine | 0,001 mm | Prüfprotokolle, Zertifikate | 60.000 € |
+
+- **Messen als Minispiel:** Messmittel ansetzen, Skala ablesen; im Lernmodus mit Nonius-Training, sonst digital.
+- **Messunsicherheit:** Das Messmittel muss deutlich genauer sein als die Toleranz (Faustregel: höchstens ein Zehntel davon). Wer eine h7-Passung mit dem Messschieber prüft, trifft Fehlentscheidungen.
+- **Prüfprotokoll:** Ist-Werte je Prüfmerkmal mit Ampel.
+- **Übermaß** lässt sich nacharbeiten (Schlichtschnitt wiederholen), **Untermaß** ist Ausschuss.
+- **Serie:** Prüfplan (jedes n-te Teil), später eine Regelkarte, die den Maßverlauf durch Werkzeugverschleiß zeigt.
+
+**Verschleißkorrektur, Beispiel:** Soll Ø 20 h7 (19,979–20,000 mm), gemessen Ø 20,040 mm. Ziel ist die Toleranzmitte 19,990 mm, also trägst du ΔX = −0,05 mm (Durchmesserwert) ein.
+
+### Crash & Fehler
+
+| Fehler | Typische Ursache | Folge (Startwerte) |
+| --- | --- | --- |
+| Eilgang ins Material | falscher Nullpunkt, falsche Werkzeuglänge, Startpunkt im Rohteil | Werkzeugbruch, Revolver verstellt, 1–3 Tage Reparatur |
+| Kollision mit dem Futter | ZB zu knapp, Ausspannlänge zu kurz | schwerer Schaden an Futter und Revolver |
+| Werkzeugbruch | zu viel Schnitttiefe oder Vorschub, verschlissene Schneide | Werkzeug verloren, Teil Ausschuss |
+| Teil fliegt aus dem Futter | Spanndruck zu niedrig, Spannlänge zu kurz | Schaden an der Tür, Sicherheitswarnung |
+| Spindel überlastet | Schnittleistung über Maschinenleistung | Stillstand, Rattern |
+|  |  |  |
+
+- Die Simulation färbt Kollisionen rot und listet Warnungen, bevor du startest.
+- Beim Einfahren kannst du jederzeit NC-Stopp drücken; ein knapp verhinderter Crash bringt einen Lernerfolg statt einer Strafe.
+- Nach einem Crash zeigt Meister Heinz den Satz, der ihn ausgelöst hat, und erklärt den Fehler.
+- Im Lernmodus machen drei „Zeitreisen“ pro Kapitel einen Crash rückgängig.
+
+## 12. Serienfertigung & Automatisierung
+
+Anfangs stehst du bei jedem Teil an der Maschine; mit Automation, Personal und weiteren Maschinen läuft die Fertigung zunehmend ohne dich, das Programmieren aber nie.
+
+### Von Hand fertigen (Start)
+
+- Pro Teil: Rohteil spannen, NC-Start, warten, Tür öffnen, Teil entnehmen, auf weiche Backen umspannen, Seite 2 starten, entnehmen, entgraten, ablegen.
+- Deine Spielfigur läuft dafür zur Maschine; Umspannen ist ein kurzes Timing-Minispiel (im Komfortmodus abschaltbar).
+- Jede Maschine hat eine Signalleuchte: Grün = läuft, Gelb = wartet auf dich, Rot = Störung.
+- Die Statistik stellt Maschinenzeit und Bedienzeit gegenüber; so siehst du, wann sich Automation lohnt.
+
+### Automation
+
+| Ausbau | Wirkung | Voraussetzung | Preis (Startwert) |
+| --- | --- | --- | --- |
+| Späneförderer | Späne musst du nicht mehr von Hand entfernen | Maschine ab TC 250 | 6.000 € |
+| Teilefänger | fängt abgestochene Teile auf | Abstich | 3.000 € |
+| Stangenlader | schiebt Stangen automatisch nach, Seite 1 läuft mannlos | Stangenschnittstelle, Spannzange | 25.000 € |
+| Werkzeugmessarm | vermisst Werkzeuge per Knopfdruck | Maschine ab TC 250 | 8.000 € |
+| Schwesterwerkzeuge | wechselt bei Standzeitende auf ein gleiches Werkzeug | freie Revolverplätze | 2.000 € (Softwareoption) |
+| Messsteuerung | misst im Prozess und korrigiert Verschleiß automatisch | Messtaster | 15.000 € |
+| Beladeroboter mit Wendestation | belädt Futterteile und wendet sie für Seite 2 | Roboterzelle, Platz | 90.000 € |
+| Doppelspindel-Maschine | Komplettbearbeitung mit automatischer Übergabe | Kauf der Duplex TT 65 | siehe Abschnitt 9 |
+
+### Mitarbeiter
+
+| Rolle | Aufgaben | Lohn (Startwert) |
+| --- | --- | --- |
+| Maschinenbediener | beladen, umspannen, entgraten, Platten wechseln | 22 €/h |
+| Einrichter | rüstet die Maschine nach deinem Programm und vermisst Werkzeuge | 28 €/h |
+| Prüfer | misst, schreibt Prüfprotokolle, führt den Prüfplan | 26 €/h |
+| Lagerist | sägt Material, lagert ein, versendet | 19 €/h |
+| Azubi | lernt mit, ist günstig, macht Fehler | 6 €/h |
+| Vertrieb | bringt bessere Aufträge, verhandelt Preise | 30 €/h |
+
+- Jeder Mitarbeiter hat Tempo, Sorgfalt, Erfahrung und Motivation; Motivation hängt an Lohn, Pausenraum, Kaffeemaschine und Überstunden.
+- Schichtbetrieb mit 1, 2 oder 3 Schichten; nachts mannlos nur mit Späneförderer plus Stangenlader oder Roboter („Geisterschicht“).
+- Mitarbeiter fahren nur freigegebene Programme aus deiner Programmbibliothek und schreiben nie neue (Design-Säule 2).
+
+### Mehrere Maschinen
+
+Ab Kapitel 2 stehen mehrere Maschinen in der Halle, und jede braucht ihr eigenes eingerichtetes Programm. Eine Plantafel im Büro verteilt Aufträge auf die Maschinen und zeigt, wann jede wieder frei ist.
+
+## 13. Werkstatt-Aufbau
+
+Die Werkstatt baust du auf einem Kachelraster aus; kurze Wege und eine kluge Anordnung sparen jeden Spieltag Zeit.
+
+| Ausbaustufe | Fläche in Kacheln | Platz für | Kosten (Startwert) |
+| --- | --- | --- | --- |
+| Garage | 10 × 8 | 1 Maschine, Werkbank, Regal, Bandsäge | Start |
+| Kleine Halle | 24 × 16 | 3 Maschinen, Büro, Messplatz | 30.000 € |
+| Große Halle | 40 × 24 | 8 Maschinen, Messraum, Pausenraum | 120.000 € |
+| Gewerbepark | 2 Hallen und Hof | 15 und mehr Maschinen, Roboterzellen | 400.000 € |
+
+### Objekte
+
+- **Fertigung:** Maschinen, Bandsäge, Entgratplatz, Teilewäsche.
+- **Lager und Logistik:** Stangenregal, Werkzeugschrank, Verpackungs- und Versandtisch, Spänecontainer.
+- **Qualität:** Messtisch, später klimatisierter Messraum mit Koordinatenmessmaschine.
+- **Personal:** Büro mit PC, Pausenraum, Kaffeemaschine, Umkleide.
+- **Technik:** Kompressor, Stromverteiler, Kühlschmierstoff-Station.
+- **Deko:** Pflanzen, Poster, Radio (spielt die Spielmusik), eine Werkstattkatze.
+
+### Bau-Modus
+
+- Platzieren, drehen, verschieben und verkaufen auf einem einblendbaren Raster.
+- Laufwege müssen frei bleiben; Mitarbeiter suchen sich den kürzesten Weg.
+- Späne und Kühlschmierstoff-Pfützen machen Wege rutschig und senken die Motivation; ein Besen hilft, später ein Reinigungsroboter.
+
+## 14. Wirtschaft & Fortschritt
+
+Geld, Ruf und Wissen sind die drei Fortschrittswährungen: Geld kauft Ausstattung, Ruf bringt bessere Kunden, Wissen schaltet neue Zyklen frei.
+
+### Geld
+
+- **Einnahmen:** Aufträge, Eilzuschläge, Schrottverkauf von Spänen, Verkauf gebrauchter Maschinen.
+- **Ausgaben:** Material, Wendeschneidplatten, Strom, Miete, Löhne, Wartung, Reparaturen, Kreditzinsen.
+- **Finanzierung:** Kredit bei der Hausbank oder Leasing für teure Maschinen.
+
+### Kalkulation
+
+Ob sich ein Auftrag lohnt, zeigt die Stückkostenrechnung; die Rüstzeit verteilt sich auf die Menge, darum werden große Serien pro Stück billiger.
+
+```latex
+K_{Stk} = K_{Mat} + \left( \frac{t_r}{m} + t_e \right) \cdot k_M + K_{Wz}
+```
+
+K\_Mat = Materialkosten je Stück, t\_r = Rüstzeit in min, m = Menge, t\_e = Stückzeit in min, k\_M = Maschinenstundensatz in €/min, K\_Wz = Werkzeugkosten je Stück.
+
+Beispiel: 2,50 € Material, 60 min Rüsten, 20 Stück, 4 min Stückzeit, 60 €/h (1 €/min) und 0,40 € Werkzeug ergeben 9,90 € pro Stück. Bei 200 Stück sinken die Kosten auf 7,20 €.
+
+Ab Kapitel 1 rechnet ein Kalkulations-Assistent im Büro vor; ab Kapitel 3 schreibst du Angebote selbst.
+
+### Ruf und Zertifikate
+
+- Ruf von 0 bis 10 steigt mit pünktlichen, fehlerfreien Lieferungen und sinkt durch Verspätung und Reklamation; zusätzlich gibt es eine Beziehung je Kunde.
+- Zertifikate öffnen neue Branchen: ISO 9001 (Messraum, Prüfer, Prüfprotokolle), ISO 13485 (Medizintechnik), EN 9100 (Luftfahrt). Jedes Zertifikat endet mit einem Audit-Event.
+
+### Kapitel
+
+| Kapitel | Titel | Schwerpunkt | Abschlussziel |
+| --- | --- | --- | --- |
+| 0 | Die alte Garage | Tutorial T1–T6 | Spanführerschein |
+| 1 | Erste Kunden | Einzelteile, Kontur, Bohren, Einstich, Freistich, Gewinde | 10 Aufträge, Ruf 2 |
+| 2 | Kleinserien | zwei Aufspannungen effizient, weiche Backen, zweite Maschine, erster Mitarbeiter | Umzug in die kleine Halle |
+| 3 | Serienfertigung | Abstich, Stangenlader, Teilefänger, Schichtbetrieb, Angebote | erster Rahmenvertrag |
+| 4 | Komplettbearbeitung | angetriebene Werkzeuge, C- und Y-Achse, Fräszyklen, Doppelspindel | Hydraulik-Nippel in Serie |
+| 5 | Präzision | Titan, enge Toleranzen, Messraum, Zertifikate | ISO 13485 oder EN 9100 |
+| Frei | Endlosspiel | Sandbox, Rahmenverträge, Firmenwert | eigener Highscore |
+
+### Wissen und Erfolge
+
+- **Wissenskarten:** Beim ersten Kontakt mit einem Begriff oder Zyklus wird ein Lexikoneintrag frei; manche Zyklen brauchen vorher eine bestandene Wissensfrage.
+- **Erfolge**, zum Beispiel: „Erster Span“, „Crashtest“ (erster Crash), „Nullfehler“ (100 Teile ohne Ausschuss), „Geisterschicht“ (erste mannlose Nacht), „Spanbrecher“ (perfekte Spanform), „Messkünstler“ (h6 mit der Messschraube getroffen).
+
+## 15. Lernsystem & Schwierigkeitsgrade
+
+Das Spiel bringt dir CNC-Wissen in kleinen Schritten bei, und du wählst, wie streng es Fehler bestraft.
+
+### Lernreihenfolge
+
+1. Koordinatensystem, Nullpunkte und Durchmesserprogrammierung
+2. Gerade und Kreis
+3. Abspanen
+4. Kontur und Konturrechner
+5. Bohren in der Drehmitte
+6. Einstich und Freistich
+7. Gewinde
+8. Abstich und Stangenbetrieb
+9. Fräsen mit C- und Y-Achse
+10. Gegenspindel und Komplettbearbeitung
+
+### Hilfen
+
+- **Meister Heinz:** Sprechblasen mit höchstens drei Sätzen; im Lernmodus kommt nach 60 Sekunden Stillstand ein Tipp.
+- **CNC-Lexikon** im Pausenmenü: Begriffe, Formeln und Zyklen mit Hilfebildern; Einträge schalten sich beim ersten Kontakt frei.
+- **Hilfebild** in jeder Zyklusmaske.
+- **Fehleranalyse** nach jedem Crash und jedem Ausschussteil.
+- **Werkzeugschein:** optionale Wissensfragen (Multiple Choice) vor neuen Zyklen; wer besteht, bekommt Rabatt im Shop.
+
+### Schwierigkeitsgrade
+
+| Einstellung | Lernmodus | Standard | Meister |
+| --- | --- | --- | --- |
+| Tipps | ausführlich und automatisch | auf Anfrage | aus |
+| Toleranzen | doppelt so großzügig | wie Zeichnung | wie Zeichnung |
+| Crash | 3 Zeitreisen je Kapitel, halbe Kosten | volle Kosten | volle Kosten, längere Ausfälle |
+| Zeit im Editor | steht | steht | läuft weiter |
+| Messen | digitale Anzeige | Skala ablesen | Skala mit stärkerer Streuung |
+| Speichern | jederzeit | jederzeit | nur Autosave am Tagesende |
+
+Das Spiel ersetzt keine Ausbildung und keine Unterweisung an echten Maschinen; es soll Lust darauf machen und das Verständnis vertiefen.
+
+## 16. Grafik & Art Direction
+
+Das Spiel sieht aus wie ein warmes Pixel-Art-Indiegame, und jede Grafik entsteht im Code, ohne Bilddateien.
+
+### Stil
+
+- **Vorbilder:** Stardew Valley für Draufsicht, warme Farben und Gemütlichkeit; RollerCoaster Tycoon für die wuselige Detailsimulation.
+- **Perspektive:** Werkstatt in Draufsicht mit leichter 3/4-Neigung. Ein Isometrie-Raster ist bewusst nicht geplant, weil es im Code schwerer sauber zu zeichnen ist.
+- **Auflösung:** interne Bildgröße 640 × 360 Pixel, ganzzahlig hochskaliert (×2, ×3, ×4) auf 1280 × 720 bis 2560 × 1440, ohne Weichzeichnen.
+- **Raster:** Kacheln 16 × 16 Pixel, Figuren 16 × 32 Pixel.
+- **Palette:** etwa 32 Farben: warmes Holz, Beton, Maschinengrün und -grau, Warngelb, Kühlmittel-Türkis. Späne haben die Farbe ihres Werkstoffs (Stahl silbrig-blau, Messing gold, Alu hell, Titan mit Anlauffarben).
+
+### Ansichten
+
+| Ansicht | Darstellung | Besonderheiten |
+| --- | --- | --- |
+| Werkstatt | Draufsicht mit Spielfigur, Maschinen, Mitarbeitern | Tag-Nacht-Licht durch die Fenster, Staub im Lichtstrahl, Signalleuchten |
+| Maschinenraum | große Seitenansicht in die Maschine | Futter, Werkstück, Revolver, Kühlmittelstrahl; Späne als Partikel; das Werkstück wird live abgetragen |
+| Steuerung | Pixel-Bedienfeld der fiktiven Steuerung | gut lesbare Pixelschrift, Softkeys, Drehschalter, Handrad |
+| Zeichnung | technische Zeichnung im Papier-Look | saubere Vektorlinien statt Pixel, weil Maße lesbar bleiben müssen |
+| Menüs | animierte Werkstattszene im Hintergrund | Titel als Pixel-Schriftzug |
+|  |  |  |
+
+### Erzeugung im Code
+
+- Sprites sind kleine Pixelraster mit Farbpalette im Quellcode; beim Start erzeugt das Spiel daraus Texturen.
+- Animationen: Laufzyklen (4 Richtungen × 4 Bilder), Bewegungsunschärfe der Spindel, blinkende Signalleuchten.
+- Licht, Partikel (Späne, Funken, Kühlmittel, Rauch) und Bildschirmwackeln beim Crash entstehen per Code.
+- Simulation und Zeichnung sind Vektorgrafik, berechnet aus den Bauteildaten.
+- Lesbarkeit geht vor Stil: Zahlen und Maße sind nie kleiner als 8 Pixel Schrifthöhe (intern).
+
+## 17. Sound & Musik
+
+Sounds und Musik erzeugt das Spiel live über die Web-Audio-Schnittstelle des Browsers, also ebenfalls ohne Audiodateien.
+
+### Geräusche
+
+| Ereignis | Klang und was er verrät |
+| --- | --- |
+| Spindel läuft hoch | ansteigender Motorton; die Tonhöhe folgt der Drehzahl |
+| Schnitt | gefiltertes Rauschen; die Lautstärke folgt der Belastung, Alu klingt hell, Stahl rau, Edelstahl kreischend |
+| Rattern | brummendes Wummern als Warnsignal für eine schlechte Oberfläche |
+| Spanbruch | feines Knistern bei richtigem Spanformer |
+| Revolver schaltet | mechanisches Klack-Klack |
+| Eilgang | Surren der Servomotoren |
+| Kühlmittel | Plätschern |
+| Futter spannt | hydraulisches Zischen |
+| Alarm und Crash | Piepen, Metallknall, kurzer Moment Stille |
+| Oberfläche | Softkey-Klick, Kasse bei Lieferung, Fax oder Telefon bei neuem Auftrag |
+
+### Musik
+
+- Chiptune und Lo-Fi aus einem kleinen Sequenzer im Code: Melodie, Bass und Schlagzeug aus Oszillatoren und Rauschen.
+- Stücke: Titelmusik, Werkstatt am Tag, Werkstatt in der Nacht, Programmier-Fokus (ruhig), Erfolgs-Jingle, Crash-Jingle.
+- Das Radio in der Werkstatt wechselt zwischen Sendern mit verschiedenen Musikstilen.
+- Laufen Maschinen laut, wird die Musik automatisch leiser.
+- Browser erlauben Ton erst nach dem ersten Klick; das Spiel startet darum mit „Klicken zum Starten“.
+- Notlösung: Klingt ein Code-Sound nicht gut genug, lassen sich freie CC0-Sounds einbinden und in den Credits nennen.
+
+## 18. Menüs, Speichern & Einstellungen
+
+Startmenü, Pausenmenü, Speicherstände mit Autosave und ein vollständiges Einstellungsmenü gehören schon zur ersten spielbaren Demo.
+
+### Startmenü
+
+- Fortsetzen (letzter Spielstand)
+- Neues Spiel: Firmenname, Schwierigkeitsgrad, Tutorial an oder aus
+- Spiel laden
+- Einstellungen
+- CNC-Lexikon
+- Credits
+- Beenden (nur in der Desktop-Version)
+
+### Pausenmenü (Esc)
+
+Fortsetzen, Speichern, Laden, Einstellungen, CNC-Lexikon, Tastenbelegung, Zum Hauptmenü und Beenden. Solange das Pausenmenü offen ist, steht die Spielzeit still.
+
+### Speichern
+
+| Funktion | Festlegung |
+| --- | --- |
+| Manuelle Speicherplätze | 5, mit Vorschau: Firmenname, Spieltag, Geld, Spielzeit |
+| Autosave | jeden Spieltag um 6 Uhr, zusätzlich alle 5 Minuten Echtzeit (einstellbar) und vor großen Käufen; 3 rotierende Plätze |
+| Schnellspeichern | Strg + S |
+| Speicherort | Browser-Speicher (IndexedDB); in der Desktop-Version eine Datei im Benutzerordner |
+| Export und Import | Spielstand als .json-Datei sichern und auf einen anderen PC übertragen |
+| Versionierung | Jeder Spielstand trägt eine Versionsnummer; ältere Stände werden beim Laden automatisch umgewandelt |
+| Inhalt | Zeit, Geld, Ruf, Halle und Objekte, Maschinen mit Zustand und gerüsteten Werkzeugen, Lager, Aufträge, Programmbibliothek, Mitarbeiter, Freischaltungen, Statistiken |
+
+Browserdaten können beim Löschen des Verlaufs verschwinden; der Export ist deshalb die eigentliche Sicherung. Einstellungen werden getrennt vom Spielstand gespeichert.
+
+### Einstellungen
+
+| Bereich | Optionen |
+| --- | --- |
+| Audio | Lautstärke für Master, Musik, Effekte, Maschinen und Oberfläche; Ton aus bei Fensterwechsel |
+| Grafik | Vollbild, Skalierung (ganzzahlig oder angepasst), Partikelmenge, Bildschirmwackeln, Tag-Nacht-Effekte |
+| Spiel | Schwierigkeitsgrad, Spielgeschwindigkeit, Zeit im Editor anhalten, Autosave-Intervall, Tipps |
+| Steuerung | Tastenbelegung, Zoomgeschwindigkeit, Handrad-Schrittweiten |
+| Sprache | Deutsch oder Englisch, Dezimaltrennzeichen |
+| Barrierefreiheit | Schriftgröße, Farbenblind-Modus (Signalleuchten zusätzlich mit Symbolen), weniger Blitzeffekte, Untertitel für wichtige Geräusche |
+
+## 19. Steuerung (Tastatur & Maus)
+
+Gespielt wird mit Maus und Tastatur; die CNC-Steuerung lässt sich komplett per Mausklick bedienen, Tastenkürzel machen sie schneller.
+
+| Taste | Funktion |
+| --- | --- |
+| W, A, S, D oder Pfeiltasten | Spielfigur bewegen |
+| E | interagieren (Maschine, Regal, PC) |
+| Mausrad | zoomen |
+| rechte Maustaste ziehen | Kamera verschieben |
+| Leertaste | Zeit anhalten oder fortsetzen |
+| 1 bis 4 (Werkstatt) | Spielgeschwindigkeit |
+| B | Bau-Modus |
+| Tab | Auftragsbuch |
+| Esc | Fenster schließen oder Pausenmenü |
+| 1 bis 8 (Steuerung) | horizontale Softkeys |
+| Umschalt + 1 bis 8 (Steuerung) | vertikale Softkeys |
+| Enter | Eingabe übernehmen |
+| Strg + S | Schnellspeichern |
+
+Die F-Tasten bleiben frei, weil der Browser sie selbst nutzt (F5 lädt die Seite neu, F11 schaltet Vollbild). Gamepad-Unterstützung ist für später vorgesehen.
+
+## 20. Technisches Konzept
+
+SPANWERK wird ein Browser-Spiel in TypeScript; so läuft es lokal auf dem PC und kostenlos online über GitHub Pages, ganz ohne eigenen Server.
+
+| Baustein | Wahl | Warum |
+| --- | --- | --- |
+| Plattform | Browser (HTML5) | läuft auf jedem PC, lokal und auf GitHub Pages |
+| Sprache | TypeScript | Tippfehler und falsche Datentypen fallen früher auf als in reinem JavaScript |
+| Build-Werkzeug | [Vite](https://vite.dev/guide/static-deploy) | schneller lokaler Server (`npm run dev`) und fertiger Build für GitHub Pages |
+| 2D-Engine | [Phaser 4](https://phaser.io/download/phaser4) | ausgereifte 2D-Engine mit Szenen, Kamera, Partikeln, Sound und Pixel-Art-Modus |
+| Oberfläche | Phaser oder HTML/CSS-Overlay im Pixel-Look | Masken mit vielen Eingabefeldern sind in HTML einfacher |
+| Tests | Vitest | prüft CNC-Rechnungen, Simulation und Speichern automatisch |
+| Speichern | IndexedDB plus JSON-Export | große Spielstände, Sicherung als Datei |
+| Desktop-Version (optional) | Electron oder Tauri | später eine .exe für Windows |
+
+&#91;embedded content: Architektur · Kern, Darstellung, Daten, Spielstand\]
+
+Die Darstellung schickt nur Befehle und zeichnet den Zustand; alle Regeln stecken im Kern und lassen sich ohne Grafik testen.
+
+### Grundregeln der Architektur
+
+- Die Spiellogik („Kern“) ist reines TypeScript ohne Phaser: Zeit, Wirtschaft, Aufträge, Personal, CNC und Speichern. So lässt sie sich ohne Grafik testen.
+- Die Darstellung (Szenen und Oberfläche) liest den Zustand des Kerns und schickt ihm Befehle.
+- Alle Spielinhalte liegen als Datendateien vor: Werkstoffe, Werkzeuge, Maschinen, Zyklen, Kunden, Teile und Texte.
+
+### Der CNC-Kern
+
+1. **Programm-Modell:** Programmkopf und Arbeitsschritte als Daten.
+2. **Zyklus-Generator:** erzeugt aus jedem Arbeitsschritt die Werkzeugbahn (Eilgang, Gerade, Kreisbogen) mit Vorschub und Drehzahl.
+3. **Simulator:** bewegt die Werkzeugschneide samt Eckenradius entlang der Bahn und trägt Material ab. Drehteile sind rotationssymmetrisch, darum reicht ein 2D-Profil (Radius über Z, außen und innen).
+4. **Prüfer:** erkennt Kollisionen (Eilgang im Material, Halter, Futter) und berechnet Zeiten, Schnittleistung und Verschleiß.
+5. **Messung:** vergleicht das Ist-Profil mit der Sollkontur der Zeichnung und liefert Messwerte je Prüfmerkmal.
+6. **Fräsen (später):** vereinfachte, merkmalsbasierte Prüfung statt einer vollen 3D-Simulation.
+
+### Ordnerstruktur (Vorschlag)
+
+```text
+spanwerk/
+├─ docs/GAME_DESIGN.md     dieses Konzept als Markdown
+├─ CLAUDE.md               Regeln für Claude Code
+├─ src/
+│  ├─ core/     Zeit, Wirtschaft, Aufträge, Personal, Speichern
+│  ├─ cnc/      Programm-Modell, Zyklen, Simulator, Messung
+│  ├─ scenes/   Menü, Werkstatt, Maschinenraum, Steuerung
+│  ├─ ui/       Fenster, Masken, Pixelschrift
+│  ├─ art/      Sprites und Paletten als Code
+│  ├─ audio/    Sound-Synthese und Musik-Sequenzer
+│  └─ data/     Werkstoffe, Werkzeuge, Maschinen, Teile, Texte
+├─ tests/
+└─ .github/workflows/deploy.yml   automatische Veröffentlichung
+```
+
+### Qualitätsziele
+
+- 60 Bilder pro Sekunde auf einem normalen Laptop, Ladezeit unter 5 Sekunden.
+- Keine Fehlermeldungen in der Browser-Konsole.
+- Jeder Meilenstein bringt Tests für die neue Logik mit.
+
+## 21. Entwicklungsplan
+
+Gebaut wird in elf Meilensteinen; nach M5 gibt es eine spielbare Demo mit Tutorial-Anfang, Menüs und Speichern.
+
+| Meilenstein | Inhalt | Fertig, wenn … |
+| --- | --- | --- |
+| M0 Projektstart | Vite, TypeScript und Phaser einrichten, leere Szene, Git, GitHub-Repo, GitHub Pages | das leere Spiel lokal und online startet |
+| M1 CNC-Kern | Programmkopf, Zyklus Abspanen, Werkzeugbahn, 2D-Materialabtrag, Tests | ein Testprogramm das richtige Profil erzeugt und alle Tests grün sind |
+| M2 Zeichnung & Prüfung | Bauteildaten, Zeichnungsansicht, Messung, Tutorialteile T2 und T3 | T2 und T3 spielbar sind und die Messwerte stimmen |
+| M3 Maschine bedienen | Bedienfeld, JOG, Handrad, Werkzeug vermessen, Nullpunkt, Einzelsatz, Overrides, Crash | ein fehlerhaftes Programm crasht und ein richtiges sauber einfährt |
+| M4 Werkstatt | Draufsicht, Spielfigur, Zeit, Aufträge per Fax, Geld, Werkzeugshop | ein Auftrag vom Fax bis zur Lieferung durchläuft |
+| M5 Menüs & Speichern | Startmenü, Pausenmenü, Einstellungen, Speicherplätze, Autosave, Export und Import | Speichern, Neuladen und Import ohne Verlust klappen (Demo-Stand) |
+| M6 Sound & Musik | Synth-Geräusche, Musik-Sequenzer, Lautstärke-Kanäle | jedes Ereignis aus Abschnitt 17 hörbar ist |
+| M7 Mehr Zyklen | Kontur, Bohren, Einstich, Freistich, Gewinde, Verschleiß, weiche Backen | Tutorial T1–T6 und Kapitel 1 komplett spielbar sind |
+| M8 Serie & Automation | Mitarbeiter, Abstich, Teilefänger, Stangenlader, mehrere Maschinen, Bau-Modus | eine Serie von 500 Teilen mannlos durchläuft |
+| M9 Fräsen & Gegenspindel | angetriebene Werkzeuge, C- und Y-Achse, Fräszyklen, Doppelspindel | der Hydraulik-Nippel komplett fertigbar ist |
+| M10 Feinschliff | Balancing, Kapitel 2–5, Erfolge, Optik, optional Desktop-Version | ein Testspieler die Kampagne ohne Hilfe durchspielt |
+
+Nach jedem Meilenstein: selbst spielen, Feedback an Claude geben, Stand committen und auf GitHub hochladen. Passende Prompts für jeden Meilenstein stehen im Tab Claude Code – Anleitung.
+
+## 22. Rechtliches, offene Fragen & Ideen
+
+Das Spiel nutzt nur eigene, erfundene Namen und Grafiken; Siemens, SINUMERIK und ShopTurn dienen allein als fachliches Vorbild.
+
+### Rechtliches
+
+- SINUMERIK und ShopTurn sind Marken der Siemens AG. Im Spiel heißt die Steuerung anders (Arbeitsname „DIALOG-T“), und Logos, Symbole oder Bildschirmgrafiken des Originals werden nicht nachgebaut.
+- Alle Firmen-, Kunden- und Herstellernamen im Spiel sind erfunden.
+- Die README auf GitHub stellt klar: inspiriert von dialoggeführten CNC-Steuerungen, keine Verbindung zu Siemens.
+- Schnittwerte sind Spielwerte und keine Freigabe für echte Maschinen.
+- Das ist keine Rechtsberatung; wer das Spiel später verkaufen will, sollte Namen und Marken prüfen lassen.
+
+### Offene Fragen
+
+- [ ] Endgültiger Spielname
+- [ ] Bleibt das Spiel kostenlos, oder soll es später verkauft werden (z. B. auf Steam)?
+- [ ] Öffentliches oder privates GitHub-Repository, und welche Lizenz bekommt der Code?
+- [ ] Englische Übersetzung zum Start oder später?
+- [ ] Fräszentrum als eigenes Kapitel oder als späteres Update?
+
+### Ideen für später
+
+- Fräszentrum mit eigener Dialog-Programmierung fürs Fräsen
+- Langdrehautomat für kleine Präzisionsteile
+- Reverse-Engineering-Aufträge: Der Kunde schickt ein Musterteil statt einer Zeichnung, und du misst selbst
+- Teile-Editor und eigene Teile als JSON (Modding)
+- Wochen-Challenges mit Bestenliste, etwa um die kürzeste Stückzeit
+- Desktop-Version und Steam-Veröffentlichung
+
+## Quellen
+
+- [Siemens SCE: CNC-Programmierung mit ShopTurn, Grundlagen (PDF)](https://www.automation.siemens.com/sce-static/learning-training-documents/additional/cnc/sce-700-020-cnc-shopturn-basics-r1508-de.pdf)
+- [Siemens: Stechen, Stechdrehen und Längsdrehen mit SINUMERIK Operate (PDF)](https://static.dc.siemens.com/cnc4you/tips-n-tricks/SINUMERIK-live/sinumerik-live-stechdrehen-laengsdrehen-cnc4you-de.pdf)
+- [Nachwuchsstiftung Maschinenbau: SINUMERIK Operate ShopTurn, Leseprobe (PDF)](https://shop.nachwuchsstiftung-maschinenbau.de/media/pdf/65/17/25/978_3_942817_63_9_SIN_Operate_ShopTurn_Hand_Lese.pdf)
+- [Phaser 4: Versionen (aktuell v4.2.1 vom Juli 2026)](https://phaser.io/download/phaser4)
+- [Vite: Statische Seiten veröffentlichen, mit GitHub Pages](https://vite.dev/guide/static-deploy)
+- [GitHub Docs: Was ist GitHub Pages?](https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages)

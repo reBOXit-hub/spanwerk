@@ -1,0 +1,28 @@
+/**
+ * Farbpalette des Spiels (Konzept Abschnitt 16: warmes Holz, Beton,
+ * Maschinengrün, Warngelb, Kühlmittel-Türkis …). Wird mit der Zeit auf
+ * etwa 32 Farben wachsen.
+ */
+export const PALETTE = {
+  night: '#14110f',
+  woodDark: '#4a2f1d',
+  wood: '#7a4e2d',
+  woodLight: '#b07a45',
+  concrete: '#8a8580',
+  concreteLight: '#bdb7ae',
+  machineGreen: '#4f7a5a',
+  machineGrey: '#5c6670',
+  steel: '#9fb3c8',
+  steelLight: '#d8e4ef',
+  warnYellow: '#f2c230',
+  coolant: '#3fbfb0',
+  brass: '#d4a73c',
+  white: '#f4efe6',
+} as const;
+
+export type PaletteColor = keyof typeof PALETTE;
+
+/** Wandelt '#rrggbb' in die Zahl 0xrrggbb um, die Phaser für Formen erwartet. */
+export function toColorNumber(hex: string): number {
+  return Number.parseInt(hex.replace('#', ''), 16);
+}

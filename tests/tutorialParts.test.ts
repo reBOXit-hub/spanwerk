@@ -10,7 +10,7 @@ describe('Tutorialteile M2', () => {
     const program = createTutorialT2();
     const result = simulateProgram(program, { materialId: EXAMPLE_MATERIAL_ID });
     const part = findPart('anschlagbolzen')!;
-    const cutoff = program.steps.find((step) => step.direction === 'abstechen');
+    const cutoff = program.steps.find((step) => step.kind === 'stechen' && step.operation === 'abstechen');
 
     expect(result.valid).toBe(true);
     expect(result.crash).toBeNull();
@@ -33,9 +33,15 @@ describe('Tutorialteile M2', () => {
 
     expect(first.valid).toBe(true);
     expect(first.crash).toBeNull();
-    expect(firstProgram.steps.some((step) => step.direction === 'abstechen')).toBe(true);
+    expect(firstProgram.steps.some((step) => step.kind === 'stechen' && step.operation === 'abstechen')).toBe(true);
     expect(second.valid).toBe(true);
     expect(second.crash).toBeNull();
-    expect(measurePart(part, second.stock).map((item) => item.status)).toEqual(['passend', 'passend', 'passend', 'passend']);
+    const measurements = measurePart(part, second.stock);
+    expect(measurements.map((item) => item.status), JSON.stringify(measurements)).toEqual([
+      'passend',
+      'passend',
+      'passend',
+      'passend',
+    ]);
   });
 });

@@ -46,6 +46,13 @@ export const TESTBENCH_CSS = `
 .dt-softkey .dt-key { position:absolute; left:2px; top:0; font-size:8px; color:${P.woodDark}; }
 .dt-softkey:disabled .dt-key { color:${P.concrete}; }
 .dt-softkey.dt-empty { visibility:hidden; }
+.dt-machine-keys { position:absolute; z-index:10; top:15px; right:51px; display:flex; gap:1px;
+  pointer-events:auto; }
+.dt-mode-key { width:14px; height:14px; padding:0; font:inherit; font-size:8px; line-height:11px;
+  text-align:center; color:${P.night}; background:${P.concreteLight}; border:1px solid ${P.white}; cursor:pointer; }
+.dt-mode-key:disabled { color:${P.concrete}; background:${P.machineGrey}; border-color:${P.machineGrey}; cursor:default; }
+.dt-mode-key:hover:not(:disabled) { background:${P.warnYellow}; }
+.dt-mode-key.dt-active { background:${P.coolant}; }
 .dt-title { color:${P.warnYellow}; font-weight:bold; margin-bottom:2px; }
 .dt-list { border:1px solid ${P.screenLine}; margin-bottom:4px; }
 .dt-row { display:grid; grid-template-columns:18px 1fr 10px; padding:0 2px; cursor:pointer; white-space:nowrap; overflow:hidden; }
@@ -121,6 +128,18 @@ select.dt-input { padding:0; height:11px; }
 .dt-labels { position:absolute; left:0; top:0; width:640px; height:360px; pointer-events:none; overflow:hidden; }
 .dt-label { position:absolute; white-space:nowrap; font-size:8px; line-height:8px; padding:0 1px;
   background:${P.screenBg}cc; }
+.dt-clipboard-mini { position:absolute; z-index:2; ${box(LAYOUT.view)} display:flex; flex-direction:column;
+  gap:2px; padding:3px; overflow:hidden; pointer-events:auto; background:${P.screenPanel};
+  border:1px solid ${P.screenLine}; cursor:zoom-in; }
+.dt-clipboard-mini[hidden] { display:none; }
+.dt-mini-heading { color:${P.warnYellow}; font-weight:bold; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.dt-mini-controls { position:absolute; z-index:1; top:2px; right:2px; display:flex; gap:2px; }
+.dt-mini-control { min-width:15px; height:12px; padding:0 2px; font:inherit; line-height:9px; color:${P.night};
+  background:${P.concreteLight}; border:1px solid ${P.white}; cursor:pointer; }
+.dt-mini-drawing { display:block; width:100%; height:auto; flex:none; transform-origin:center center;
+  background:#e6dfc9; cursor:zoom-in; }
+.dt-mini-dimensions { display:flex; flex-wrap:wrap; gap:1px 5px; color:${P.screenText}; }
+.dt-mini-dimensions span { white-space:nowrap; }
 .dt-clipboard-window { position:absolute; z-index:8; left:42px; top:18px; width:556px; max-height:302px;
   overflow:auto; padding:4px; pointer-events:auto; color:${P.screenText}; background:${P.screenPanel};
   border:1px solid ${P.warnYellow}; box-shadow:0 0 0 2px ${P.screenBg}; }
@@ -130,6 +149,23 @@ select.dt-input { padding:0; height:11px; }
 .dt-clipboard-controls { display:flex; gap:3px; justify-content:flex-end; padding:3px 0; }
 .dt-clipboard-control { font:inherit; font-size:8px; line-height:9px; color:${P.night}; background:${P.concreteLight};
   border:1px solid ${P.white}; padding:1px 4px; cursor:pointer; }
+.dt-program-manager { position:absolute; z-index:9; left:32px; top:22px; width:576px; height:292px;
+  display:flex; flex-direction:column; pointer-events:auto; background:${P.screenPanel};
+  border:1px solid ${P.warnYellow}; box-shadow:0 0 0 2px ${P.screenBg}; }
+.dt-program-manager .dt-window-title { flex:none; }
+.dt-manager-content { display:grid; grid-template-columns:172px 1fr; gap:5px; flex:1; min-height:0; padding:4px; }
+.dt-manager-tree { border-right:1px solid ${P.screenLine}; padding-right:4px; color:${P.screenDim}; }
+.dt-manager-machine { color:${P.warnYellow}; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.dt-manager-folder { padding-left:8px; margin-top:3px; color:${P.screenText}; }
+.dt-manager-files { min-width:0; overflow:auto; border:1px solid ${P.screenLine}; background:${P.screenBg}; }
+.dt-manager-path { padding:2px 4px; color:${P.screenDim}; border-bottom:1px solid ${P.screenLine}; }
+.dt-manager-file { display:block; width:100%; padding:2px 4px; font:inherit; line-height:11px; text-align:left;
+  color:${P.screenText}; background:transparent; border:0; cursor:pointer; white-space:nowrap;
+  overflow:hidden; text-overflow:ellipsis; }
+.dt-manager-file:nth-child(odd) { background:${P.screenPanel}; }
+.dt-manager-file:hover { background:${P.warnYellow}; color:${P.night}; }
+.dt-manager-file.dt-selected { background:${P.coolant}; color:${P.night}; }
+.dt-manager-empty { padding:4px; color:${P.screenDim}; }
 .dt-drawing-viewport { height:185px; overflow:hidden; touch-action:none; cursor:grab;
   background:#e6dfc9; border:1px solid ${P.screenLine}; }
 .dt-drawing-viewport:active { cursor:grabbing; }

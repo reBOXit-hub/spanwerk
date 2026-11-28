@@ -160,14 +160,15 @@ export function simulateProgram(program: Program, options: SimulationOptions): S
       idleTime: 0,
       maxPower: 0,
       maxAp: 0,
-      roughness: step.machining === 'schlichten' && tool ? theoreticalRoughness(step.F, tool.noseRadius) : null,
+      roughness: step.kind === 'abspanen' && step.machining === 'schlichten' && tool
+        ? theoreticalRoughness(step.F, tool.noseRadius)
+        : null,
       removedArea: 0,
     };
   });
   const moveTimes: number[] = [];
   let overhead = 0;
   let crash: Crash | null = null;
-  const warnedZB = new Set<number>();
   /** Schritte, in denen schon im Vorschub gefahren wurde (danach ist ein Eilgang-Crash ein Rückzug) */
   const stepHadFeed = new Set<number>();
 
@@ -256,17 +257,6 @@ export function simulateProgram(program: Program, options: SimulationOptions): S
     stats.cuttingTime += t;
     stats.removedArea += hit.removedArea;
 
-    const leftmost = Math.min(move.from.z, move.to.z) - move.noseRadius;
-    if (leftmost < h.ZB - 1e-6 && !warnedZB.has(move.stepIndex)) {
-      warnedZB.add(move.stepIndex);
-      issues.push({
-        severity: 'warnung',
-        step: move.stepIndex,
-        field: 'Z1',
-        message: `Schritt ${move.stepIndex + 1}: Das Werkzeug fährt bis Z ${fmt(leftmost)} und damit hinter die Bearbeitungsgrenze ZB.`,
-      });
-    }
-
     if (hit.removedArea > 1e-6) {
       // Schnitttiefe ap: beim Längsdrehen die mittlere radiale Tiefe, beim Plandrehen die Breite in Z
       const alongZ = Math.abs(move.to.z - move.from.z) >= Math.abs(move.to.r - move.from.r);
@@ -304,6 +294,18 @@ function addStepChecks(
     const tool = step ? tools.get(step.tool) : undefined;
     if (!step || !tool) continue;
     const nr = `Schritt ${stats.stepIndex + 1}`;
+
+    if (step.kind === 'stechen') {
+      if (stats.removedArea < 1e-6) {
+        issues.push({
+          severity: 'hinweis',
+          step: stats.stepIndex,
+          field: 'X1',
+          message: `${nr} hat kein Material zerspant. Stimmen X1, X2 und Z0?`,
+        });
+      }
+      continue;
+    }
 
     if (stats.maxPower > machine.powerKw) {
       issues.push({
@@ -400,6 +402,12 @@ function explainDepthCrash(
   if (!step || !tool) {
     return { message: `Crash! Schnitttiefe zu groß ${where}.`, explanation: head };
   }
+  if (step.kind === 'stechen') {
+    return {
+      message: `Crash! Schnitttiefe zu groß ${where}.`,
+      explanation: `${head} Prüfe X1, X2 und die Schneidenbreite des Stechwerkzeugs.`,
+    };
+  }
   if (step.machining === 'schlichten') {
     return {
       message: `Crash! Zu viel Material zum Schlichten ${where}.`,
@@ -439,6 +447,9 @@ function explainRapidCrash(program: Program, stepIndex: number, afterFeed: boole
   const step = program.steps[stepIndex];
   if (!step) {
     return 'Auf dem Weg zum Werkzeugwechselpunkt lag Material im Weg. XRA/ZRA und XT/ZT müssen außerhalb des Rohteils liegen.';
+  }
+  if (step.kind === 'stechen') {
+    return 'Beim Zustellen des Abstechwerkzeugs lag noch Material im Weg. Prüfe X1, X2 und Z0.';
   }
   if (afterFeed) {
     return (

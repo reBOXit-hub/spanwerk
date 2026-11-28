@@ -1,5 +1,5 @@
 import { TOOL_CATALOG, type ToolCatalog } from '../data/tools';
-import type { AbspanenStep, Program, ProgramHeader, SpeedMode } from './program';
+import type { AbspanenStep, Program, ProgramHeader, SpeedMode, StechenStep } from './program';
 
 /**
  * Zyklus-Generator (Konzept Abschnitt 20, „Der CNC-Kern“ Punkt 2).
@@ -151,14 +151,42 @@ function abspanenLaengs(b: PathBuilder, h: ProgramHeader, s: AbspanenStep): void
     }
     b.rapid(zStart, rAbove);
   } else {
-    // Schlichten: einmal an der Kontur entlang, dann an der Schulter hoch
+    // Schlichten: Kontur mit optionaler Fase/Rundung an der Schulter
     const rc = R1 + rho;
     b.rapid(zStart, rc);
-    b.cut(zEnd, rc);
-    b.cut(zEnd, R0 + rho);
+    const shoulder = s.edges[1]!;
+    const shoulderSize = shoulder.mode === 'none' ? 0 : shoulder.value;
+    b.cut(zEnd + shoulderSize, rc);
+    if (shoulderSize > 0) {
+      const points = cornerPoints(
+        { z: zEnd + shoulderSize, r: rc },
+        { z: zEnd, r: rc + shoulderSize },
+        shoulder.mode,
+        shoulderSize,
+        { z: zEnd + shoulderSize, r: rc + shoulderSize },
+      );
+      for (const point of points) b.cut(point.z, point.r);
+    } else {
+      b.cut(zEnd, rc);
+    }
+    const backEdge = s.edges[2]!;
+    const backSize = backEdge.mode === 'none' ? 0 : backEdge.value;
+    b.cut(zEnd, R0 + rho - backSize);
+    if (backSize > 0) {
+      const points = cornerPoints(
+        { z: zEnd, r: R0 + rho - backSize },
+        { z: zEnd - backSize, r: R0 + rho },
+        backEdge.mode,
+        backSize,
+        { z: zEnd - backSize, r: R0 + rho - backSize },
+      );
+      for (const point of points) b.cut(point.z, point.r);
+    }
     // im Vorschub unter 45° von der Kontur abheben (wie beim Schruppen)
     b.cut(zEnd + h.SC, R0 + rho + h.SC);
   }
+
+  if (!roughing) applyFrontEdge(b, h, s, R1 + rho);
 }
 
 function abspanenPlan(b: PathBuilder, h: ProgramHeader, s: AbspanenStep): void {
@@ -194,6 +222,116 @@ function abspanenPlan(b: PathBuilder, h: ProgramHeader, s: AbspanenStep): void {
       b.cut(zc + h.SC, rEnd + h.SC);
     }
   }
+  if (!roughing && s.edges[0]?.mode !== 'none') {
+    const treatment = s.edges[0]!;
+    const rOuter = R0 + rho;
+    const start = { z: Z1 + rho, r: rEnd - treatment.value };
+    const end = { z: Z1 + rho + treatment.value, r: rEnd };
+    b.approach(start.z, rOuter + h.SC);
+    b.cut(start.z, start.r);
+    for (const point of cornerPoints(start, end, treatment.mode, treatment.value, {
+      z: end.z,
+      r: start.r,
+    })) b.cut(point.z, point.r);
+  }
+}
+
+function cornerPoints(
+  start: PathPoint,
+  end: PathPoint,
+  mode: 'none' | 'chamfer' | 'radius',
+  radius: number,
+  center: PathPoint,
+): PathPoint[] {
+  if (mode !== 'radius' || radius <= 0) return [end];
+  const startAngle = Math.atan2(start.r - center.r, start.z - center.z);
+  const endAngle = Math.atan2(end.r - center.r, end.z - center.z);
+  let delta = endAngle - startAngle;
+  while (delta > Math.PI) delta -= 2 * Math.PI;
+  while (delta < -Math.PI) delta += 2 * Math.PI;
+  const segments = 8;
+  return Array.from({ length: segments }, (_, index) => {
+    const angle = startAngle + (delta * (index + 1)) / segments;
+    return {
+      z: center.z + radius * Math.cos(angle),
+      r: center.r + radius * Math.sin(angle),
+    };
+  });
+}
+
+function applyFrontEdge(b: PathBuilder, h: ProgramHeader, s: AbspanenStep, finishedRadius: number): void {
+  const treatment = s.edges[0]!;
+  if (treatment.mode === 'none' || treatment.value <= 0) return;
+  const rho = b.noseRadius;
+  const compensation = rho / Math.SQRT2;
+  const surfaceRadius = finishedRadius - rho;
+  const start = { z: s.Z0 + compensation, r: surfaceRadius - treatment.value + compensation };
+  const end = { z: s.Z0 - treatment.value + compensation, r: surfaceRadius + compensation };
+  b.approach(start.z + h.SC, finishedRadius + h.SC);
+  b.cut(start.z, start.r);
+  for (const point of cornerPoints(start, end, treatment.mode, treatment.value, {
+    z: end.z,
+    r: start.r,
+  })) b.cut(point.z, point.r);
+}
+
+function stechen(b: PathBuilder, h: ProgramHeader, s: StechenStep, cuttingWidth: number): void {
+  const rho = b.noseRadius;
+  const rOuter = s.X1 / 2 + rho;
+  const rEnd = s.X2 / 2 + rho;
+  if (s.operation === 'abstechen') {
+    const zCut = s.Z0 - cuttingWidth / 2;
+    b.approach(zCut, rOuter + h.SC);
+    b.rapid(zCut, rOuter);
+    b.cut(zCut, rEnd);
+    applyStechEdges(b, h, s, [zCut, zCut + cuttingWidth], [0, 1], rOuter, rEnd);
+    return;
+  }
+
+  const usableWidth = Math.max(0, s.B - cuttingWidth);
+  const centers = [s.Z0 - cuttingWidth / 2, ...splitCuts(usableWidth, cuttingWidth).map((distance) => s.Z0 - cuttingWidth / 2 - distance)];
+  for (const z of [...new Set(centers)]) {
+    b.approach(z, rOuter + h.SC);
+    b.rapid(z, rOuter);
+    b.cut(z, rEnd);
+    b.rapid(z, rOuter + h.SC);
+  }
+  const grooveZ0 = s.Z0 - s.B;
+  applyStechEdges(b, h, s, [grooveZ0, grooveZ0, s.Z0, s.Z0], [0, 1, 2, 3], rOuter, rEnd);
+}
+
+function applyStechEdges(
+  b: PathBuilder,
+  h: ProgramHeader,
+  s: StechenStep,
+  edgesZ: number[],
+  edgeIndices: number[],
+  rOuter: number,
+  rInner: number,
+): void {
+  for (let position = 0; position < edgeIndices.length; position++) {
+    const edgeIndex = edgeIndices[position]!;
+    const treatment = s.edges[edgeIndex];
+    const z = edgesZ[position];
+    if (!treatment || treatment.mode === 'none' || treatment.value <= 0 || z === undefined) continue;
+
+    const size = treatment.value;
+    const outerSide = s.operation === 'abstechen' || edgeIndex === 0 || edgeIndex === 2;
+    const start = outerSide
+      ? { z: z + (position === 0 ? size : -size), r: rOuter }
+      : { z, r: rInner + size };
+    const end = outerSide
+      ? { z, r: rOuter - size }
+      : { z: z + (edgeIndex === 1 ? size : -size), r: rInner };
+    const center = outerSide
+      ? { z: end.z, r: start.r }
+      : { z: end.z, r: start.r };
+    b.rapid(b.pos.z, Math.max(b.pos.r, rOuter + h.SC));
+    b.approach(start.z, rOuter + h.SC);
+    b.cut(start.z, start.r);
+    for (const point of cornerPoints(start, end, treatment.mode, size, center)) b.cut(point.z, point.r);
+    b.rapid(b.pos.z, rOuter + h.SC);
+  }
 }
 
 /**
@@ -218,31 +356,11 @@ export function generateToolpath(program: Program, tools: ToolCatalog = TOOL_CAT
     b.speedMode = step.speedMode;
     b.speed = step.speed;
 
-    if (step.direction === 'laengs') {
-      abspanenLaengs(b, h, step);
-    } else if (step.direction === 'plan') {
-      abspanenPlan(b, h, step);
-    } else if (step.direction === 'gerade') {
-      const rho = b.noseRadius;
-      const dz = step.Z1 - step.Z0;
-      const dr = (step.X1 - step.X0) / 2;
-      const length = Math.hypot(dz, dr);
-      let normalZ = -dr / length;
-      let normalR = dz / length;
-      if (normalR < 0) {
-        normalZ = -normalZ;
-        normalR = -normalR;
-      }
-      const startZ = step.Z0 + normalZ * rho;
-      const startR = step.X0 / 2 + normalR * rho;
-      b.approach(startZ + normalZ * h.SC, startR + normalR * h.SC);
-      b.cut(step.Z1 + normalZ * rho, step.X1 / 2 + normalR * rho);
+    if (step.kind === 'abspanen') {
+      if (step.direction === 'laengs') abspanenLaengs(b, h, step);
+      else abspanenPlan(b, h, step);
     } else {
-      const rho = b.noseRadius;
-      const cutZ = step.Z0 - tool.cuttingWidth / 2;
-      b.approach(cutZ, step.X0 / 2 + h.SC + rho);
-      b.rapid(cutZ, step.X0 / 2 + rho);
-      b.cut(cutZ, 0);
+      stechen(b, h, step, tool.cuttingWidth);
     }
     retract(b, h);
   });

@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { createDefaultHeader, validateProgram, type AbspanenStep, type Program } from '../src/cnc/program';
+import {
+  createDefaultHeader,
+  createDefaultStechen,
+  validateProgram,
+  type AbspanenStep,
+  type Program,
+  type StechenStep,
+} from '../src/cnc/program';
 import { simulateProgram } from '../src/cnc/simulator';
 import { highestPointAt, lowestPointAt, StockProfile } from '../src/cnc/stock';
 import { buildToolShape, circleShape } from '../src/cnc/toolShape';
@@ -26,12 +33,21 @@ function roughLongStep(overrides: Partial<AbspanenStep> = {}): AbspanenStep {
     infeed: 2,
     UX: 0,
     UZ: 0,
+    edges: [
+      { mode: 'none', value: 0 },
+      { mode: 'none', value: 0 },
+      { mode: 'none', value: 0 },
+    ],
     ...overrides,
   };
 }
 
-function programWith(...steps: AbspanenStep[]): Program {
+function programWith(...steps: AbspanenStep[]): Omit<Program, 'steps'> & { steps: AbspanenStep[] } {
   return { name: 'TEST', header: { ...createDefaultHeader(), ZA: 0 }, steps };
+}
+
+function stechenProgram(...steps: StechenStep[]): Program {
+  return { name: 'TEST', header: createDefaultHeader(), steps };
 }
 
 describe('Materialmodell', () => {
@@ -151,6 +167,47 @@ describe('Programmprüfung', () => {
     program.header.XRA = 20;
     const issues = validateProgram(program);
     expect(issues.some((i) => i.severity === 'fehler' && i.field === 'XRA')).toBe(true);
+  });
+
+  it('meldet Abspanen hinter ZB', () => {
+    const issues = validateProgram(programWith(roughLongStep({ Z1: -32.1 })));
+    expect(issues.some((issue) => issue.severity === 'fehler' && issue.field === 'Z1' && issue.message.includes('ZB'))).toBe(true);
+  });
+
+  it('erlaubt Abstechen genau bis ZB, prüft aber den Schneidenüberstand dahinter', () => {
+    const width = TOOL_CATALOG.get('ABSTECHER_3')!.cuttingWidth;
+    const atLimit = createDefaultStechen(createDefaultHeader());
+    atLimit.Z0 = createDefaultHeader().ZB + width / 2;
+    expect(validateProgram(stechenProgram(atLimit)).filter((issue) => issue.severity === 'fehler')).toEqual([]);
+
+    const behindLimit = createDefaultStechen(createDefaultHeader());
+    behindLimit.Z0 = createDefaultHeader().ZB;
+    expect(validateProgram(stechenProgram(behindLimit)).some(
+      (issue) => issue.severity === 'fehler' && issue.field === 'Z0' && issue.message.includes('ZB'),
+    )).toBe(true);
+  });
+
+  it('weist zu schmale Einstiche zurück und erlaubt mindestens Schneidenbreite', () => {
+    const header = createDefaultHeader();
+    const width = TOOL_CATALOG.get('ABSTECHER_3')!.cuttingWidth;
+    const narrow = createDefaultStechen(header, 'einstechen');
+    narrow.X2 = 15;
+    narrow.Z0 = -20;
+    narrow.B = width - 0.1;
+    expect(validateProgram(stechenProgram(narrow)).some(
+      (issue) => issue.severity === 'fehler' && issue.field === 'B' && issue.message.includes('schmaler'),
+    )).toBe(true);
+
+    const exact = createDefaultStechen(header, 'einstechen');
+    exact.X2 = 15;
+    exact.Z0 = -20;
+    exact.B = width;
+    expect(validateProgram(stechenProgram(exact)).filter((issue) => issue.severity === 'fehler')).toEqual([]);
+
+    exact.Z0 = header.ZB + width - 0.1;
+    expect(validateProgram(stechenProgram(exact)).some(
+      (issue) => issue.severity === 'fehler' && issue.field === 'B' && issue.message.includes('ZB'),
+    )).toBe(true);
   });
 });
 

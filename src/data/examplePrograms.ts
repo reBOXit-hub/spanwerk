@@ -1,11 +1,16 @@
-import type { Program } from '../cnc/program';
+import type { AbspanenStep, EdgeTreatment, Program, StechenStep } from '../cnc/program';
+
+type AbspanenProgram = Omit<Program, 'steps'> & { steps: AbspanenStep[] };
+
+const noEdges = (count: number): EdgeTreatment[] =>
+  Array.from({ length: count }, () => ({ mode: 'none', value: 0 }));
 
 /**
  * Beispielprogramm „Anschlagbolzen“ (angelehnt an Tutorial T2):
  * Rohteil Ø 25 aus 11SMnPb30, fertig Ø 20 × 30 mm, nur Seite 1.
  * 1. Planfläche schruppen, 2. Ø 20 schruppen, 3. Planfläche schlichten, 4. Ø 20 schlichten.
  */
-export function createAnschlagbolzen(): Program {
+export function createAnschlagbolzen(): AbspanenProgram {
   return {
     name: 'ANSCHLAGBOLZEN_S1',
     header: {
@@ -42,6 +47,7 @@ export function createAnschlagbolzen(): Program {
         infeed: 2,
         UX: 0,
         UZ: 0.1,
+        edges: noEdges(3) as [EdgeTreatment, EdgeTreatment, EdgeTreatment],
       },
       {
         kind: 'abspanen',
@@ -59,6 +65,7 @@ export function createAnschlagbolzen(): Program {
         infeed: 2,
         UX: 0.2,
         UZ: 0.1,
+        edges: noEdges(3) as [EdgeTreatment, EdgeTreatment, EdgeTreatment],
       },
       {
         kind: 'abspanen',
@@ -76,6 +83,7 @@ export function createAnschlagbolzen(): Program {
         infeed: 0,
         UX: 0,
         UZ: 0,
+        edges: noEdges(3) as [EdgeTreatment, EdgeTreatment, EdgeTreatment],
       },
       {
         kind: 'abspanen',
@@ -93,6 +101,7 @@ export function createAnschlagbolzen(): Program {
         infeed: 0,
         UX: 0,
         UZ: 0,
+        edges: noEdges(3) as [EdgeTreatment, EdgeTreatment, EdgeTreatment],
       },
     ],
   };
@@ -100,90 +109,90 @@ export function createAnschlagbolzen(): Program {
 
 export const EXAMPLE_MATERIAL_ID = '11SMnPb30';
 
-export function createTutorialT2(): Program {
+export function createTutorialT1(): Program {
   const program = createAnschlagbolzen();
+  program.name = 'T1_PROBESTUECK_JOG';
+  program.steps = [];
+  return program;
+}
+
+export function createTutorialT2(): Program {
+  const program: Program = createAnschlagbolzen();
   program.name = 'T2_ANSCHLAGBOLZEN';
   program.header = { ...program.header, ZI: -40, ZB: -32 };
   program.steps.push({
-    kind: 'abspanen',
+    kind: 'stechen',
+    operation: 'abstechen',
     tool: 'ABSTECHER_3',
     edge: 1,
     F: 0.08,
     speedMode: 'S',
     speed: 900,
-    machining: 'schlichten',
-    direction: 'abstechen',
-    X0: 25,
+    X1: 25,
+    X2: 0,
     Z0: -30,
-    X1: 0,
-    Z1: -30,
-    infeed: 0,
-    UX: 0,
-    UZ: 0,
-  });
+    B: 0,
+    edges: noEdges(4) as [EdgeTreatment, EdgeTreatment, EdgeTreatment, EdgeTreatment],
+  } satisfies StechenStep);
   return program;
 }
 
 export function createTutorialT3Setup1(): Program {
-  const program = createAnschlagbolzen();
+  const base = createAnschlagbolzen();
+  const program: Program = base;
   program.name = 'T3_DISTANZBOLZEN_S1';
   program.header = { ...program.header, XA: 25, ZA: 1, ZI: -45, ZB: -42 };
   program.steps = [
-    { ...program.steps[0]!, X0: 27 },
+    { ...base.steps[0]!, X0: 27 },
     {
-      ...program.steps[1]!,
+      ...base.steps[1]!,
       X0: 25,
       X1: 20,
       Z1: -40,
       UX: 0.2,
       UZ: 0.1,
+      edges: noEdges(3) as [EdgeTreatment, EdgeTreatment, EdgeTreatment],
     },
     {
-      ...program.steps[3]!,
+      ...base.steps[3]!,
       X0: 25,
       X1: 20,
       Z1: -40,
+      edges: noEdges(3) as [EdgeTreatment, EdgeTreatment, EdgeTreatment],
     },
     {
-      kind: 'abspanen',
-      tool: 'SCHLICHTER_35',
-      edge: 1,
-      F: 0.1,
-      speedMode: 'V',
-      speed: 200,
-      machining: 'schlichten',
-      direction: 'gerade',
+      ...base.steps[3]!,
+      direction: 'laengs',
       X0: 20,
-      Z0: -1,
-      X1: 18,
-      Z1: 0,
-      infeed: 0,
-      UX: 0,
-      UZ: 0,
+      Z0: 0,
+      X1: 20,
+      Z1: -1,
+      edges: [
+        { mode: 'chamfer', value: 1 },
+        { mode: 'none', value: 0 },
+        { mode: 'none', value: 0 },
+      ],
     },
     {
-      kind: 'abspanen',
+      kind: 'stechen',
+      operation: 'abstechen',
       tool: 'ABSTECHER_3',
       edge: 1,
       F: 0.08,
       speedMode: 'S',
       speed: 900,
-      machining: 'schlichten',
-      direction: 'abstechen',
-      X0: 25,
+      X1: 25,
+      X2: 0,
       Z0: -40,
-      X1: 0,
-      Z1: -40,
-      infeed: 0,
-      UX: 0,
-      UZ: 0,
+      B: 0,
+      edges: noEdges(4) as [EdgeTreatment, EdgeTreatment, EdgeTreatment, EdgeTreatment],
     },
   ];
   return program;
 }
 
 export function createTutorialT3Setup2(): Program {
-  const program = createAnschlagbolzen();
+  const program: Program = createAnschlagbolzen();
   program.name = 'T3_DISTANZBOLZEN_S2';
   program.header = { ...program.header, XA: 20, ZA: 0, ZI: -40, ZB: -39, XRA: 25, ZRA: 5 };
   program.steps = [
@@ -203,23 +212,20 @@ export function createTutorialT3Setup2(): Program {
       infeed: 0,
       UX: 0,
       UZ: 0,
+      edges: noEdges(3) as [EdgeTreatment, EdgeTreatment, EdgeTreatment],
     },
     {
-      kind: 'abspanen',
-      tool: 'SCHLICHTER_35',
-      edge: 1,
-      F: 0.1,
-      speedMode: 'V',
-      speed: 200,
-      machining: 'schlichten',
-      direction: 'gerade',
+      ...createAnschlagbolzen().steps[3]!,
+      direction: 'laengs',
       X0: 20,
-      Z0: -1,
-      X1: 18,
-      Z1: 0,
-      infeed: 0,
-      UX: 0,
-      UZ: 0,
+      Z0: 0,
+      X1: 20,
+      Z1: -1,
+      edges: [
+        { mode: 'chamfer', value: 1 },
+        { mode: 'none', value: 0 },
+        { mode: 'none', value: 0 },
+      ],
     },
   ];
   return program;

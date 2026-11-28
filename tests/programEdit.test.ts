@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { copySteps, insertSteps, markedRange, removeSteps } from '../src/cnc/programEdit';
+import type { AbspanenStep } from '../src/cnc/program';
 import { createAnschlagbolzen } from '../src/data/examplePrograms';
 
-const steps = createAnschlagbolzen().steps; // 4 Schritte
+const steps = createAnschlagbolzen().steps.filter((step): step is AbspanenStep => step.kind === 'abspanen'); // 4 Schritte
 
 describe('Arbeitsplan bearbeiten', () => {
   it('markiert den Bereich zwischen Anker und Cursor, in beide Richtungen', () => {
@@ -18,7 +19,7 @@ describe('Arbeitsplan bearbeiten', () => {
   });
 
   it('Kopieren liefert unabhängige Kopien in Programmreihenfolge', () => {
-    const copy = copySteps(steps, [2, 0]);
+    const copy = copySteps(steps, [2, 0]).filter((step): step is AbspanenStep => step.kind === 'abspanen');
     expect(copy.map((s) => s.direction)).toEqual([steps[0]!.direction, steps[2]!.direction]);
     copy[0]!.X0 = 999;
     expect(steps[0]!.X0).not.toBe(999);

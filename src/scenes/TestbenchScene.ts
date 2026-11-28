@@ -7,11 +7,10 @@ import { StockProfile } from '../cnc/stock';
 import type { Move, PathPoint } from '../cnc/toolpath';
 import { buildToolShape, type ToolShape } from '../cnc/toolShape';
 import { formatDecimal } from '../core/decimal';
-import { createTutorialT2, EXAMPLE_MATERIAL_ID } from '../data/examplePrograms';
 import { findPart } from '../data/parts';
 import { BAUER_DL180 } from '../data/machines';
 import { TOOL_CATALOG } from '../data/tools';
-import { loadTestbench } from '../ui/testbenchStorage';
+import { createDefaultTestbenchState, loadTestbench } from '../ui/testbenchStorage';
 import { LAYOUT } from '../ui/testbenchStyles';
 import { TestbenchUI, type PreviewRequest, type SimCommand, type SimStatus, type ViewLabel } from '../ui/TestbenchUI';
 import { clipLine, clipPolygon, ViewTransform, type Rect } from '../ui/viewTransform';
@@ -105,12 +104,7 @@ export class TestbenchScene extends Phaser.Scene {
 
     const parent = this.game.canvas.parentElement;
     if (!parent) throw new Error('Canvas hat kein Elternelement.');
-    const initial = loadTestbench() ?? {
-      program: createTutorialT2(),
-      materialId: EXAMPLE_MATERIAL_ID,
-      partId: 'anschlagbolzen',
-      setup: 1 as const,
-    };
+    const initial = loadTestbench() ?? createDefaultTestbenchState();
 
     this.ui = new TestbenchUI(
       parent,
@@ -213,8 +207,10 @@ export class TestbenchScene extends Phaser.Scene {
       }
       if (typeof focus === 'number') {
         const step = program.steps[focus];
-        if (step) this.drawStepRegion(step.X0, step.Z0, step.X1, step.Z1);
-        if (step) this.drawFieldMarker(request.focusField, step as unknown as Record<string, unknown>, h, labels);
+        if (step?.kind === 'abspanen') {
+          this.drawStepRegion(step.X0, step.Z0, step.X1, step.Z1);
+          this.drawFieldMarker(request.focusField, step as unknown as Record<string, unknown>, h, labels);
+        }
       } else if (focus === 'kopf') {
         this.drawFieldMarker(request.focusField, null, h, labels);
       }
@@ -239,6 +235,8 @@ export class TestbenchScene extends Phaser.Scene {
       const x = Math.round(v.x(z)) + 0.5;
       g.lineBetween(x, rect.y, x, rect.y + rect.height);
     }
+
+    this.drawChuck(h);
 
     // Werkstück
     this.drawStock(stock);
@@ -278,41 +276,107 @@ export class TestbenchScene extends Phaser.Scene {
     }
   }
 
-  /** Werkstück spaltenweise zeichnen, oben und gespiegelt unten */
+  private drawChuck(h: ProgramHeader): void {
+    if (!Number.isFinite(h.XA) || !Number.isFinite(h.ZI) || h.XA <= 0) return;
+    const radius = h.XA / 2;
+    const rear = h.ZI - 4;
+    const front = h.ZI + 2;
+    const drawBlock = (z0: number, z1: number, r0: number, r1: number, color: number) => {
+      const points = clipPolygon(
+        [
+          { x: this.view.x(z0), y: this.view.y(r0) },
+          { x: this.view.x(z1), y: this.view.y(r0) },
+          { x: this.view.x(z1), y: this.view.y(r1) },
+          { x: this.view.x(z0), y: this.view.y(r1) },
+        ],
+        this.viewRect,
+      );
+      if (points.length < 3) return;
+      this.gfx.fillStyle(color, 1).fillPoints(points.map((point) => new Phaser.Math.Vector2(point.x, point.y)), true);
+      this.gfx.lineStyle(1, C.axis, 0.9).strokePoints(points.map((point) => new Phaser.Math.Vector2(point.x, point.y)), true);
+    };
+
+    drawBlock(rear, front, -radius - 3, radius + 3, C.holder);
+    drawBlock(h.ZI - 2, h.ZI + 3, radius - 1, radius + 4, C.insert);
+    drawBlock(h.ZI - 2, h.ZI + 3, -radius - 4, -radius + 1, C.insert);
+    drawBlock(rear, h.ZI, -1.5, 1.5, C.blank);
+  }
+
+  /** Zeichnet den subpixelgenauen Profilumriss oben und gespiegelt unten. */
   private drawStock(stock: StockProfile): void {
     const g = this.gfx;
     const v = this.view;
     const rect = this.viewRect;
-    g.fillStyle(C.stock, 1);
-    const xStart = Math.max(rect.x, Math.floor(v.x(stock.zStart)));
-    const xEnd = Math.min(rect.x + rect.width, Math.ceil(v.x(stock.zEnd)));
-    const tops: number[] = [];
-    for (let x = xStart; x < xEnd; x++) {
-      const i = stock.indexAt(v.z(x + 0.5));
-      if (i < 0) continue;
-      const segs = stock.intervalsAt(i);
-      // jeder Materialbereich oben und gespiegelt unten (auch Hinterschnitte)
-      for (let k = 0; k < segs.length; k += 2) {
-        const lo = segs[k]!;
-        const hi = segs[k + 1]!;
-        const yHi = Math.round(v.y(hi));
-        const yLo = Math.round(v.y(Math.max(lo, 0)));
-        const yLoB = Math.round(v.y(-Math.max(lo, 0)));
-        const yHiB = Math.round(v.y(-hi));
-        if (lo <= 0) {
-          g.fillRect(x, yHi, 1, Math.max(1, yHiB - yHi));
-        } else {
-          g.fillRect(x, yHi, 1, Math.max(1, yLo - yHi));
-          g.fillRect(x, yLoB, 1, Math.max(1, yHiB - yLoB));
+    const firstZ = Math.max(stock.zStart, v.z(rect.x - 1));
+    const lastZ = Math.min(stock.zEnd, v.z(rect.x + rect.width + 1));
+    if (lastZ <= firstZ) return;
+    const first = Math.min(stock.count - 1, Math.max(0, Math.floor((firstZ - stock.zStart) / stock.dz)));
+    const last = Math.min(stock.count - 1, Math.max(0, Math.floor((lastZ - stock.zStart) / stock.dz)));
+    if (last < first) return;
+
+    const stride = Math.max(1, Math.floor(0.5 / (stock.dz * v.scale)));
+    const indices: number[] = [];
+    for (let i = first; i <= last; i += stride) indices.push(i);
+    if (indices.at(-1) !== last) indices.push(last);
+
+    const maxBands = Math.max(...indices.map((i) => stock.intervalsAt(i).length / 2));
+    for (let band = 0; band < maxBands; band++) {
+      let outer: { x: number; y: number }[] = [];
+      let inner: { x: number; y: number }[] = [];
+      let lowerInner: { x: number; y: number }[] = [];
+      let lowerOuter: { x: number; y: number }[] = [];
+
+      const flush = () => {
+        if (outer.length < 2) {
+          outer = [];
+          inner = [];
+          lowerInner = [];
+          lowerOuter = [];
+          return;
         }
+        const fill = (points: { x: number; y: number }[]) => {
+          const clipped = clipPolygon(points, rect);
+          if (clipped.length >= 3) {
+            g.fillStyle(C.stock, 1).fillPoints(clipped.map((point) => new Phaser.Math.Vector2(point.x, point.y)), true);
+          }
+        };
+        fill([...outer, ...inner.slice().reverse()]);
+        fill([...lowerInner, ...lowerOuter.slice().reverse()]);
+
+        g.lineStyle(1, C.stockEdge, 1);
+        for (let i = 0; i < outer.length - 1; i++) {
+          this.line(outer[i]!.x, outer[i]!.y, outer[i + 1]!.x, outer[i + 1]!.y, C.stockEdge);
+          this.line(inner[i]!.x, inner[i]!.y, inner[i + 1]!.x, inner[i + 1]!.y, C.stockEdge);
+          this.line(lowerInner[i]!.x, lowerInner[i]!.y, lowerInner[i + 1]!.x, lowerInner[i + 1]!.y, C.stockEdge);
+          this.line(lowerOuter[i]!.x, lowerOuter[i]!.y, lowerOuter[i + 1]!.x, lowerOuter[i + 1]!.y, C.stockEdge);
+        }
+        for (const index of [0, outer.length - 1]) {
+          this.line(outer[index]!.x, outer[index]!.y, inner[index]!.x, inner[index]!.y, C.stockEdge);
+          this.line(lowerInner[index]!.x, lowerInner[index]!.y, lowerOuter[index]!.x, lowerOuter[index]!.y, C.stockEdge);
+        }
+        outer = [];
+        inner = [];
+        lowerInner = [];
+        lowerOuter = [];
+      };
+
+      for (const index of indices) {
+        const segments = stock.intervalsAt(index);
+        const low = segments[band * 2];
+        const high = segments[band * 2 + 1];
+        if (low === undefined || high === undefined) {
+          flush();
+          continue;
+        }
+        const z = stock.zAt(index);
+        const x = v.x(z);
+        const lo = Math.max(0, low);
+        outer.push({ x, y: v.y(high) });
+        inner.push({ x, y: v.y(lo) });
+        lowerInner.push({ x, y: v.y(-lo) });
+        lowerOuter.push({ x, y: v.y(-high) });
       }
-      if (segs.length > 0) tops[x] = Math.round(v.y(segs[segs.length - 1]!));
-    }
-    // helle Oberkante wie eine Lichtkante
-    g.fillStyle(C.stockEdge, 1);
-    for (let x = xStart; x < xEnd; x++) {
-      const y = tops[x];
-      if (y !== undefined) g.fillRect(x, y, 1, 1);
+      flush();
     }
   }
 

@@ -1,29 +1,31 @@
 import {
   createDefaultAbspanen,
-  createDefaultHeader,
+  createDefaultStechen,
   describeStep,
   validateProgram,
-  type AbspanenStep,
+  type EdgeMode,
+  type EdgeTreatment,
   type Issue,
   type Program,
+  type ProgramStep,
 } from '../cnc/program';
 import type { SimulationResult } from '../cnc/simulator';
 import { formatDecimal, parseDecimal } from '../core/decimal';
-import {
-  createTutorialT2,
-  createTutorialT3Setup1,
-  createTutorialT3Setup2,
-  EXAMPLE_MATERIAL_ID,
-} from '../data/examplePrograms';
-import { findPart, TUTORIAL_PARTS, type PartDefinition } from '../data/parts';
+import { EXAMPLE_MATERIAL_ID } from '../data/examplePrograms';
+import { findPart, type PartDefinition } from '../data/parts';
 import { measurePart } from '../cnc/measurement';
 import { BAUER_DL180 } from '../data/machines';
-import { MATERIALS, findMaterial } from '../data/materials';
+import { findMaterial } from '../data/materials';
 import { ABSPANEN_HELP, HEADER_HELP } from '../data/texts';
 import { TOOLS } from '../data/tools';
 import { copySteps, insertSteps, markedRange, removeSteps } from '../cnc/programEdit';
-import { saveTestbench, type TestbenchState } from './testbenchStorage';
+import {
+  saveTestbench,
+  type ManagedProgram,
+  type TestbenchState,
+} from './testbenchStorage';
 import { TESTBENCH_CSS } from './testbenchStyles';
+import type { SpeedMode } from '../cnc/program';
 
 /**
  * Oberfläche der DIALOG-T-Testbank (M2): Arbeitsplan, Eingabemasken und
@@ -111,7 +113,9 @@ const EMPTY: Softkey = { label: '' };
 /** acht leere Softkeys */
 const NO_KEYS: Softkey[] = Array.from({ length: 8 }, () => EMPTY);
 
-type MaskState = { context: 'kopf' } | { context: 'step'; index: number; isNew: boolean };
+type MaskState =
+  | { context: 'kopf' }
+  | { context: 'step'; index: number; isNew: boolean; kind: ProgramStep['kind'] };
 
 const HEADER_FIELDS: readonly FieldSpec[] = [
   { key: 'name', label: 'Name', title: '', kind: 'text' },
@@ -179,8 +183,6 @@ const STEP_FIELDS: readonly FieldSpec[] = [
     options: [
       { value: 'laengs', label: 'längs' },
       { value: 'plan', label: 'plan' },
-      { value: 'gerade', label: 'Gerade / Fase' },
-      { value: 'abstechen', label: 'Abstechen' },
     ],
   },
   { key: 'X0', label: 'X0', title: 'Start-Ø', kind: 'number', unit: 'mm Ø' },
@@ -190,6 +192,37 @@ const STEP_FIELDS: readonly FieldSpec[] = [
   { key: 'infeed', label: 'D', title: 'Zustellung', kind: 'number', unit: 'mm (Radius)' },
   { key: 'UX', label: 'UX', title: 'Aufmaß X', kind: 'number', unit: 'mm (Radius)' },
   { key: 'UZ', label: 'UZ', title: 'Aufmaß Z', kind: 'number', unit: 'mm' },
+];
+
+const STECHEN_FIELDS: readonly FieldSpec[] = [
+  { key: 'tool', label: 'T', title: 'Abstechmeißel', kind: 'select', options: TOOLS.filter((tool) => tool.kind === 'abstecher').map((tool) => ({ value: tool.id, label: tool.id })) },
+  { key: 'edge', label: 'D', title: 'Schneide', kind: 'number' },
+  { key: 'F', label: 'F', title: 'Vorschub', kind: 'number', unit: 'mm/U' },
+  {
+    key: 'speedMode',
+    label: 'V / S',
+    title: '',
+    kind: 'select',
+    options: [
+      { value: 'V', label: 'V (konst. vc)' },
+      { value: 'S', label: 'S (Drehzahl)' },
+    ],
+  },
+  { key: 'speed', label: 'V', title: 'Schnittgeschw.', kind: 'number', unit: 'm/min' },
+  {
+    key: 'operation',
+    label: 'Stechen',
+    title: '',
+    kind: 'select',
+    options: [
+      { value: 'abstechen', label: 'Abstechen' },
+      { value: 'einstechen', label: 'Einstechen' },
+    ],
+  },
+  { key: 'X1', label: 'X1', title: 'Außen-Ø', kind: 'number', unit: 'mm Ø' },
+  { key: 'X2', label: 'X2', title: 'Ziel-Ø', kind: 'number', unit: 'mm Ø' },
+  { key: 'Z0', label: 'Z0', title: 'Kante', kind: 'number', unit: 'mm' },
+  { key: 'B', label: 'B', title: 'Einstichbreite', kind: 'number', unit: 'mm' },
 ];
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string): HTMLElementTagNameMap[K] {
@@ -228,6 +261,19 @@ function issueMatches(issue: Issue, target: FocusTarget): boolean {
   return target === null ? issue.step === null : issue.step === target;
 }
 
+function uniqueProgramId(programs: readonly ManagedProgram[]): string {
+  const ids = new Set(programs.map((program) => program.id));
+  const base = `program-${Date.now()}`;
+  let id = base;
+  let suffix = 1;
+  while (ids.has(id)) id = `${base}-${suffix++}`;
+  return id;
+}
+
+export function speedUnit(mode: SpeedMode): '1/min' | 'm/min' {
+  return mode === 'S' ? '1/min' : 'm/min';
+}
+
 export class TestbenchUI {
   private readonly root: HTMLDivElement;
   private readonly status: HTMLDivElement;
@@ -236,19 +282,23 @@ export class TestbenchUI {
   private readonly labels: HTMLDivElement;
   private readonly softkeyBar: HTMLDivElement;
   private readonly vSoftkeyBar: HTMLDivElement;
-  private readonly clipboardButton: HTMLButtonElement;
+  private readonly machineKeyBar: HTMLDivElement;
+  private readonly clipboardMini: HTMLDivElement;
   private readonly style: HTMLStyleElement;
   private clipboardWindow: HTMLDivElement | null = null;
+  private managerWindow: HTMLDivElement | null = null;
   private clipboardZoom = 1;
   private clipboardPan = { x: 0, y: 0 };
   private selectedDimension: string | null = null;
   private lastPreview: SimulationResult | null = null;
+  private managerSelectedId: string | null = null;
+  private managerClipboard: { action: 'copy' | 'cut'; file: ManagedProgram } | null = null;
   private softkeys: Softkey[] = [];
   private vSoftkeys: Softkey[] = [];
   /** Anker der Markierung (Zeilenindex) oder null, wenn nicht markiert wird */
   private markAnchor: number | null = null;
   /** Zwischenablage für Kopieren/Ausschneiden */
-  private clipboard: AbspanenStep[] = [];
+  private clipboard: ProgramStep[] = [];
   /** Rückmeldung der letzten Aktion im Arbeitsplan, z. B. „2 Schritte kopiert“ */
   private planNote = '';
   /** Ansicht der Simulation (Spiegel der Einstellungen in der Szene) */
@@ -261,9 +311,12 @@ export class TestbenchUI {
   private partId: string;
   private setup: 1 | 2;
   private tutorial: boolean;
+  private activeProgramId: string;
+  private managerPrograms: ManagedProgram[];
+  private cycleMenu: 'main' | 'drehen' = 'main';
   /** −1 = Programmkopf, 0…n−1 = Schritte, n = Programmende */
   private selected = -1;
-  private mode: 'plan' | 'mask' | 'sim' = 'plan';
+  private mode: 'plan' | 'mask' | 'sim' | 'manager' = 'plan';
   private mask: MaskState | null = null;
   private draft: Record<string, string> = {};
   private inputs = new Map<string, HTMLInputElement | HTMLSelectElement>();
@@ -283,9 +336,11 @@ export class TestbenchUI {
   ) {
     this.program = initial.program;
     this.materialId = findMaterial(initial.materialId) ? initial.materialId : EXAMPLE_MATERIAL_ID;
-    this.partId = findPart(initial.partId ?? '')?.id ?? 'anschlagbolzen';
+    this.partId = initial.partId;
     this.setup = initial.setup === 2 ? 2 : 1;
     this.tutorial = initial.tutorial ?? true;
+    this.activeProgramId = initial.activeProgramId;
+    this.managerPrograms = initial.managerPrograms;
 
     this.style = el('style');
     this.style.textContent = TESTBENCH_CSS;
@@ -298,22 +353,33 @@ export class TestbenchUI {
     this.labels = el('div', 'dt-labels');
     this.softkeyBar = el('div', 'dt-softkeys');
     this.vSoftkeyBar = el('div', 'dt-vsoftkeys');
-    this.clipboardButton = el('button', 'dt-clipboard-toggle', 'Klemmbrett');
-    this.clipboardButton.type = 'button';
-    this.clipboardButton.addEventListener('click', () => this.toggleClipboard());
+    this.machineKeyBar = el('div', 'dt-machine-keys');
+    this.clipboardMini = el('div', 'dt-clipboard-mini');
+    this.clipboardMini.addEventListener('click', () => this.renderClipboard());
+    this.clipboardMini.addEventListener(
+      'wheel',
+      (event) => {
+        event.preventDefault();
+        this.clipboardZoom = Math.min(2.5, Math.max(0.7, this.clipboardZoom + (event.deltaY < 0 ? 0.1 : -0.1)));
+        this.renderMiniClipboard();
+      },
+      { passive: false },
+    );
     this.root.append(
       el('div', 'dt-view-frame'),
       this.labels,
       this.status,
       this.left,
       this.hint,
-      this.clipboardButton,
+      this.clipboardMini,
       this.vSoftkeyBar,
       this.softkeyBar,
+      this.machineKeyBar,
     );
     parent.appendChild(this.root);
 
     window.addEventListener('keydown', this.onKeyDown);
+    this.renderMachineKeys();
     this.renderPlan();
   }
 
@@ -357,6 +423,41 @@ export class TestbenchUI {
       return;
     }
     this.renderClipboard();
+  }
+
+  private renderMiniClipboard(): void {
+    const part = findPart(this.partId);
+    this.clipboardMini.replaceChildren();
+    this.clipboardMini.hidden = !part || this.mode === 'sim' || this.mode === 'manager';
+    if (!part || this.clipboardMini.hidden) return;
+
+    const heading = el('div', 'dt-mini-heading', `Klemmbrett · ${part.name}`);
+    const controls = el('div', 'dt-mini-controls');
+    const zoomButton = (label: string, delta: number) => {
+      const button = el('button', 'dt-mini-control', label);
+      button.type = 'button';
+      button.addEventListener('click', (event) => {
+        event.stopPropagation();
+        this.clipboardZoom = Math.min(2.5, Math.max(0.7, this.clipboardZoom + delta));
+        this.renderMiniClipboard();
+      });
+      return button;
+    };
+    controls.append(zoomButton('−', -0.15), zoomButton('+', 0.15));
+    const drawing = this.renderDrawing(part);
+    drawing.classList.add('dt-mini-drawing');
+    drawing.style.transform = `translate(${this.clipboardPan.x}px, ${this.clipboardPan.y}px) scale(${this.clipboardZoom})`;
+    drawing.addEventListener('click', (event) => {
+      event.stopPropagation();
+      this.renderClipboard();
+    });
+    const dimensions = el('div', 'dt-mini-dimensions');
+    for (const dimension of part.dimensions) {
+      const low = dimension.nominal + dimension.lowerDeviation;
+      const high = dimension.nominal + dimension.upperDeviation;
+      dimensions.append(el('span', undefined, `${dimension.label} · ${num(low, 2)}–${num(high, 2)} mm`));
+    }
+    this.clipboardMini.append(heading, controls, drawing, dimensions);
   }
 
   private renderClipboard(): void {
@@ -431,7 +532,7 @@ export class TestbenchUI {
     if (!this.lastPreview?.valid) {
       measurements.append(el('div', 'dt-issue fehler', 'Programm zuerst fehlerfrei simulieren.'));
     } else {
-      const cutoff = [...this.program.steps].reverse().find((step) => step.direction === 'abstechen');
+      const cutoff = [...this.program.steps].reverse().find((step) => step.kind === 'stechen' && step.operation === 'abstechen');
       const results = measurePart(part, this.lastPreview.stock, cutoff?.Z0);
       for (const result of results) {
         const row = el('div', 'dt-measurement-row');
@@ -533,15 +634,22 @@ export class TestbenchUI {
   private renderStatus(): void {
     const material = findMaterial(this.materialId);
     const part = findPart(this.partId);
-    this.clipboardButton.hidden = !part;
-    const area = this.mode === 'sim' ? 'Simulation' : this.mode === 'mask' ? 'Programm · Maske' : 'Programm · Arbeitsplan';
+    const area =
+      this.mode === 'sim'
+        ? 'Simulation'
+        : this.mode === 'mask'
+          ? 'Programm · Maske'
+          : this.mode === 'manager'
+            ? 'Programm-Manager'
+            : 'Programm · Arbeitsplan';
     this.status.replaceChildren(
       el('b', undefined, 'DIALOG-T'),
       document.createTextNode(
-        `  Testbank M2  │  ${area}  │  ${part?.name ?? 'Freies Programm'} · Aufspannung ${this.setup}  │  ${material?.name ?? '?'}`,
+        `  Testbank M2  │  ${area}  │  ${this.program.name}  │  ${part?.name ?? 'Freies Programm'} · Aufspannung ${this.setup}  │  ${material?.name ?? '?'}`,
       ),
-      this.clipboardButton,
     );
+    this.clipboardMini.hidden = !part || this.mode === 'sim' || this.mode === 'manager';
+    this.renderMachineKeys();
   }
 
   private renderHint(): void {
@@ -581,15 +689,68 @@ export class TestbenchUI {
     if (key && key.action && !key.disabled) key.action();
   }
 
+  private renderMachineKeys(): void {
+    const buttons = [
+      { label: 'JOG', title: 'JOG (noch nicht freigeschaltet)', disabled: true, action: undefined },
+      {
+        label: '1S',
+        title: 'Einzelsatz',
+        disabled: this.mode !== 'sim',
+        action: () => this.events.simCommand('single'),
+      },
+      { label: 'AUTO', title: 'AUTO (noch nicht freigeschaltet)', disabled: true, action: undefined },
+      {
+        label: 'PM',
+        title: 'Programm-Manager',
+        disabled: this.mode === 'mask',
+        action: () => (this.mode === 'manager' ? this.closeProgramManager() : this.openProgramManager()),
+      },
+      {
+        label: 'PRG',
+        title: 'Programm',
+        disabled: this.mode === 'plan',
+        action: () => {
+          if (this.mode === 'sim') this.leaveSimulation();
+          else if (this.mode === 'manager') this.closeProgramManager();
+          else this.renderPlan();
+        },
+      },
+    ];
+    this.machineKeyBar.replaceChildren(
+      ...buttons.map(({ label, title, disabled, action }) => {
+        const button = el('button', 'dt-mode-key', label);
+        button.type = 'button';
+        button.title = title;
+        button.setAttribute('aria-label', title);
+        button.disabled = disabled;
+        if (action) button.addEventListener('click', action);
+        return button;
+      }),
+    );
+  }
+
   // ------------------------------------------------------------ Arbeitsplan
 
   private changed(): void {
+    const current = this.managerPrograms.findIndex((file) => file.id === this.activeProgramId);
+    if (current >= 0) {
+      this.managerPrograms[current] = {
+        id: this.activeProgramId,
+        program: this.program,
+        materialId: this.materialId,
+        partId: this.partId,
+        setup: this.setup,
+        tutorial: this.tutorial,
+      };
+    }
     saveTestbench({
       program: this.program,
       materialId: this.materialId,
       partId: this.partId,
       setup: this.setup,
       tutorial: this.tutorial,
+      activeProgramId: this.activeProgramId,
+      managerPrograms: this.managerPrograms,
     });
   }
 
@@ -645,62 +806,19 @@ export class TestbenchUI {
       result.issues.filter((i) => i.step === 'kopf'));
     this.program.steps.forEach((step, i) => {
       const speed = `${step.speedMode}${num(step.speed)}`;
+      const measures =
+        step.kind === 'abspanen'
+          ? `X0 ${num(step.X0)} Z0 ${num(step.Z0)} → X1 ${num(step.X1)} Z1 ${num(step.Z1)}`
+          : step.operation === 'abstechen'
+            ? `X1 ${num(step.X1)} → X2 ${num(step.X2)} · Z0 ${num(step.Z0)}`
+            : `X1 ${num(step.X1)} → X2 ${num(step.X2)} · Z0 ${num(step.Z0)} · B ${num(step.B)}`;
       addRow(i, `N${i + 1}`, describeStep(step),
-        `${step.tool} F${num(step.F)} ${speed} · X0 ${num(step.X0)} Z0 ${num(step.Z0)} → X1 ${num(step.X1)} Z1 ${num(step.Z1)}`,
+        `${step.tool} F${num(step.F)} ${speed} · ${measures}`,
         result.issues.filter((iss) => iss.step === i));
     });
     addRow(this.program.steps.length, 'E', 'Programmende', '', []);
 
-    const materialRow = el('div', 'dt-form');
-    const materialSelect = el('select', 'dt-input');
-    for (const m of MATERIALS) {
-      const option = el('option', undefined, `${m.name} (${m.group})`);
-      option.value = m.id;
-      materialSelect.append(option);
-    }
-    materialSelect.value = this.materialId;
-    materialSelect.addEventListener('change', () => {
-      this.materialId = materialSelect.value;
-      this.changed();
-      this.renderPlan();
-    });
-    materialSelect.style.gridColumn = '2 / 4';
-    materialRow.append(el('label', undefined, 'Werkstoff'), materialSelect);
-
-    const partRow = el('div', 'dt-form');
-    const partSelect = el('select', 'dt-input');
-    const freeOption = el('option', undefined, 'Freies Programm');
-    freeOption.value = '';
-    partSelect.append(freeOption);
-    for (const part of TUTORIAL_PARTS) {
-      const option = el('option', undefined, `${part.name} · T${part.id === 'anschlagbolzen' ? '2' : '3'}`);
-      option.value = part.id;
-      partSelect.append(option);
-    }
-    partSelect.value = this.partId;
-    partSelect.addEventListener('change', () => this.selectTutorialPart(partSelect.value));
-    partRow.append(el('label', undefined, 'Bauteil'), partSelect);
-
-    const setupRow = el('div', 'dt-form');
-    const setupSelect = el('select', 'dt-input');
-    for (const [value, label] of [['1', 'Seite 1'], ['2', 'Seite 2']] as const) {
-      const option = el('option', undefined, label);
-      option.value = value;
-      setupSelect.append(option);
-    }
-    setupSelect.value = String(this.setup);
-    setupSelect.disabled = this.partId !== 'distanzbolzen';
-    setupSelect.addEventListener('change', () => this.selectSetup(setupSelect.value === '2' ? 2 : 1));
-    setupRow.append(el('label', undefined, 'Aufspannung'), setupSelect);
-
-    this.left.replaceChildren(
-      el('div', 'dt-title', 'Arbeitsplan'),
-      list,
-      partRow,
-      setupRow,
-      materialRow,
-      this.renderIssues(result, this.focusTargetOfSelection()),
-    );
+    this.left.replaceChildren(el('div', 'dt-title', `Arbeitsplan · ${this.program.name}`), list, this.renderIssues(result, this.focusTargetOfSelection()));
 
     if (this.markAnchor !== null) {
       this.helpText = `Markieren: ${marked.size} ${marked.size === 1 ? 'Schritt' : 'Schritte'} markiert. Bereich mit Pfeiltasten oder Klick ändern, dann Kopieren, Ausschneiden oder Löschen.`;
@@ -712,6 +830,7 @@ export class TestbenchUI {
     this.planNote = '';
     this.renderHint();
     this.renderStatus();
+    this.renderMiniClipboard();
     if (this.clipboardWindow) this.renderClipboard();
 
     const onStep = this.selected >= 0 && this.selected < this.program.steps.length;
@@ -728,15 +847,35 @@ export class TestbenchUI {
       EMPTY,
     ];
     this.setSoftkeys([
-      { label: 'Zyklus\nneu', action: () => this.newStep(), disabled: marking },
+      this.cycleMenu === 'main'
+        ? { label: 'Drehen', action: () => this.openCycleGroup('drehen') }
+        : { label: 'Abspannen', action: () => this.newAbspanenCycle(), disabled: marking },
+      this.cycleMenu === 'main'
+        ? { label: 'Kontur\ndrehen', disabled: true }
+        : { label: 'Stechen', action: () => this.newStechenCycle(), disabled: marking },
+      this.cycleMenu === 'main'
+        ? { label: 'Bohren', disabled: true }
+        : { label: 'Gewinde', disabled: true },
+      this.cycleMenu === 'main'
+        ? { label: 'Fräsen', disabled: true }
+        : { label: 'Freistich', disabled: true },
+      this.cycleMenu === 'main'
+        ? { label: 'Simulation', action: () => this.startSimulation(), disabled: marking || this.program.steps.length === 0 }
+        : { label: 'Zurück', action: () => this.closeCycleGroup() },
+      this.cycleMenu === 'main' ? { label: 'Diverses', disabled: true } : EMPTY,
       { label: 'Ändern', action: () => this.editSelected(), disabled: marking || this.selected >= this.program.steps.length },
-      EMPTY,
-      { label: 'Schritt\nnach oben', action: () => this.moveSelected(-1), disabled: marking || !onStep || this.selected === 0 },
-      { label: 'Schritt\nnach unten', action: () => this.moveSelected(1), disabled: marking || !onStep || this.selected >= this.program.steps.length - 1 },
-      { label: 'Beispiel\nladen', action: () => this.loadExample(), disabled: marking },
-      { label: 'Neues\nProgramm', action: () => this.newProgram(), disabled: marking },
-      { label: 'Simulation', action: () => this.startSimulation(), disabled: marking || this.program.steps.length === 0 },
+      { label: 'Schritt\nlöschen', action: () => this.deleteTargets(), disabled: marking ? !hasTargets : !onStep },
     ], vertical);
+  }
+
+  private openCycleGroup(group: 'drehen'): void {
+    this.cycleMenu = group;
+    this.renderPlan();
+  }
+
+  private closeCycleGroup(): void {
+    this.cycleMenu = 'main';
+    this.renderPlan();
   }
 
   // ------------------------------------------------------------ Markieren, Kopieren, Einfügen
@@ -824,17 +963,25 @@ export class TestbenchUI {
     return box;
   }
 
-  private newStep(): void {
+  private newAbspanenCycle(): void {
     const index = Math.min(Math.max(this.selected + 1, 0), this.program.steps.length);
     const previous = this.program.steps[index - 1];
     const step = createDefaultAbspanen(this.program.header);
-    if (previous) {
+    if (previous?.kind === 'abspanen') {
       step.tool = previous.tool;
       step.F = previous.F;
       step.speedMode = previous.speedMode;
       step.speed = previous.speed;
     }
-    this.openMask({ context: 'step', index, isNew: true }, step);
+    this.openMask({ context: 'step', index, isNew: true, kind: 'abspanen' }, step);
+  }
+
+  private newStechenCycle(): void {
+    const index = Math.min(Math.max(this.selected + 1, 0), this.program.steps.length);
+    this.openMask(
+      { context: 'step', index, isNew: true, kind: 'stechen' },
+      createDefaultStechen(this.program.header),
+    );
   }
 
   private editSelected(): void {
@@ -843,99 +990,204 @@ export class TestbenchUI {
       return;
     }
     const step = this.program.steps[this.selected];
-    if (step) this.openMask({ context: 'step', index: this.selected, isNew: false }, step);
+    if (step) this.openMask({ context: 'step', index: this.selected, isNew: false, kind: step.kind }, step);
   }
 
-  private moveSelected(delta: number): void {
-    const from = this.selected;
-    const to = from + delta;
-    const steps = this.program.steps;
-    const step = steps[from];
-    if (!step || to < 0 || to >= steps.length) return;
-    steps.splice(from, 1);
-    steps.splice(to, 0, step);
-    this.selected = to;
-    this.changed();
-    this.renderPlan();
+  private openProgramManager(): void {
+    this.mode = 'manager';
+    this.managerSelectedId = this.activeProgramId || this.managerPrograms[0]?.id || null;
+    this.renderStatus();
+    this.renderMiniClipboard();
+    this.renderProgramManager();
   }
 
-  private loadExample(): void {
-    if (this.program.steps.length > 0 && !window.confirm('Aktuelles Programm durch das Beispiel „Anschlagbolzen“ ersetzen?')) return;
-    this.program = createTutorialT2();
-    this.materialId = EXAMPLE_MATERIAL_ID;
-    this.partId = 'anschlagbolzen';
-    this.setup = 1;
-    this.tutorial = true;
-    this.selected = -1;
-    this.changed();
-    this.renderPlan();
+  private setManagerSoftkeys(): void {
+    this.setSoftkeys([
+      { label: 'Öffnen', action: () => this.openSelectedProgram(), disabled: !this.managerSelectedId },
+      { label: 'Kopieren', action: () => this.copyManagedProgram(), disabled: !this.managerSelectedId },
+      { label: 'Ausschneiden', action: () => this.cutManagedProgram(), disabled: !this.managerSelectedId || this.managerPrograms.length <= 1 },
+      { label: 'Einfügen', action: () => this.pasteManagedProgram(), disabled: !this.managerClipboard },
+      { label: 'Löschen', action: () => this.deleteManagedProgram(), disabled: !this.managerSelectedId || this.managerPrograms.length <= 1 },
+      EMPTY,
+      { label: 'Schließen', action: () => this.closeProgramManager() },
+    ]);
   }
 
-  private selectTutorialPart(partId: string): void {
-    const part = findPart(partId);
-    if (!part) throw new Error(`Unbekanntes Tutorialbauteil: ${partId}`);
-    if (this.program.steps.length > 0 && !window.confirm(`Programm durch „${part.name}“ ersetzen?`)) {
-      this.renderPlan();
-      return;
+  private renderProgramManager(): void {
+    this.managerWindow?.remove();
+    const window = el('div', 'dt-program-manager');
+    const title = el('div', 'dt-window-title', 'Programm-Manager');
+    const content = el('div', 'dt-manager-content');
+    const tree = el('div', 'dt-manager-tree');
+    tree.append(
+      el('div', 'dt-manager-machine', `▾ ${BAUER_DL180.name}`),
+      el('div', 'dt-manager-folder', '└ Tutorials'),
+    );
+    const files = el('div', 'dt-manager-files');
+    files.append(el('div', 'dt-manager-path', `${BAUER_DL180.name} / Tutorials`));
+    if (this.managerPrograms.length === 0) {
+      files.append(el('div', 'dt-manager-empty', 'Der Ordner Tutorials ist leer.'));
     }
-    this.partId = part.id;
-    this.setup = 1;
-    this.tutorial = true;
-    this.program = part.id === 'distanzbolzen' ? createTutorialT3Setup1() : createTutorialT2();
-    this.selected = -1;
-    this.changed();
-    this.renderPlan();
-  }
-
-  private selectSetup(setup: 1 | 2): void {
-    if (this.partId !== 'distanzbolzen' && setup !== 1) return;
-    if (this.program.steps.length > 0 && !window.confirm(`Programm durch Aufspannung ${setup} ersetzen?`)) {
-      this.renderPlan();
-      return;
+    for (const file of this.managerPrograms) {
+      const row = el('button', 'dt-manager-file', file.program.name);
+      row.type = 'button';
+      row.classList.toggle('dt-selected', file.id === this.managerSelectedId);
+      row.addEventListener('click', () => {
+        this.managerSelectedId = file.id;
+        this.renderProgramManager();
+      });
+      files.append(row);
     }
-    this.setup = setup;
-    this.program = setup === 2 ? createTutorialT3Setup2() : createTutorialT3Setup1();
+    content.append(tree, files);
+    window.append(title, content);
+    this.managerWindow = window;
+    this.root.insertBefore(window, this.softkeyBar);
+    this.setManagerSoftkeys();
+  }
+
+  private selectedManagedProgram(): ManagedProgram | undefined {
+    return this.managerPrograms.find((file) => file.id === this.managerSelectedId);
+  }
+
+  private openSelectedProgram(): void {
+    const file = this.selectedManagedProgram();
+    if (!file) return;
+    this.activateManagedProgram(file);
+  }
+
+  private activateManagedProgram(file: ManagedProgram): void {
+    this.activeProgramId = file.id;
+    this.program = structuredClone(file.program);
+    this.materialId = file.materialId;
+    this.partId = file.partId;
+    this.setup = file.setup;
+    this.tutorial = file.tutorial;
     this.selected = -1;
+    this.markAnchor = null;
+    this.managerWindow?.remove();
+    this.managerWindow = null;
+    this.mode = 'plan';
     this.changed();
     this.renderPlan();
   }
 
-  private newProgram(): void {
-    if (this.program.steps.length > 0 && !window.confirm('Aktuelles Programm verwerfen und neu anfangen?')) return;
-    this.program = { name: 'NEU_S1', header: createDefaultHeader(), steps: [] };
-    this.partId = '';
-    this.setup = 1;
-    this.selected = -1;
-    this.tutorial = false;
-    this.changed();
+  private closeProgramManager(): void {
+    this.managerWindow?.remove();
+    this.managerWindow = null;
+    this.mode = 'plan';
     this.renderPlan();
+  }
+
+  private copyManagedProgram(): void {
+    const file = this.selectedManagedProgram();
+    if (!file) return;
+    this.managerClipboard = { action: 'copy', file: structuredClone(file) };
+    this.renderProgramManager();
+  }
+
+  private cutManagedProgram(): void {
+    const file = this.selectedManagedProgram();
+    if (this.managerPrograms.length <= 1 || !file) return;
+    this.managerClipboard = { action: 'cut', file: structuredClone(file) };
+    this.removeManagedProgram(file);
+  }
+
+  private pasteManagedProgram(): void {
+    if (!this.managerClipboard) return;
+    const { action, file } = this.managerClipboard;
+    const duplicate = action === 'copy';
+    const id = duplicate || this.managerPrograms.some((existing) => existing.id === file.id)
+      ? uniqueProgramId(this.managerPrograms)
+      : file.id;
+    const pasted: ManagedProgram = {
+      ...structuredClone(file),
+      id,
+      program: {
+        ...structuredClone(file.program),
+        name: duplicate ? `${file.program.name}_KOPIE` : file.program.name,
+      },
+    };
+    this.managerPrograms.push(pasted);
+    this.managerSelectedId = pasted.id;
+    this.managerClipboard = null;
+    this.changed();
+    this.renderProgramManager();
+  }
+
+  private deleteManagedProgram(): void {
+    const file = this.selectedManagedProgram();
+    if (this.managerPrograms.length <= 1 || !file || !window.confirm(`„${file.program.name}“ aus Tutorials löschen?`)) return;
+    this.removeManagedProgram(file);
+  }
+
+  private removeManagedProgram(file: ManagedProgram): void {
+    if (this.managerPrograms.length <= 1) return;
+    this.managerPrograms = this.managerPrograms.filter((candidate) => candidate.id !== file.id);
+    this.managerSelectedId = this.managerPrograms[0]?.id ?? null;
+    if (file.id === this.activeProgramId) {
+      const next = this.managerPrograms[0];
+      if (next) {
+        this.activateManagedProgram(next);
+        this.openProgramManager();
+        return;
+      }
+    }
+    this.changed();
+    this.renderProgramManager();
   }
 
   // ------------------------------------------------------------ Eingabemasken
 
-  private openMask(state: MaskState, step: AbspanenStep | null): void {
+  private openMask(state: MaskState, step: ProgramStep | null): void {
     this.mode = 'mask';
     this.mask = state;
-    const source: Record<string, unknown> =
-      state.context === 'kopf' ? { ...this.program.header, name: this.program.name } : { ...(step as AbspanenStep) };
-    const fields = state.context === 'kopf' ? HEADER_FIELDS : STEP_FIELDS;
+    const defaultStep =
+      state.context === 'step'
+        ? state.kind === 'abspanen'
+          ? createDefaultAbspanen(this.program.header)
+          : createDefaultStechen(this.program.header)
+        : null;
+    const source: Record<string, unknown> = state.context === 'kopf'
+      ? { ...this.program.header, name: this.program.name }
+      : { ...(step ?? defaultStep) };
+    const fields = state.context === 'kopf' ? HEADER_FIELDS : this.currentFields();
     this.draft = {};
     for (const f of fields) {
       const value = source[f.key];
       this.draft[f.key] = typeof value === 'number' ? num(value, 4) : String(value ?? '');
+    }
+    if (state.context === 'step') {
+      const edges = (step ?? defaultStep)?.edges ?? [];
+      for (let index = 0; index < this.edgeCount(); index++) {
+        const edge = edges[index];
+        this.draft[`edge${index}Mode`] = edge?.mode ?? 'none';
+        this.draft[`edge${index}Value`] = num(edge?.value ?? 0, 4);
+      }
     }
     this.draftOriginal = { ...this.draft };
     this.renderMask(fields[0]?.key ?? null);
   }
 
   private currentFields(): readonly FieldSpec[] {
-    return this.mask?.context === 'kopf' ? HEADER_FIELDS : STEP_FIELDS;
+    if (this.mask?.context !== 'step') return HEADER_FIELDS;
+    return this.mask.kind === 'stechen' ? STECHEN_FIELDS : STEP_FIELDS;
+  }
+
+  private edgeCount(): number {
+    if (this.mask?.context !== 'step') return 0;
+    if (this.mask.kind === 'abspanen') return 3;
+    return this.draft.operation === 'einstechen' ? 4 : 2;
   }
 
   private isDisabled(key: string): boolean {
     if (this.mask?.context === 'kopf') return key === 'XI' && this.draft.blank !== 'rohr';
-    if (this.draft.direction === 'abstechen' || this.draft.direction === 'gerade') {
-      return key === 'machining' || key === 'infeed' || key === 'UX' || key === 'UZ';
+    if (this.mask?.context === 'step' && this.mask.kind === 'stechen') {
+      if (key === 'B') return this.draft.operation !== 'einstechen';
+      return false;
+    }
+    if (key.endsWith('Value')) {
+      const edgeIndex = Number(key.slice(4, key.indexOf('Value')));
+      return this.draft[`edge${edgeIndex}Mode`] === 'none';
     }
     return (key === 'infeed' || key === 'UX' || key === 'UZ') && this.draft.machining === 'schlichten';
   }
@@ -945,10 +1197,16 @@ export class TestbenchUI {
     const bad: string[] = [];
     const fields = this.currentFields();
     const program: Program = { ...this.program, header: { ...this.program.header }, steps: [...this.program.steps] };
-    const target: Record<string, unknown> =
-      this.mask?.context === 'kopf'
-        ? (program.header as unknown as Record<string, unknown>)
-        : { ...(this.mask && !this.mask.isNew ? this.program.steps[this.mask.index] : createDefaultAbspanen(this.program.header)) };
+    const state = this.mask;
+    const defaultStep =
+      state?.context === 'step'
+        ? state.kind === 'abspanen'
+          ? createDefaultAbspanen(this.program.header)
+          : createDefaultStechen(this.program.header)
+        : null;
+    const target: Record<string, unknown> = state?.context === 'kopf'
+      ? (program.header as unknown as Record<string, unknown>)
+      : { ...(state && !state.isNew ? this.program.steps[state.index] : defaultStep) };
 
     for (const f of fields) {
       const text = this.draft[f.key] ?? '';
@@ -966,10 +1224,19 @@ export class TestbenchUI {
       }
     }
 
-    if (this.mask?.context === 'step') {
-      const step = target as unknown as AbspanenStep;
-      if (this.mask.isNew) program.steps.splice(this.mask.index, 0, step);
-      else program.steps[this.mask.index] = step;
+    if (state?.context === 'step') {
+      const count = this.edgeCount();
+      const edges: EdgeTreatment[] = [];
+      for (let index = 0; index < count; index++) {
+        const mode = (this.draft[`edge${index}Mode`] ?? 'none') as EdgeMode;
+        const value = parseDecimal(this.draft[`edge${index}Value`] ?? '0');
+        if (value === null && mode !== 'none') bad.push(`edge${index}Value`);
+        edges.push({ mode, value: value ?? 0 });
+      }
+      target.edges = edges;
+      const step = target as unknown as ProgramStep;
+      if (state.isNew) program.steps.splice(state.index, 0, step);
+      else program.steps[state.index] = step;
     }
     return { program, bad };
   }
@@ -1001,14 +1268,8 @@ export class TestbenchUI {
         select.value = this.draft[f.key] ?? '';
         select.addEventListener('change', () => {
           this.draft[f.key] = select.value;
-          if (f.key === 'direction') {
-            if (select.value === 'abstechen') {
-              this.draft.tool = 'ABSTECHER_3';
-              this.draft.X1 = '0';
-              this.draft.Z1 = this.draft['Z0'] ?? '0';
-            } else if (this.draft.tool === 'ABSTECHER_3') {
-              this.draft.tool = 'SCHLICHTER_35';
-            }
+          if (f.key === 'operation') {
+            this.draft.B = select.value === 'einstechen' ? '3' : '0';
           }
           // Auswahl kann andere Felder (de)aktivieren oder Beschriftungen ändern
           this.renderMask(f.key);
@@ -1033,14 +1294,18 @@ export class TestbenchUI {
       });
       label.addEventListener('click', () => input.focus());
       this.inputs.set(f.key, input);
-      const unit = f.key === 'speed' ? (this.draft.speedMode === 'S' ? '1/min' : 'm/min') : (f.unit ?? '');
+      const unit =
+        f.key === 'speed'
+          ? speedUnit(this.draft.speedMode === 'S' ? 'S' : 'V')
+          : (f.unit ?? '');
       form.append(label, input, el('span', 'dt-unit', unit));
     }
+    if (state.context === 'step') this.renderEdgeFields(form);
 
     const title =
       state.context === 'kopf'
         ? 'Programmkopf'
-        : `${state.isNew ? 'Neuer Schritt' : `Schritt N${state.index + 1}`}: ${this.draft.direction === 'abstechen' ? 'Abstechen' : this.draft.direction === 'gerade' ? 'Gerade / Fase' : 'Abspanen'}`;
+        : `${state.isNew ? 'Neuer Zyklus' : `Schritt N${state.index + 1}`}: ${state.kind === 'stechen' ? (this.draft.operation === 'einstechen' ? 'Einstechen' : 'Abstechen') : `Abspannen · ${this.draft.direction === 'plan' ? 'Planen' : 'Längsdrehen'}`}`;
     this.left.replaceChildren(el('div', 'dt-title', title), form, el('div', 'dt-issues'));
     this.renderStatus();
     // Wie an der Steuerung: Abbrechen und Übernehmen unten in der rechten Leiste
@@ -1068,6 +1333,52 @@ export class TestbenchUI {
       if (toFocus instanceof HTMLInputElement) toFocus.select();
     }
     this.updatePreview();
+  }
+
+  private renderEdgeFields(form: HTMLDivElement): void {
+    const modes: readonly { value: EdgeMode; label: string }[] = [
+      { value: 'none', label: 'Keine' },
+      { value: 'chamfer', label: 'Fase' },
+      { value: 'radius', label: 'Radius' },
+    ];
+    for (let index = 0; index < this.edgeCount(); index++) {
+      const modeKey = `edge${index}Mode`;
+      const valueKey = `edge${index}Value`;
+      const modeLabel = el('label');
+      modeLabel.append(el('b', undefined, `Kante ${index + 1}`));
+      const select = el('select', 'dt-input');
+      for (const mode of modes) {
+        const option = el('option', undefined, mode.label);
+        option.value = mode.value;
+        select.append(option);
+      }
+      select.value = this.draft[modeKey] ?? 'none';
+      select.addEventListener('change', () => {
+        this.draft[modeKey] = select.value;
+        this.renderMask(modeKey);
+      });
+      this.inputs.set(modeKey, select);
+      form.append(modeLabel, select, el('span', 'dt-unit'));
+
+      const valueLabel = el('label');
+      valueLabel.append(el('b', undefined, `Maß ${index + 1}`));
+      const value = el('input', 'dt-input');
+      value.type = 'text';
+      value.spellcheck = false;
+      value.autocomplete = 'off';
+      value.value = this.draft[valueKey] ?? '0';
+      value.disabled = this.isDisabled(valueKey);
+      value.addEventListener('input', () => {
+        this.draft[valueKey] = value.value;
+        this.updatePreview();
+      });
+      value.addEventListener('focus', () => {
+        this.focusField = valueKey;
+        this.updatePreview();
+      });
+      this.inputs.set(valueKey, value);
+      form.append(valueLabel, value, el('span', 'dt-unit', 'mm'));
+    }
   }
 
   private updatePreview(): void {
@@ -1099,10 +1410,20 @@ export class TestbenchUI {
       const helpKey =
         key === 'speed'
           ? this.draft.speedMode === 'S' ? 'S' : 'V'
-          : key === 'direction' && (this.draft.direction === 'abstechen' || this.draft.direction === 'gerade')
-            ? this.draft.direction
-            : key;
-      this.helpText = (this.mask?.context === 'kopf' ? HEADER_HELP[helpKey] : ABSPANEN_HELP[helpKey]) ?? '';
+          : key;
+      const help =
+        this.mask?.context === 'kopf'
+          ? HEADER_HELP[helpKey]
+          : this.mask?.context === 'step' && this.mask.kind === 'stechen'
+            ? ({
+                X1: 'X1 ist der Außendurchmesser, an dem der Abstechmeißel beginnt.',
+                X2: 'X2 ist der Zieldurchmesser. Beim Abstechen bis zur Mitte ist X2 = 0.',
+                Z0: 'Z0 legt die vordere Kante des Abstichs oder Einstichs fest.',
+                B: 'B ist die Einstichbreite. Sie muss mindestens so groß wie die Schneidenbreite sein.',
+                operation: 'Wähle Abstechen bis zur Mitte oder einen Einstich mit Breite B.',
+              } satisfies Record<string, string>)[helpKey]
+            : ABSPANEN_HELP[helpKey];
+      this.helpText = help ?? '';
     } else {
       this.helpText = 'Enter übernimmt die Maske, Esc bricht ab.';
     }
@@ -1374,6 +1695,31 @@ export class TestbenchUI {
     // Softkey-Nummer aus der Taste (event.code, damit Umschalt + 1 auf jeder Tastaturbelegung klappt)
     const digit = /^(Digit|Numpad)([1-8])$/.exec(event.code)?.[2];
     const softkey = digit ? Number(digit) - 1 : null;
+
+    if (this.mode === 'manager') {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        this.closeProgramManager();
+      } else if (event.key === 'Enter') {
+        event.preventDefault();
+        this.openSelectedProgram();
+      } else if (softkey !== null && !event.ctrlKey && !event.altKey) {
+        event.preventDefault();
+        this.pressSoftkey(softkey, event.shiftKey);
+      } else if (event.key === 'Delete') {
+        this.deleteManagedProgram();
+      } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'c') {
+        event.preventDefault();
+        this.copyManagedProgram();
+      } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'x') {
+        event.preventDefault();
+        this.cutManagedProgram();
+      } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'v') {
+        event.preventDefault();
+        this.pasteManagedProgram();
+      }
+      return;
+    }
 
     if (this.mode === 'mask') {
       if (event.key === 'Enter') {

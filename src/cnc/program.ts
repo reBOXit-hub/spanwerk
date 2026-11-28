@@ -47,13 +47,21 @@ export interface ProgramHeader {
 }
 
 export type Machining = 'schruppen' | 'schlichten';
-export type CutDirection = 'laengs' | 'plan' | 'gerade' | 'abstechen';
+export type CutDirection = 'laengs' | 'plan';
 export type SpeedMode = 'V' | 'S';
+export type EdgeMode = 'none' | 'chamfer' | 'radius';
+
+export interface EdgeTreatment {
+  mode: EdgeMode;
+  value: number;
+}
+
+type ThreeEdges = [EdgeTreatment, EdgeTreatment, EdgeTreatment];
+type FourEdges = [EdgeTreatment, EdgeTreatment, EdgeTreatment, EdgeTreatment];
 
 /**
- * Arbeitsschritt für Abspanen, eine Gerade oder den einfachen Abstich.
- * Zerspant wird das Rechteck zwischen Startpunkt (X0, Z0) und Endpunkt (X1, Z1).
- * Fertig ist danach: Ø X1 von Z0 bis Z1 und eine Planschulter bei Z1.
+ * Abspanzyklus für Planen oder Längsdrehen. Einfache Fasen/Radien gehören
+ * zu diesem Zyklus; schräge Konturen sind dem späteren Konturdrehen vorbehalten.
  */
 export interface AbspanenStep {
   kind: 'abspanen';
@@ -78,9 +86,31 @@ export interface AbspanenStep {
   UX: number;
   /** Schlichtaufmaß in Z, nur beim Schruppen */
   UZ: number;
+  edges: ThreeEdges;
 }
 
-export type ProgramStep = AbspanenStep;
+/** Abstechen oder Einstechen mit dem Abstechwerkzeug. X wird als Durchmesser programmiert. */
+export interface StechenStep {
+  kind: 'stechen';
+  operation: 'abstechen' | 'einstechen';
+  tool: string;
+  edge: number;
+  F: number;
+  speedMode: SpeedMode;
+  speed: number;
+  /** Außendurchmesser, an dem das Werkzeug ansetzt */
+  X1: number;
+  /** Zieldurchmesser; beim vollständigen Abstechen 0 */
+  X2: number;
+  /** Lage der vorderen Kante (Abstechen) bzw. der vorderen Einstichkante */
+  Z0: number;
+  /** Einstichbreite; beim Abstechen unbenutzt */
+  B: number;
+  /** Vier Einstichkanten; beim Abstechen werden nur die ersten zwei verwendet. */
+  edges: FourEdges;
+}
+
+export type ProgramStep = AbspanenStep | StechenStep;
 
 export interface Program {
   name: string;
@@ -138,6 +168,36 @@ export function createDefaultAbspanen(header: ProgramHeader): AbspanenStep {
     infeed: 1.5,
     UX: 0.2,
     UZ: 0.1,
+    edges: [
+      { mode: 'none', value: 0 },
+      { mode: 'none', value: 0 },
+      { mode: 'none', value: 0 },
+    ],
+  };
+}
+
+export function createDefaultStechen(
+  header: ProgramHeader,
+  operation: StechenStep['operation'] = 'abstechen',
+): StechenStep {
+  return {
+    kind: 'stechen',
+    operation,
+    tool: 'ABSTECHER_3',
+    edge: 1,
+    F: 0.08,
+    speedMode: 'S',
+    speed: 900,
+    X1: header.XA,
+    X2: 0,
+    Z0: Math.max(header.ZB, -30),
+    B: operation === 'einstechen' ? 3 : 0,
+    edges: [
+      { mode: 'none', value: 0 },
+      { mode: 'none', value: 0 },
+      { mode: 'none', value: 0 },
+      { mode: 'none', value: 0 },
+    ],
   };
 }
 
@@ -188,7 +248,8 @@ export function validateProgram(
   if (h.ZA - h.ZI > machine.maxLength) head('fehler', 'ZI', `Das Rohteil ist zu lang für die Maschine (max. ${machine.maxLength} mm).`);
 
   program.steps.forEach((step, index) => {
-    validateAbspanen(step, index, h, tools, issues);
+    if (step.kind === 'abspanen') validateAbspanen(step, index, h, tools, issues);
+    else validateStechen(step, index, h, tools, issues);
   });
 
   if (program.steps.length === 0) {
@@ -212,15 +273,13 @@ function validateAbspanen(s: AbspanenStep, index: number, h: ProgramHeader, tool
   }
 
   const tool = tools.get(s.tool);
-  if (!tool) {
-    add('fehler', 'T', `${nr}: Werkzeug „${s.tool}“ gibt es nicht.`);
-  } else if (s.direction === 'abstechen' && tool.kind !== 'abstecher') {
-    add('fehler', 'T', `${nr}: Für den Abstich brauchst du ein Abstechwerkzeug.`);
-  } else if (s.direction !== 'abstechen' && tool.kind !== 'drehen-aussen') {
+  if (!tool) add('fehler', 'T', `${nr}: Werkzeug „${s.tool}“ gibt es nicht.`);
+  else if (tool.kind !== 'drehen-aussen') {
     add('fehler', 'T', `${nr}: „${s.tool}“ ist kein Außendrehmeißel. Dieser Zyklus braucht einen Drehmeißel.`);
   }
   if (s.edge !== 1) add('fehler', 'D', `${nr}: Das Werkzeug hat nur die Schneide D1.`);
 
+  validateEdgeTreatments(s.edges, 3, index, issues);
   if (s.F <= 0) add('fehler', 'F', `${nr}: Der Vorschub F muss größer als 0 sein.`);
   else if (tool && (s.F < tool.feedRange[0] || s.F > tool.feedRange[1])) {
     add(
@@ -231,25 +290,17 @@ function validateAbspanen(s: AbspanenStep, index: number, h: ProgramHeader, tool
   }
   if (s.speed <= 0) add('fehler', s.speedMode, `${nr}: ${s.speedMode} muss größer als 0 sein.`);
 
-  if (s.direction === 'abstechen') {
-    if (s.X0 <= 0) add('fehler', 'X0', `${nr}: X0 (Abstech-Ø) muss größer als 0 sein.`);
-    if (s.X1 !== 0) add('fehler', 'X1', `${nr}: Der einfache Abstich läuft bis zur Drehmitte (X1 = 0).`);
-  } else if (s.direction === 'gerade') {
-    if (s.X0 === s.X1 && s.Z0 === s.Z1) add('fehler', 'X1', `${nr}: Gerade braucht zwei unterschiedliche Punkte.`);
-  } else {
-    if (s.X1 >= s.X0) {
-      add('fehler', 'X1', `${nr}: X1 muss kleiner als X0 sein. X0 ist außen am Rohteil, X1 ist der Fertigdurchmesser.`);
-    }
-    if (s.Z1 >= s.Z0) {
-      add('fehler', 'Z1', `${nr}: Z1 muss kleiner als Z0 sein. Das Werkstück liegt bei negativen Z-Werten.`);
-    }
-    if (s.direction === 'laengs' && s.X1 < 0) {
-      add('fehler', 'X1', `${nr}: Beim Längsdrehen ist X1 ein Durchmesser und kann nicht negativ sein.`);
-    }
+  if (s.X1 > s.X0) {
+    add('fehler', 'X1', `${nr}: X1 muss kleiner als X0 sein. X0 ist außen am Rohteil, X1 ist der Fertigdurchmesser.`);
   }
-  if (s.Z1 < h.ZB) {
-    add('warnung', 'Z1', `${nr}: Z1 liegt hinter der Bearbeitungsgrenze ZB = ${fmt(h.ZB)}. Dort droht das Futter.`);
+  if (s.X1 === s.X0 && s.edges.every((edge) => edge.mode === 'none')) {
+    add('fehler', 'X1', `${nr}: X0 und X1 sind gleich. Trage eine Fase/einen Radius ein oder ändere den Zieldurchmesser.`);
   }
+  if (s.Z1 >= s.Z0) {
+    add('fehler', 'Z1', `${nr}: Z1 muss kleiner als Z0 sein. Das Werkstück liegt bei negativen Z-Werten.`);
+  }
+  if (s.direction === 'laengs' && s.X1 < 0) add('fehler', 'X1', `${nr}: Beim Längsdrehen ist X1 ein Durchmesser und kann nicht negativ sein.`);
+  if (s.Z1 < h.ZB) add('fehler', 'Z1', `${nr}: Z1 liegt hinter der Bearbeitungsgrenze ZB = ${fmt(h.ZB)}.`);
 
   if ((s.direction === 'laengs' || s.direction === 'plan') && s.machining === 'schruppen') {
     if (s.infeed <= 0) add('fehler', 'D', `${nr}: Die Zustellung D muss größer als 0 sein.`);
@@ -261,14 +312,68 @@ function validateAbspanen(s: AbspanenStep, index: number, h: ProgramHeader, tool
   }
 }
 
+function validateStechen(s: StechenStep, index: number, h: ProgramHeader, tools: ToolCatalog, issues: Issue[]): void {
+  const add = (severity: Severity, field: string | null, message: string) =>
+    issues.push({ severity, step: index, field, message });
+  const nr = `Schritt ${index + 1}`;
+  const tool = tools.get(s.tool);
+  if (!tool) add('fehler', 'T', `${nr}: Werkzeug „${s.tool}“ gibt es nicht.`);
+  else if (tool.kind !== 'abstecher') add('fehler', 'T', `${nr}: Für Stechen brauchst du einen Abstechmeißel.`);
+  if (s.edge !== 1) add('fehler', 'D', `${nr}: Das Werkzeug hat nur die Schneide D1.`);
+  if (![s.F, s.speed, s.X1, s.X2, s.Z0, s.B].every(Number.isFinite)) {
+    add('fehler', null, `${nr}: Alle Maße und Schnittwerte müssen gültige Zahlen sein.`);
+    return;
+  }
+  validateEdgeTreatments(s.edges, s.operation === 'abstechen' ? 2 : 4, index, issues);
+  if (s.F <= 0) add('fehler', 'F', `${nr}: Der Vorschub F muss größer als 0 sein.`);
+  else if (tool && (s.F < tool.feedRange[0] || s.F > tool.feedRange[1])) {
+    add('warnung', 'F', `${nr}: F = ${fmt(s.F)} mm/U liegt außerhalb des Werkzeugbereichs.`);
+  }
+  if (s.speed <= 0) add('fehler', s.speedMode, `${nr}: ${s.speedMode} muss größer als 0 sein.`);
+  if (s.X1 <= 0 || s.X2 < 0 || s.X2 >= s.X1) {
+    add('fehler', 'X2', `${nr}: X1 muss größer als X2 sein; X2 ist der Ziel-Ø (beim Abstechen bis Mitte 0).`);
+  }
+  if (s.operation === 'abstechen') {
+    const minZ = s.Z0 - (tool?.cuttingWidth ?? 0) / 2;
+    if (minZ < h.ZB) add('fehler', 'Z0', `${nr}: Die Schneide reicht bis Z ${fmt(minZ)} hinter die Bearbeitungsgrenze ZB = ${fmt(h.ZB)}.`);
+  } else {
+    if (s.B <= 0) add('fehler', 'B', `${nr}: Die Einstichbreite B muss größer als 0 sein.`);
+    if (tool && s.B < tool.cuttingWidth) {
+      add('fehler', 'B', `${nr}: B = ${fmt(s.B)} mm ist schmaler als die ${fmt(tool.cuttingWidth)}-mm-Schneide.`);
+    }
+    if (s.Z0 < h.ZB || s.Z0 - s.B < h.ZB) {
+      add('fehler', 'B', `${nr}: Der Einstich reicht hinter die Bearbeitungsgrenze ZB = ${fmt(h.ZB)}.`);
+    }
+  }
+}
+
+function validateEdgeTreatments(edges: readonly EdgeTreatment[], count: number, index: number, issues: Issue[]): void {
+  edges.slice(0, count).forEach((edge, edgeIndex) => {
+    if (!Number.isFinite(edge.value) || edge.value < 0) {
+      issues.push({
+        severity: 'fehler',
+        step: index,
+        field: `edge${edgeIndex + 1}`,
+        message: `Schritt ${index + 1}: Fase/Radius ${edgeIndex + 1} darf nicht negativ sein.`,
+      });
+    } else if (edge.mode === 'none' && edge.value !== 0) {
+      issues.push({
+        severity: 'fehler',
+        step: index,
+        field: `edge${edgeIndex + 1}`,
+        message: `Schritt ${index + 1}: Für Fase/Radius ${edgeIndex + 1} erst Fase oder Radius auswählen.`,
+      });
+    }
+  });
+}
+
 export function hasErrors(issues: readonly Issue[]): boolean {
   return issues.some((i) => i.severity === 'fehler');
 }
 
 /** Kurztext eines Schritts für den Arbeitsplan. */
 export function describeStep(step: ProgramStep): string {
-  if (step.direction === 'abstechen') return 'Abstechen bis Mitte';
-  if (step.direction === 'gerade') return 'Gerade fahren';
+  if (step.kind === 'stechen') return step.operation === 'abstechen' ? 'Abstechen' : 'Einstechen';
   const symbol = step.machining === 'schruppen' ? '▽' : '▽▽▽';
   const dir = step.direction === 'laengs' ? 'längs' : 'plan';
   return `Abspanen ${symbol} ${dir}`;

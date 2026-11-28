@@ -29,6 +29,20 @@ export interface PartDefinition {
 
 export const TUTORIAL_PARTS: readonly PartDefinition[] = [
   {
+    id: 'probestueck',
+    name: 'Probestück',
+    drawingNumber: 'T1-ÜBUNG',
+    material: '11SMnPb30',
+    generalTolerance: 'Übungsrohteil',
+    difficulty: 1,
+    outline: [
+      { z: 0, diameter: 25 },
+      { z: -40, diameter: 25 },
+    ],
+    dimensions: [],
+    tutorialHint: 'T1 ist eine JOG-Übung am Rohteil. Die Zeichnung ist hier eine Orientierung, kein Fertigmaß.',
+  },
+  {
     id: 'anschlagbolzen',
     name: 'Anschlagbolzen',
     drawingNumber: 'T2-001',

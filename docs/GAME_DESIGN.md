@@ -307,9 +307,10 @@ Die fiktive Steuerung DIALOG-T (Arbeitsname) ist an Siemens ShopTurn angelehnt: 
 ### 10.1 Bildschirm und Bedienfeld
 
 - **Bildschirm:** Statuszeile (Betriebsart, Programm, Alarme), Arbeitsbereich (Arbeitsplan, Masken, Simulation), Softkeys unten (horizontal) und rechts (vertikal).
-- **Maschinensteuertafel:** Betriebsarten JOG, MDA, AUTO und REF; NC-Start (grün), NC-Stopp (rot), Reset, Einzelsatz; Drehschalter für Vorschub-Override (0–120 %) und Spindel-Override (50–120 %); Eilgang-Override; Spindel, Kühlmittel, Tür; Not-Aus.
+- **Maschinensteuertafel:** Betriebsarten JOG, MDA, AUTO und REF; NC-Start (grün), NC-Stopp (rot), Reset, Einzelsatz; Drehschalter für Vorschub-Override (0–120 %) und Spindel-Override (50–120 %); Eilgang-Override; Spindel, Kühlmittel, Tür; Not-Aus. JOG, Einzelsatz, AUTO, Programm und Programm-Manager sind separate, kleinere quadratische Tasten.
 - **Handrad:** elektronisch, mit Schrittweiten 0,001 / 0,01 / 0,1 mm.
 - **Bedienbereiche:** Maschine, Parameter (Werkzeugliste, Verschleiß, Nullpunkte), Programm, Programm-Manager, Diagnose.
+- **Programm-Manager:** Über die separate Taste erreichbar; die CNC-Dateien liegen unter `Bauer DL 180 / Tutorials`. T1–T3 lassen sich öffnen, kopieren, ausschneiden, einfügen und löschen. Neue Programme werden vorerst nicht angelegt.
 - **Werkzeugliste:** Platz, Typ, Name, Schneide D, Länge X und Z, Radius, Schneidenlage, Plattenwinkel, Verschleiß ΔX und ΔZ.
 - **Hilfebild:** Jede Eingabemaske zeigt eine Skizze, die den gerade gewählten Parameter markiert.
 - **Eingabe:** Maus und Tastatur; Dezimalpunkt und Dezimalkomma werden beide angenommen.
@@ -339,18 +340,18 @@ Das Programmende kann „Wiederholen“ auslösen; damit läuft im Stangenbetrie
 
 | Menü | Arbeitsschritt | Wofür | Wichtige Parameter | Ab |
 | --- | --- | --- | --- | --- |
-| Gerade/Kreis | Werkzeug, Gerade, Kreis | einzelne Bewegungen, Anfahren | T, D, F, V oder S, X, Z, Eilgang | T2 |
-| Drehen | Abspanen | Absätze plan oder längs schruppen und schlichten | Bearbeitung, Lage, X0, Z0, X1, Z1, D, UX, UZ | T2 |
-| Drehen | Einstich | Nuten, etwa für Sicherungsringe | Breite, Tiefe, Fasen/Radien, D, UX, UZ, Anzahl N, Abstand DP | Kapitel 1 |
-| Drehen | Freistich | Form E und F, Gewindefreistich DIN 76 | Form, Größe | Kapitel 1 |
-| Drehen | Gewinde | Längs-, Kegel- und Plangewinde | Steigung P, Gewindetiefe, Zahl der Schnitte, Zustellart, Leerschnitte | Kapitel 1 |
-| Drehen | Abstich | Teil von der Stange trennen | Durchmesser, Fase, Drehzahlgrenze | einfacher Abstich M2, erweitert ab Kapitel 3 |
-| Konturdrehen | Neue Kontur | Kontur im Konturrechner aus Geraden, Bögen, Fasen und Radien | Startpunkt, Elemente, Übergänge | T5 |
-| Konturdrehen | Abspanen, Abspanen Rest | Kontur schruppen und schlichten, Restmaterial mit zweitem Werkzeug | D, UX, UZ, Bearbeitungsrichtung | T5 und Kapitel 2 |
-| Konturdrehen | Stechen, Stechdrehen | tiefe Konturen und steile Flanken | Stechbreite, Zustellung | Kapitel 2 |
+| Drehen → Abspannen | Planen, Längsdrehen | Planflächen und zylindrische Absätze schruppen oder schlichten; Fasen/Radien an drei Stellen | Bearbeitung, Richtung, X0, Z0, X1, Z1, Zustellung, Aufmaß, drei Fasen-/Radiusstellen | T2 |
+| Drehen → Stechen | Abstechen | Teil abtrennen; X1, X2 und Z0 genügen, Z1 wird nicht eingegeben; zwei Fasen-/Radiusstellen | X1, X2, Z0, Vorschub, Schnittgeschwindigkeit oder Drehzahl | M2 |
+| Drehen → Stechen | Einstechen | Nut mit definierter Breite B; vier Fasen-/Radiusstellen. B darf nicht kleiner als die Schneidenbreite sein. | X1, X2, Z0, B, Vorschub, Schnittgeschwindigkeit oder Drehzahl | M2 |
+| Drehen → Gewinde | Gewinde | Längs-, Kegel- und Plangewinde | Steigung P, Gewindetiefe, Zahl der Schnitte, Zustellart, Leerschnitte | Kapitel 1 |
+| Drehen → Freistich | Freistich | Form E und F, Gewindefreistich DIN 76 | Form, Größe | Kapitel 1 |
+| Konturdrehen | Konturzyklen | Schräge Konturen und komplexe Übergänge; einfache Fasen/Radien bleiben Teil des Abspanzyklus | Startpunkt, Elemente, Übergänge | T5 |
 | Bohren | Zentrieren, Bohren mittig, Tieflochbohren, Reiben, Gewinde mittig | Bohrungen in der Drehachse | Durchmesser, Tiefe, Spanbruch, Steigung | T4 bis Kapitel 2 |
 | Fräsen | Tasche, Zapfen, Mehrkant, Nut, Gravur, Konturfräsen | Fräsen mit angetriebenen Werkzeugen | Lage, Maße, Zustellung, Gleich- oder Gegenlauf | Kapitel 4 |
-| Div. | Unterprogramm, Wiederholen, Gegenspindel, Stangenvorschub | Ablauf und Automation | je Funktion | Kapitel 3 und 4 |
+| Simulation | Programm prüfen | Werkzeugbahn und Spannmittel vor dem Fertigen kontrollieren | Aufspannung, Werkzeug, Schnittdaten | T2 |
+| Diverses | Unterprogramm, Wiederholen, Gegenspindel, Stangenvorschub | Ablauf und Automation | je Funktion | Kapitel 3 und 4 |
+
+Die noch nicht freigeschalteten Haupt- und Untergruppen sind deaktiviert dargestellt. Eine Bearbeitung, die hinter die im Programmkopf gesetzte Z-Bearbeitungsgrenze ZB reicht, wird als Fehler gemeldet.
 
 Namen und Parameter orientieren sich an Lehrunterlagen zu ShopTurn ([Siemens SCE: ShopTurn-Grundlagen](https://www.automation.siemens.com/sce-static/learning-training-documents/additional/cnc/sce-700-020-cnc-shopturn-basics-r1508-de.pdf), [Siemens: Stechen und Stechdrehen](https://static.dc.siemens.com/cnc4you/tips-n-tricks/SINUMERIK-live/sinumerik-live-stechdrehen-laengsdrehen-cnc4you-de.pdf), [Nachwuchsstiftung: ShopTurn-Handbuch, Leseprobe](https://shop.nachwuchsstiftung-maschinenbau.de/media/pdf/65/17/25/978_3_942817_63_9_SIN_Operate_ShopTurn_Hand_Lese.pdf)). Ohne angetriebene Werkzeuge bohrt die Startmaschine nur in der Drehmitte; außermittige Bohrungen brauchen C-Achse und angetriebene Werkzeuge.
 
@@ -792,7 +793,7 @@ Gebaut wird in elf Meilensteinen; nach M5 gibt es eine spielbare Demo mit Tutori
 | --- | --- | --- |
 | M0 Projektstart | Vite, TypeScript und Phaser einrichten, leere Szene, Git, GitHub-Repo, GitHub Pages | das leere Spiel lokal und online startet |
 | M1 CNC-Kern | Programmkopf, Zyklus Abspanen, Werkzeugbahn, 2D-Materialabtrag, Tests | ein Testprogramm das richtige Profil erzeugt und alle Tests grün sind |
-| M2 Zeichnung & Prüfung | Bauteildaten, Klemmbrett-Zeichnung mit Zoom/Verschieben, Messung, einfacher Abstich, Tutorialteile T2 und T3 mit Umspannen | T2 und T3 spielbar sind und die Messwerte stimmen |
+| M2 Zeichnung & Prüfung | Bauteildaten, Programm-Manager für T1–T3, dauerhaftes Klemmbrett mit Zoom/Verschieben, genaues Simulationsprofil, Messung, einfacher Abstich, T2 und T3 mit Umspannen | T2 und T3 spielbar sind und die Messwerte stimmen |
 | M3 Maschine bedienen | Bedienfeld, JOG, Handrad, Werkzeug vermessen, Nullpunkt, Einzelsatz, Overrides, Crash | ein fehlerhaftes Programm crasht und ein richtiges sauber einfährt |
 | M4 Werkstatt | Draufsicht, Spielfigur, Zeit, Aufträge per Fax, Geld, Werkzeugshop | ein Auftrag vom Fax bis zur Lieferung durchläuft |
 | M5 Menüs & Speichern | Startmenü, Pausenmenü, Einstellungen, Speicherplätze, Autosave, Export und Import | Speichern, Neuladen und Import ohne Verlust klappen (Demo-Stand) |

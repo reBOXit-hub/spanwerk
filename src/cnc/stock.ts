@@ -1,4 +1,5 @@
 import type { ProgramHeader } from './program';
+import type { PartOutlinePoint } from '../data/parts';
 import type { PathPoint } from './toolpath';
 import { chainAt, sweepPolygon, type Hull, type ToolShape } from './toolShape';
 
@@ -93,6 +94,26 @@ export class StockProfile {
     return new StockProfile(header.ZI, header.ZA, header.XA / 2, inner, dz);
   }
 
+  static fromOutline(outline: readonly PartOutlinePoint[], dz = 0.01): StockProfile {
+    if (outline.length < 2) throw new Error('Ein Rohteilprofil braucht mindestens zwei Konturpunkte.');
+    const zStart = Math.min(...outline.map((point) => point.z));
+    const zEnd = Math.max(...outline.map((point) => point.z));
+    const stock = new StockProfile(zStart, zEnd, 0, 0, dz);
+    stock.segs = Array.from({ length: stock.count }, (_, index) => {
+      const z = stock.zAt(index);
+      for (let pointIndex = 0; pointIndex < outline.length - 1; pointIndex++) {
+        const a = outline[pointIndex]!;
+        const b = outline[pointIndex + 1]!;
+        if (z < Math.min(a.z, b.z) || z > Math.max(a.z, b.z)) continue;
+        const fraction = (z - a.z) / (b.z - a.z);
+        const diameter = a.diameter + (b.diameter - a.diameter) * fraction;
+        return diameter > 0 ? [0, diameter / 2] : [];
+      }
+      return [];
+    });
+    return stock;
+  }
+
   clone(): StockProfile {
     const copy = new StockProfile(this.zStart, this.zEnd, 0, 0, this.dz);
     copy.segs = this.segs.map((s) => [...s]);
@@ -126,6 +147,14 @@ export class StockProfile {
   materialFront(): number | null {
     for (let i = this.count - 1; i >= 0; i--) {
       if ((this.segs[i]?.length ?? 0) > 0) return this.zAt(i) + this.dz / 2;
+    }
+    return null;
+  }
+
+  /** Kleinste Z-Position, an der noch Material ist, oder null */
+  materialBack(): number | null {
+    for (let i = 0; i < this.count; i++) {
+      if ((this.segs[i]?.length ?? 0) > 0) return this.zAt(i) - this.dz / 2;
     }
     return null;
   }

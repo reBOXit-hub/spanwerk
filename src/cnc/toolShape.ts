@@ -40,6 +40,34 @@ export function circleShape(noseRadius: number): ToolShape {
 }
 
 export function buildToolShape(tool: ToolData): ToolShape {
+  if (tool.kind === 'abstecher') {
+    const halfWidth = tool.cuttingWidth / 2;
+    const width = Math.max(0, halfWidth - 0.1);
+    const bladeEnd = tool.cuttingEdgeLength;
+    const holderEnd = bladeEnd + HOLDER_SIZE;
+    return {
+      noseRadius: tool.noseRadius,
+      cutting: [
+        { z: -halfWidth, r: 0 },
+        { z: halfWidth, r: 0 },
+        { z: halfWidth, r: bladeEnd },
+        { z: -halfWidth, r: bladeEnd },
+      ],
+      body: [
+        { z: -width, r: bladeEnd },
+        { z: width, r: bladeEnd },
+        { z: width, r: holderEnd },
+        { z: -width, r: holderEnd },
+      ],
+      insert: [
+        { z: -halfWidth, r: 0 },
+        { z: halfWidth, r: 0 },
+        { z: halfWidth, r: bladeEnd },
+        { z: -halfWidth, r: bladeEnd },
+      ],
+      cuttingEdgeLength: bladeEnd,
+    };
+  }
   if (tool.kind !== 'drehen-aussen' || tool.insertAngle === null) {
     return circleShape(tool.noseRadius);
   }

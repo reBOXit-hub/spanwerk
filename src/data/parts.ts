@@ -1,0 +1,78 @@
+export interface PartOutlinePoint {
+  z: number;
+  diameter: number;
+}
+
+export interface PartDimension {
+  id: string;
+  label: string;
+  kind: 'diameter' | 'length' | 'chamfer';
+  nominal: number;
+  lowerDeviation: number;
+  upperDeviation: number;
+  z?: number;
+  recommendedInstrument: string;
+}
+
+export interface PartDefinition {
+  id: string;
+  name: string;
+  drawingNumber: string;
+  material: string;
+  generalTolerance: string;
+  difficulty: number;
+  outline: readonly PartOutlinePoint[];
+  setup2StockOutline?: readonly PartOutlinePoint[];
+  dimensions: readonly PartDimension[];
+  tutorialHint: string;
+}
+
+export const TUTORIAL_PARTS: readonly PartDefinition[] = [
+  {
+    id: 'anschlagbolzen',
+    name: 'Anschlagbolzen',
+    drawingNumber: 'T2-001',
+    material: '11SMnPb30',
+    generalTolerance: 'ISO 2768-m',
+    difficulty: 1,
+    outline: [
+      { z: 0, diameter: 20 },
+      { z: -30, diameter: 20 },
+    ],
+    dimensions: [
+      { id: 'diameter', label: 'Ø 20', kind: 'diameter', nominal: 20, lowerDeviation: -0.2, upperDeviation: 0.2, z: -15, recommendedInstrument: 'Messschieber' },
+      { id: 'length', label: '30', kind: 'length', nominal: 30, lowerDeviation: -0.2, upperDeviation: 0.2, recommendedInstrument: 'Messschieber' },
+    ],
+    tutorialHint: 'X wird als Durchmesser programmiert. Drehe den Zapfen auf Ø 20 und trenne ihn bei Z −30 ab.',
+  },
+  {
+    id: 'distanzbolzen',
+    name: 'Distanzbolzen',
+    drawingNumber: 'T3-001',
+    material: '11SMnPb30',
+    generalTolerance: 'ISO 2768-m',
+    difficulty: 1,
+    outline: [
+      { z: 0, diameter: 18 },
+      { z: -1, diameter: 20 },
+      { z: -39, diameter: 20 },
+      { z: -40, diameter: 18 },
+    ],
+    setup2StockOutline: [
+      { z: 0, diameter: 20 },
+      { z: -39, diameter: 20 },
+      { z: -40, diameter: 18 },
+    ],
+    dimensions: [
+      { id: 'diameter', label: 'Ø 20', kind: 'diameter', nominal: 20, lowerDeviation: -0.2, upperDeviation: 0.2, z: -20, recommendedInstrument: 'Messschieber' },
+      { id: 'length', label: '40', kind: 'length', nominal: 40, lowerDeviation: -0.3, upperDeviation: 0.3, recommendedInstrument: 'Messschieber' },
+      { id: 'chamfer-front', label: '1 × 45°', kind: 'chamfer', nominal: 1, lowerDeviation: -0.2, upperDeviation: 0.2, z: -0.5, recommendedInstrument: 'Fasenlehre' },
+      { id: 'chamfer-back', label: '1 × 45°', kind: 'chamfer', nominal: 1, lowerDeviation: -0.2, upperDeviation: 0.2, z: -39.5, recommendedInstrument: 'Fasenlehre' },
+    ],
+    tutorialHint: 'Die Zeichnung zeigt beide Fasen. Nach dem Abstechen wird das Teil von Hand umgespannt und die zweite Seite geplant.',
+  },
+];
+
+export function findPart(id: string): PartDefinition | undefined {
+  return TUTORIAL_PARTS.find((part) => part.id === id);
+}

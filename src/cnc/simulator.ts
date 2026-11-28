@@ -52,6 +52,8 @@ export interface SimulationOptions {
   machine?: MachineData;
   /** Scheibenbreite des Materialmodells in mm */
   dz?: number;
+  /** Bereits vorgedrehtes Teil für eine zweite Aufspannung. */
+  initialStock?: StockProfile;
 }
 
 export interface SimulationResult {
@@ -139,7 +141,7 @@ export function simulateProgram(program: Program, options: SimulationOptions): S
   const material = findMaterial(options.materialId);
   const issues = validateProgram(program, tools, machine);
   const h = program.header;
-  const blank = StockProfile.fromHeader(h, options.dz);
+  const blank = options.initialStock?.clone() ?? StockProfile.fromHeader(h, options.dz);
 
   if (!material) {
     issues.push({ severity: 'fehler', step: null, field: null, message: `Werkstoff „${options.materialId}“ ist unbekannt.` });

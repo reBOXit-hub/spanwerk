@@ -21,8 +21,10 @@ export const TESTBENCH_CSS = `
   font-family:monospace; font-size:8px; line-height:10px; color:${P.screenText}; user-select:none; }
 .dt-root * { box-sizing:border-box; }
 .dt-status { position:absolute; ${box(LAYOUT.status)} background:${P.screenLine}; color:${P.white};
-  padding:1px 4px; white-space:nowrap; overflow:hidden; pointer-events:auto; }
+  padding:1px 60px 1px 4px; white-space:nowrap; overflow:hidden; pointer-events:auto; }
 .dt-status b { color:${P.warnYellow}; font-weight:bold; }
+.dt-clipboard-toggle { position:absolute; right:2px; top:0; height:11px; font:inherit; font-size:8px;
+  line-height:8px; padding:0 3px; border:1px solid ${P.white}; color:${P.night}; background:${P.warnYellow}; cursor:pointer; }
 .dt-left { position:absolute; ${box(LAYOUT.left)} background:${P.screenPanel}; border:1px solid ${P.screenLine};
   padding:3px; overflow-y:auto; overflow-x:hidden; pointer-events:auto; scrollbar-width:thin; }
 .dt-view-frame { position:absolute; ${box(LAYOUT.view)} border:1px solid ${P.screenLine}; }
@@ -119,4 +121,31 @@ select.dt-input { padding:0; height:11px; }
 .dt-labels { position:absolute; left:0; top:0; width:640px; height:360px; pointer-events:none; overflow:hidden; }
 .dt-label { position:absolute; white-space:nowrap; font-size:8px; line-height:8px; padding:0 1px;
   background:${P.screenBg}cc; }
+.dt-clipboard-window { position:absolute; z-index:8; left:42px; top:18px; width:556px; max-height:302px;
+  overflow:auto; padding:4px; pointer-events:auto; color:${P.screenText}; background:${P.screenPanel};
+  border:1px solid ${P.warnYellow}; box-shadow:0 0 0 2px ${P.screenBg}; }
+.dt-clipboard-heading { display:flex; justify-content:space-between; gap:4px; padding:1px 2px 3px;
+  border-bottom:1px solid ${P.screenLine}; color:${P.screenDim}; white-space:nowrap; overflow:hidden; }
+.dt-clipboard-heading b { color:${P.warnYellow}; }
+.dt-clipboard-controls { display:flex; gap:3px; justify-content:flex-end; padding:3px 0; }
+.dt-clipboard-control { font:inherit; font-size:8px; line-height:9px; color:${P.night}; background:${P.concreteLight};
+  border:1px solid ${P.white}; padding:1px 4px; cursor:pointer; }
+.dt-drawing-viewport { height:185px; overflow:hidden; touch-action:none; cursor:grab;
+  background:#e6dfc9; border:1px solid ${P.screenLine}; }
+.dt-drawing-viewport:active { cursor:grabbing; }
+.dt-drawing-viewport svg { display:block; max-width:none; transform-origin:center center; }
+.dt-blueprint-title { font-family:monospace; font-size:12px; font-weight:bold; fill:#27394a; }
+.dt-blueprint-note { font-family:monospace; font-size:8px; fill:#27394a; }
+.dt-blueprint-axis { stroke:#596673; stroke-width:0.6; stroke-dasharray:8 3 2 3; }
+.dt-blueprint-dimension { font-family:monospace; font-size:9px; fill:#27394a; cursor:pointer; }
+.dt-blueprint-dimension.selected { fill:#a63328; font-weight:bold; }
+.dt-blueprint-dim-line { stroke:#27394a; stroke-width:0.7; }
+.dt-drawing-measurements { padding:2px 1px 0; }
+.dt-measurement-row { display:grid; grid-template-columns:70px 1fr 64px; gap:4px; cursor:pointer;
+  padding:1px 3px; border-bottom:1px solid ${P.screenLine}; }
+.dt-measurement-row.dt-dimension-selected { background:${P.screenLine}; }
+.dt-measure-passend { color:${P.ok}; }
+.dt-measure-uebermass, .dt-measure-untermaß { color:${P.alarm}; }
+.dt-measure-nichtmessbar { color:${P.warnYellow}; }
+.dt-tutorial-hint { color:${P.warnYellow}; padding:3px 1px 1px; }
 `;

@@ -220,8 +220,29 @@ export function generateToolpath(program: Program, tools: ToolCatalog = TOOL_CAT
 
     if (step.direction === 'laengs') {
       abspanenLaengs(b, h, step);
-    } else {
+    } else if (step.direction === 'plan') {
       abspanenPlan(b, h, step);
+    } else if (step.direction === 'gerade') {
+      const rho = b.noseRadius;
+      const dz = step.Z1 - step.Z0;
+      const dr = (step.X1 - step.X0) / 2;
+      const length = Math.hypot(dz, dr);
+      let normalZ = -dr / length;
+      let normalR = dz / length;
+      if (normalR < 0) {
+        normalZ = -normalZ;
+        normalR = -normalR;
+      }
+      const startZ = step.Z0 + normalZ * rho;
+      const startR = step.X0 / 2 + normalR * rho;
+      b.approach(startZ + normalZ * h.SC, startR + normalR * h.SC);
+      b.cut(step.Z1 + normalZ * rho, step.X1 / 2 + normalR * rho);
+    } else {
+      const rho = b.noseRadius;
+      const cutZ = step.Z0 - tool.cuttingWidth / 2;
+      b.approach(cutZ, step.X0 / 2 + h.SC + rho);
+      b.rapid(cutZ, step.X0 / 2 + rho);
+      b.cut(cutZ, 0);
     }
     retract(b, h);
   });

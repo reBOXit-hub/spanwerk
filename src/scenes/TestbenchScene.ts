@@ -3,11 +3,12 @@ import { PALETTE, toColorNumber } from '../art/palette';
 import { describeStep, type Program, type ProgramHeader } from '../cnc/program';
 import { cuttingSpeed, spindleSpeed } from '../cnc/formulas';
 import { cuttingDiameter, effectiveRpm, feedRateAt, rapidMoveTime, simulateProgram, type SimulationResult } from '../cnc/simulator';
-import type { StockProfile } from '../cnc/stock';
+import { StockProfile } from '../cnc/stock';
 import type { Move, PathPoint } from '../cnc/toolpath';
 import { buildToolShape, type ToolShape } from '../cnc/toolShape';
 import { formatDecimal } from '../core/decimal';
-import { createAnschlagbolzen, EXAMPLE_MATERIAL_ID } from '../data/examplePrograms';
+import { createTutorialT2, EXAMPLE_MATERIAL_ID } from '../data/examplePrograms';
+import { findPart } from '../data/parts';
 import { BAUER_DL180 } from '../data/machines';
 import { TOOL_CATALOG } from '../data/tools';
 import { loadTestbench } from '../ui/testbenchStorage';
@@ -16,7 +17,7 @@ import { TestbenchUI, type PreviewRequest, type SimCommand, type SimStatus, type
 import { clipLine, clipPolygon, ViewTransform, type Rect } from '../ui/viewTransform';
 
 /**
- * DIALOG-T-Testbank (M1): Programm eingeben, Vorschau sehen, simulieren.
+ * DIALOG-T-Testbank (M2): Programm eingeben, Vorschau sehen, simulieren und messen.
  * Die Szene zeichnet nur; Prüfung und Simulation macht der CNC-Kern.
  */
 
@@ -48,6 +49,8 @@ interface PreviewState {
 interface SimRun {
   program: Program;
   materialId: string;
+  partId: string;
+  setup: 1 | 2;
   result: SimulationResult;
   stock: StockProfile;
   shapes: Map<string, ToolShape>;
@@ -102,13 +105,18 @@ export class TestbenchScene extends Phaser.Scene {
 
     const parent = this.game.canvas.parentElement;
     if (!parent) throw new Error('Canvas hat kein Elternelement.');
-    const initial = loadTestbench() ?? { program: createAnschlagbolzen(), materialId: EXAMPLE_MATERIAL_ID };
+    const initial = loadTestbench() ?? {
+      program: createTutorialT2(),
+      materialId: EXAMPLE_MATERIAL_ID,
+      partId: 'anschlagbolzen',
+      setup: 1 as const,
+    };
 
     this.ui = new TestbenchUI(
       parent,
       {
         preview: (request) => this.showPreview(request),
-        startSimulation: (program, materialId) => this.startSimulation(program, materialId),
+        startSimulation: (program, materialId, partId, setup) => this.startSimulation(program, materialId, partId, setup),
         simCommand: (command) => this.simCommand(command),
         leaveSimulation: () => {
           this.sim = null;
@@ -160,12 +168,18 @@ export class TestbenchScene extends Phaser.Scene {
   // ------------------------------------------------------------ Vorschau (Hilfebild)
 
   private showPreview(request: PreviewRequest): SimulationResult {
-    const result = simulateProgram(request.program, { materialId: request.materialId });
+    const part = findPart(request.partId);
+    const initialStock =
+      request.setup === 2 && part?.setup2StockOutline ? StockProfile.fromOutline(part.setup2StockOutline) : undefined;
+    const result = simulateProgram(request.program, { materialId: request.materialId, initialStock });
     // Gezeichnet wird das Werkstück so, wie es nach dem gewählten Schritt aussieht
     const focus = request.focusStep;
     const shown =
       typeof focus === 'number' && focus < request.program.steps.length - 1
-        ? simulateProgram({ ...request.program, steps: request.program.steps.slice(0, focus + 1) }, { materialId: request.materialId })
+        ? simulateProgram(
+            { ...request.program, steps: request.program.steps.slice(0, focus + 1) },
+            { materialId: request.materialId, initialStock },
+          )
         : result;
     this.preview = { request, result: shown.valid ? shown : result };
     if (!this.sim) this.drawPreview();
@@ -191,18 +205,19 @@ export class TestbenchScene extends Phaser.Scene {
 
     this.drawBase(h, result.stock, labels);
 
-    // Werkzeugbahn des gewählten Schritts
-    const focus = request.focusStep;
-    const moves = result.toolpath?.moves ?? [];
-    for (const move of moves) {
-      if (typeof focus === 'number' ? move.stepIndex === focus : false) this.drawMove(move, 1);
-    }
-    if (typeof focus === 'number') {
-      const step = program.steps[focus];
-      if (step) this.drawStepRegion(step.X0, step.Z0, step.X1, step.Z1);
-      if (step) this.drawFieldMarker(request.focusField, step as unknown as Record<string, unknown>, h, labels);
-    } else if (focus === 'kopf') {
-      this.drawFieldMarker(request.focusField, null, h, labels);
+    if (request.tutorial) {
+      const focus = request.focusStep;
+      const moves = result.toolpath?.moves ?? [];
+      for (const move of moves) {
+        if (typeof focus === 'number' ? move.stepIndex === focus : false) this.drawMove(move, 1);
+      }
+      if (typeof focus === 'number') {
+        const step = program.steps[focus];
+        if (step) this.drawStepRegion(step.X0, step.Z0, step.X1, step.Z1);
+        if (step) this.drawFieldMarker(request.focusField, step as unknown as Record<string, unknown>, h, labels);
+      } else if (focus === 'kopf') {
+        this.drawFieldMarker(request.focusField, null, h, labels);
+      }
     }
 
     if (result.crash) this.drawCrash(result.crash.point, result.toolpath?.moves[result.crash.moveIndex]?.noseRadius ?? 0.8);
@@ -450,8 +465,16 @@ export class TestbenchScene extends Phaser.Scene {
 
   // ------------------------------------------------------------ Simulation
 
-  private startSimulation(program: Program, materialId: string, tempoIndex = DEFAULT_TEMPO): void {
-    const result = simulateProgram(program, { materialId });
+  private startSimulation(
+    program: Program,
+    materialId: string,
+    partId: string,
+    setup: 1 | 2,
+    tempoIndex = DEFAULT_TEMPO,
+  ): void {
+    const part = findPart(partId);
+    const initialStock = setup === 2 && part?.setup2StockOutline ? StockProfile.fromOutline(part.setup2StockOutline) : undefined;
+    const result = simulateProgram(program, { materialId, initialStock });
     const h = program.header;
     this.view = this.makeView(h, program);
     const moves = result.toolpath?.moves ?? [];
@@ -463,6 +486,8 @@ export class TestbenchScene extends Phaser.Scene {
     this.sim = {
       program,
       materialId,
+      partId,
+      setup,
       result,
       stock: result.blank.clone(),
       shapes,
@@ -496,7 +521,7 @@ export class TestbenchScene extends Phaser.Scene {
     if (!sim || !sim.result.valid) return;
     switch (command) {
       case 'toggle':
-        if (sim.done) this.startSimulation(sim.program, sim.materialId, sim.tempoIndex);
+        if (sim.done) this.startSimulation(sim.program, sim.materialId, sim.partId, sim.setup, sim.tempoIndex);
         else sim.playing = !sim.playing;
         break;
       case 'slower':
@@ -514,7 +539,7 @@ export class TestbenchScene extends Phaser.Scene {
         if (!sim.playing) this.drawSim();
         break;
       case 'restart':
-        this.startSimulation(sim.program, sim.materialId, sim.tempoIndex);
+        this.startSimulation(sim.program, sim.materialId, sim.partId, sim.setup, sim.tempoIndex);
         return;
     }
     this.pushSimStatus();

@@ -149,7 +149,7 @@ Jedes Teil kommt als technische Zeichnung, die das Spiel aus Bauteildaten erzeug
 - **Darstellung:** Seitenansicht mit Halbschnitt im Papier- oder Blaupausen-Look, Schriftfeld mit Kunde, Zeichnungsnummer, Werkstoff, Maßstab und Allgemeintoleranz.
 - **Inhalte:** Durchmesser- und Längenmaße, Passungen (z. B. Ø 20 h7), Plus-minus-Toleranzen, Oberflächenangaben (Ra 3,2 / 1,6 / 0,8), Fasen, Radien, Gewinde (M10, M16 × 1,5), Freistiche (DIN 509 Form E und F, DIN 76).
 - **Bedienung:** zoomen, verschieben, Maße anklicken. Im Lernmodus erklärt ein Klick das Symbol, etwa: „Ø 20 h7 heißt hier 19,979 bis 20,000 mm.“
-- Die Zeichnung bleibt als verschiebbares Fenster neben dem Programm-Editor offen.
+- Die Zeichnung hängt während der Programmierung als gut lesbares Klemmbrett neben dem Arbeitsplan. Ein Klick öffnet sie groß; Mausrad oder Plus/Minus zoomen, Ziehen verschiebt den Ausschnitt. Kontur- und Programmierhinweise gibt es nur in Tutoriallektionen; später liest du die Maße direkt aus der technischen Zeichnung.
 
 ### Bauteildaten (Vorgabe für die Umsetzung)
 
@@ -238,7 +238,7 @@ Werkzeuge sind dein wichtigstes Kapital: Ohne passendes Werkzeug ist ein Merkmal
 | --- | --- | --- |
 | Drehen außen | weitere Plattenformen (55°, 80°, rund), Eckenradien 0,2–1,2 mm | Start |
 | Drehen innen | Bohrstangen zum Innendrehen | Kapitel 1 |
-| Stechen und Abstechen | Stechdrehmeißel 3 mm, Abstechschwert | Kapitel 1 und 3 |
+| Stechen und Abstechen | Stechdrehmeißel 3 mm, einfacher Abstich ab M2; erweiterte Abstich-/Stangenfunktionen | M2 sowie Kapitel 1 und 3 |
 | Gewinde | Gewindedrehmeißel außen und innen, Gewindebohrer | Kapitel 1 und 2 |
 | Bohren | Zentrierbohrer, HSS-Bohrer, Hartmetallbohrer mit Innenkühlung, Reibahle | Start bis Kapitel 3 |
 | Angetriebene Werkzeuge | Schaftfräser, Bohrer axial und radial, Gravierstichel | Kapitel 4 |
@@ -344,7 +344,7 @@ Das Programmende kann „Wiederholen“ auslösen; damit läuft im Stangenbetrie
 | Drehen | Einstich | Nuten, etwa für Sicherungsringe | Breite, Tiefe, Fasen/Radien, D, UX, UZ, Anzahl N, Abstand DP | Kapitel 1 |
 | Drehen | Freistich | Form E und F, Gewindefreistich DIN 76 | Form, Größe | Kapitel 1 |
 | Drehen | Gewinde | Längs-, Kegel- und Plangewinde | Steigung P, Gewindetiefe, Zahl der Schnitte, Zustellart, Leerschnitte | Kapitel 1 |
-| Drehen | Abstich | Teil von der Stange trennen | Durchmesser, Fase, Drehzahlgrenze | Kapitel 3 |
+| Drehen | Abstich | Teil von der Stange trennen | Durchmesser, Fase, Drehzahlgrenze | einfacher Abstich M2, erweitert ab Kapitel 3 |
 | Konturdrehen | Neue Kontur | Kontur im Konturrechner aus Geraden, Bögen, Fasen und Radien | Startpunkt, Elemente, Übergänge | T5 |
 | Konturdrehen | Abspanen, Abspanen Rest | Kontur schruppen und schlichten, Restmaterial mit zweitem Werkzeug | D, UX, UZ, Bearbeitungsrichtung | T5 und Kapitel 2 |
 | Konturdrehen | Stechen, Stechdrehen | tiefe Konturen und steile Flanken | Stechbreite, Zustellung | Kapitel 2 |
@@ -792,7 +792,7 @@ Gebaut wird in elf Meilensteinen; nach M5 gibt es eine spielbare Demo mit Tutori
 | --- | --- | --- |
 | M0 Projektstart | Vite, TypeScript und Phaser einrichten, leere Szene, Git, GitHub-Repo, GitHub Pages | das leere Spiel lokal und online startet |
 | M1 CNC-Kern | Programmkopf, Zyklus Abspanen, Werkzeugbahn, 2D-Materialabtrag, Tests | ein Testprogramm das richtige Profil erzeugt und alle Tests grün sind |
-| M2 Zeichnung & Prüfung | Bauteildaten, Zeichnungsansicht, Messung, Tutorialteile T2 und T3 | T2 und T3 spielbar sind und die Messwerte stimmen |
+| M2 Zeichnung & Prüfung | Bauteildaten, Klemmbrett-Zeichnung mit Zoom/Verschieben, Messung, einfacher Abstich, Tutorialteile T2 und T3 mit Umspannen | T2 und T3 spielbar sind und die Messwerte stimmen |
 | M3 Maschine bedienen | Bedienfeld, JOG, Handrad, Werkzeug vermessen, Nullpunkt, Einzelsatz, Overrides, Crash | ein fehlerhaftes Programm crasht und ein richtiges sauber einfährt |
 | M4 Werkstatt | Draufsicht, Spielfigur, Zeit, Aufträge per Fax, Geld, Werkzeugshop | ein Auftrag vom Fax bis zur Lieferung durchläuft |
 | M5 Menüs & Speichern | Startmenü, Pausenmenü, Einstellungen, Speicherplätze, Autosave, Export und Import | Speichern, Neuladen und Import ohne Verlust klappen (Demo-Stand) |

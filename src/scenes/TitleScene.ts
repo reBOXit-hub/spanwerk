@@ -8,7 +8,7 @@ const FONT = 'monospace';
 /**
  * Platzhalter-Titelbild: Schriftzug, ein Pixel-Drehmeißel und
  * „Klicken zum Starten“ (Browser erlauben Ton erst nach dem ersten Klick).
- * Ein Klick öffnet in M1 die DIALOG-T-Testbank.
+ * Ein Klick öffnet die DIALOG-T-Testbank.
  */
 export class TitleScene extends Phaser.Scene {
   constructor() {
@@ -64,7 +64,7 @@ export class TitleScene extends Phaser.Scene {
     this.tweens.add({ targets: prompt, alpha: 0.2, duration: 600, yoyo: true, repeat: -1 });
 
     this.add
-      .text(GAME_WIDTH - 6, GAME_HEIGHT - 6, 'M1 · v0.1.0', {
+      .text(GAME_WIDTH - 6, GAME_HEIGHT - 6, 'M2 · v0.1.0', {
         fontFamily: FONT,
         fontSize: '8px',
         color: PALETTE.woodLight,
@@ -72,7 +72,7 @@ export class TitleScene extends Phaser.Scene {
       .setOrigin(1, 1);
 
     this.input.once('pointerdown', () => {
-      // M1: Die Werkstatt fehlt noch, darum geht es direkt zur Steuerung (Testbank)
+      // Die Werkstatt fehlt noch, darum geht es direkt zur Steuerung (Testbank)
       this.scene.start('Testbench');
     });
   }

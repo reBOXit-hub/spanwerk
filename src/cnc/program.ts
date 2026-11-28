@@ -47,11 +47,11 @@ export interface ProgramHeader {
 }
 
 export type Machining = 'schruppen' | 'schlichten';
-export type CutDirection = 'laengs' | 'plan';
+export type CutDirection = 'laengs' | 'plan' | 'gerade' | 'abstechen';
 export type SpeedMode = 'V' | 'S';
 
 /**
- * Arbeitsschritt „Abspanen“ (Form Gerade, Lage außen).
+ * Arbeitsschritt für Abspanen, eine Gerade oder den einfachen Abstich.
  * Zerspant wird das Rechteck zwischen Startpunkt (X0, Z0) und Endpunkt (X1, Z1).
  * Fertig ist danach: Ø X1 von Z0 bis Z1 und eine Planschulter bei Z1.
  */
@@ -214,8 +214,10 @@ function validateAbspanen(s: AbspanenStep, index: number, h: ProgramHeader, tool
   const tool = tools.get(s.tool);
   if (!tool) {
     add('fehler', 'T', `${nr}: Werkzeug „${s.tool}“ gibt es nicht.`);
-  } else if (tool.kind !== 'drehen-aussen') {
-    add('fehler', 'T', `${nr}: „${s.tool}“ ist kein Drehmeißel. Abspanen geht nur mit einem Außendrehmeißel.`);
+  } else if (s.direction === 'abstechen' && tool.kind !== 'abstecher') {
+    add('fehler', 'T', `${nr}: Für den Abstich brauchst du ein Abstechwerkzeug.`);
+  } else if (s.direction !== 'abstechen' && tool.kind !== 'drehen-aussen') {
+    add('fehler', 'T', `${nr}: „${s.tool}“ ist kein Außendrehmeißel. Dieser Zyklus braucht einen Drehmeißel.`);
   }
   if (s.edge !== 1) add('fehler', 'D', `${nr}: Das Werkzeug hat nur die Schneide D1.`);
 
@@ -229,20 +231,27 @@ function validateAbspanen(s: AbspanenStep, index: number, h: ProgramHeader, tool
   }
   if (s.speed <= 0) add('fehler', s.speedMode, `${nr}: ${s.speedMode} muss größer als 0 sein.`);
 
-  if (s.X1 >= s.X0) {
-    add('fehler', 'X1', `${nr}: X1 muss kleiner als X0 sein. X0 ist außen am Rohteil, X1 ist der Fertigdurchmesser.`);
-  }
-  if (s.Z1 >= s.Z0) {
-    add('fehler', 'Z1', `${nr}: Z1 muss kleiner als Z0 sein. Das Werkstück liegt bei negativen Z-Werten.`);
-  }
-  if (s.direction === 'laengs' && s.X1 < 0) {
-    add('fehler', 'X1', `${nr}: Beim Längsdrehen ist X1 ein Durchmesser und kann nicht negativ sein.`);
+  if (s.direction === 'abstechen') {
+    if (s.X0 <= 0) add('fehler', 'X0', `${nr}: X0 (Abstech-Ø) muss größer als 0 sein.`);
+    if (s.X1 !== 0) add('fehler', 'X1', `${nr}: Der einfache Abstich läuft bis zur Drehmitte (X1 = 0).`);
+  } else if (s.direction === 'gerade') {
+    if (s.X0 === s.X1 && s.Z0 === s.Z1) add('fehler', 'X1', `${nr}: Gerade braucht zwei unterschiedliche Punkte.`);
+  } else {
+    if (s.X1 >= s.X0) {
+      add('fehler', 'X1', `${nr}: X1 muss kleiner als X0 sein. X0 ist außen am Rohteil, X1 ist der Fertigdurchmesser.`);
+    }
+    if (s.Z1 >= s.Z0) {
+      add('fehler', 'Z1', `${nr}: Z1 muss kleiner als Z0 sein. Das Werkstück liegt bei negativen Z-Werten.`);
+    }
+    if (s.direction === 'laengs' && s.X1 < 0) {
+      add('fehler', 'X1', `${nr}: Beim Längsdrehen ist X1 ein Durchmesser und kann nicht negativ sein.`);
+    }
   }
   if (s.Z1 < h.ZB) {
     add('warnung', 'Z1', `${nr}: Z1 liegt hinter der Bearbeitungsgrenze ZB = ${fmt(h.ZB)}. Dort droht das Futter.`);
   }
 
-  if (s.machining === 'schruppen') {
+  if ((s.direction === 'laengs' || s.direction === 'plan') && s.machining === 'schruppen') {
     if (s.infeed <= 0) add('fehler', 'D', `${nr}: Die Zustellung D muss größer als 0 sein.`);
     else if (tool && s.infeed > tool.maxDepth) {
       add('warnung', 'D', `${nr}: D = ${fmt(s.infeed)} mm ist zu viel für ${tool.id} (max. ${fmt(tool.maxDepth)} mm).`);
@@ -258,6 +267,8 @@ export function hasErrors(issues: readonly Issue[]): boolean {
 
 /** Kurztext eines Schritts für den Arbeitsplan. */
 export function describeStep(step: ProgramStep): string {
+  if (step.direction === 'abstechen') return 'Abstechen bis Mitte';
+  if (step.direction === 'gerade') return 'Gerade fahren';
   const symbol = step.machining === 'schruppen' ? '▽' : '▽▽▽';
   const dir = step.direction === 'laengs' ? 'längs' : 'plan';
   return `Abspanen ${symbol} ${dir}`;

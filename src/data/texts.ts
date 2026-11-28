@@ -1,5 +1,5 @@
 /**
- * Hilfetexte zu den Parametern der Eingabemasken (Testbank M1).
+ * Hilfetexte zu den Parametern der Eingabemasken (Testbank M2).
  * Kurz halten: Sie stehen unter der Maske in einer Zeile von etwa zwei Sätzen.
  */
 export const HEADER_HELP: Readonly<Record<string, string>> = {
@@ -28,7 +28,9 @@ export const ABSPANEN_HELP: Readonly<Record<string, string>> = {
   V: 'Schnittgeschwindigkeit vc in m/min. Richtwert hängt von Werkstoff und Schneidstoff ab.',
   S: 'Feste Drehzahl in 1/min.',
   machining: '▽ Schruppen: viele Schnitte bis aufs Aufmaß. ▽▽▽ Schlichten: ein Schnitt auf Fertigmaß.',
-  direction: 'Längs: Schnitte entlang Z (Durchmesser). Plan: Schnitte quer zur Achse (Planfläche).',
+  direction: 'Längs und Plan bearbeiten Flächen. Gerade fährt eine Fase; Abstechen trennt das Teil mit dem 3-mm-Werkzeug.',
+  abstechen: 'Einfacher Abstich: radial bis zur Drehmitte. X0 ist der Außendurchmesser, Z0 die gewünschte Trennfläche.',
+  gerade: 'Fährt eine Gerade zwischen den Punkten X0/Z0 und X1/Z1. So programmierst du im Tutorial zum Beispiel eine Fase.',
   X0: 'Startdurchmesser: außen am Rohteil (Ø).',
   Z0: 'Start in Z: dort, wo das Material beginnt.',
   X1: 'Fertigdurchmesser (Ø). Beim Plandrehen bis zur Mitte: −2 × rε, z. B. −1,6.',

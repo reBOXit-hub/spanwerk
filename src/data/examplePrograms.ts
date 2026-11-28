@@ -99,3 +99,128 @@ export function createAnschlagbolzen(): Program {
 }
 
 export const EXAMPLE_MATERIAL_ID = '11SMnPb30';
+
+export function createTutorialT2(): Program {
+  const program = createAnschlagbolzen();
+  program.name = 'T2_ANSCHLAGBOLZEN';
+  program.header = { ...program.header, ZI: -40, ZB: -32 };
+  program.steps.push({
+    kind: 'abspanen',
+    tool: 'ABSTECHER_3',
+    edge: 1,
+    F: 0.08,
+    speedMode: 'S',
+    speed: 900,
+    machining: 'schlichten',
+    direction: 'abstechen',
+    X0: 25,
+    Z0: -30,
+    X1: 0,
+    Z1: -30,
+    infeed: 0,
+    UX: 0,
+    UZ: 0,
+  });
+  return program;
+}
+
+export function createTutorialT3Setup1(): Program {
+  const program = createAnschlagbolzen();
+  program.name = 'T3_DISTANZBOLZEN_S1';
+  program.header = { ...program.header, XA: 25, ZA: 1, ZI: -45, ZB: -42 };
+  program.steps = [
+    { ...program.steps[0]!, X0: 27 },
+    {
+      ...program.steps[1]!,
+      X0: 25,
+      X1: 20,
+      Z1: -40,
+      UX: 0.2,
+      UZ: 0.1,
+    },
+    {
+      ...program.steps[3]!,
+      X0: 25,
+      X1: 20,
+      Z1: -40,
+    },
+    {
+      kind: 'abspanen',
+      tool: 'SCHLICHTER_35',
+      edge: 1,
+      F: 0.1,
+      speedMode: 'V',
+      speed: 200,
+      machining: 'schlichten',
+      direction: 'gerade',
+      X0: 20,
+      Z0: -1,
+      X1: 18,
+      Z1: 0,
+      infeed: 0,
+      UX: 0,
+      UZ: 0,
+    },
+    {
+      kind: 'abspanen',
+      tool: 'ABSTECHER_3',
+      edge: 1,
+      F: 0.08,
+      speedMode: 'S',
+      speed: 900,
+      machining: 'schlichten',
+      direction: 'abstechen',
+      X0: 25,
+      Z0: -40,
+      X1: 0,
+      Z1: -40,
+      infeed: 0,
+      UX: 0,
+      UZ: 0,
+    },
+  ];
+  return program;
+}
+
+export function createTutorialT3Setup2(): Program {
+  const program = createAnschlagbolzen();
+  program.name = 'T3_DISTANZBOLZEN_S2';
+  program.header = { ...program.header, XA: 20, ZA: 0, ZI: -40, ZB: -39, XRA: 25, ZRA: 5 };
+  program.steps = [
+    {
+      kind: 'abspanen',
+      tool: 'SCHLICHTER_35',
+      edge: 1,
+      F: 0.1,
+      speedMode: 'V',
+      speed: 200,
+      machining: 'schlichten',
+      direction: 'plan',
+      X0: 22,
+      Z0: 0.2,
+      X1: -0.8,
+      Z1: 0,
+      infeed: 0,
+      UX: 0,
+      UZ: 0,
+    },
+    {
+      kind: 'abspanen',
+      tool: 'SCHLICHTER_35',
+      edge: 1,
+      F: 0.1,
+      speedMode: 'V',
+      speed: 200,
+      machining: 'schlichten',
+      direction: 'gerade',
+      X0: 20,
+      Z0: -1,
+      X1: 18,
+      Z1: 0,
+      infeed: 0,
+      UX: 0,
+      UZ: 0,
+    },
+  ];
+  return program;
+}

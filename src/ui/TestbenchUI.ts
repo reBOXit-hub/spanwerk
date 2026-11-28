@@ -9,7 +9,14 @@ import {
 } from '../cnc/program';
 import type { SimulationResult } from '../cnc/simulator';
 import { formatDecimal, parseDecimal } from '../core/decimal';
-import { createAnschlagbolzen, EXAMPLE_MATERIAL_ID } from '../data/examplePrograms';
+import {
+  createTutorialT2,
+  createTutorialT3Setup1,
+  createTutorialT3Setup2,
+  EXAMPLE_MATERIAL_ID,
+} from '../data/examplePrograms';
+import { findPart, TUTORIAL_PARTS, type PartDefinition } from '../data/parts';
+import { measurePart } from '../cnc/measurement';
 import { BAUER_DL180 } from '../data/machines';
 import { MATERIALS, findMaterial } from '../data/materials';
 import { ABSPANEN_HELP, HEADER_HELP } from '../data/texts';
@@ -19,7 +26,7 @@ import { saveTestbench, type TestbenchState } from './testbenchStorage';
 import { TESTBENCH_CSS } from './testbenchStyles';
 
 /**
- * Oberfläche der DIALOG-T-Testbank (M1): Arbeitsplan, Eingabemasken und
+ * Oberfläche der DIALOG-T-Testbank (M2): Arbeitsplan, Eingabemasken und
  * Simulationsanzeige als HTML über dem Spiel-Canvas. Die Spielregeln
  * (Prüfung, Simulation) stecken im CNC-Kern; hier wird nur angezeigt und eingegeben.
  */
@@ -29,6 +36,9 @@ export type FocusTarget = number | 'kopf' | null;
 export interface PreviewRequest {
   program: Program;
   materialId: string;
+  partId: string;
+  setup: 1 | 2;
+  tutorial: boolean;
   /** hervorgehobener Schritt (Index) oder Programmkopf */
   focusStep: FocusTarget;
   /** Parameter mit Eingabefokus, z. B. 'X1' */
@@ -41,7 +51,7 @@ export type SimCommand = 'toggle' | 'slower' | 'faster' | 'finish' | 'restart' |
 export interface TestbenchEvents {
   /** Vorschau zeichnen; liefert das Simulationsergebnis für Meldungen zurück */
   preview(request: PreviewRequest): SimulationResult;
-  startSimulation(program: Program, materialId: string): void;
+  startSimulation(program: Program, materialId: string, partId: string, setup: 1 | 2): void;
   simCommand(command: SimCommand): void;
   leaveSimulation(): void;
 }
@@ -169,6 +179,8 @@ const STEP_FIELDS: readonly FieldSpec[] = [
     options: [
       { value: 'laengs', label: 'längs' },
       { value: 'plan', label: 'plan' },
+      { value: 'gerade', label: 'Gerade / Fase' },
+      { value: 'abstechen', label: 'Abstechen' },
     ],
   },
   { key: 'X0', label: 'X0', title: 'Start-Ø', kind: 'number', unit: 'mm Ø' },
@@ -183,6 +195,17 @@ const STEP_FIELDS: readonly FieldSpec[] = [
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag);
   if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function svg<K extends keyof SVGElementTagNameMap>(
+  tag: K,
+  attributes: Record<string, string>,
+  text?: string,
+): SVGElementTagNameMap[K] {
+  const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
   if (text !== undefined) node.textContent = text;
   return node;
 }
@@ -213,7 +236,13 @@ export class TestbenchUI {
   private readonly labels: HTMLDivElement;
   private readonly softkeyBar: HTMLDivElement;
   private readonly vSoftkeyBar: HTMLDivElement;
+  private readonly clipboardButton: HTMLButtonElement;
   private readonly style: HTMLStyleElement;
+  private clipboardWindow: HTMLDivElement | null = null;
+  private clipboardZoom = 1;
+  private clipboardPan = { x: 0, y: 0 };
+  private selectedDimension: string | null = null;
+  private lastPreview: SimulationResult | null = null;
   private softkeys: Softkey[] = [];
   private vSoftkeys: Softkey[] = [];
   /** Anker der Markierung (Zeilenindex) oder null, wenn nicht markiert wird */
@@ -229,6 +258,9 @@ export class TestbenchUI {
 
   private program: Program;
   private materialId: string;
+  private partId: string;
+  private setup: 1 | 2;
+  private tutorial: boolean;
   /** −1 = Programmkopf, 0…n−1 = Schritte, n = Programmende */
   private selected = -1;
   private mode: 'plan' | 'mask' | 'sim' = 'plan';
@@ -251,6 +283,9 @@ export class TestbenchUI {
   ) {
     this.program = initial.program;
     this.materialId = findMaterial(initial.materialId) ? initial.materialId : EXAMPLE_MATERIAL_ID;
+    this.partId = findPart(initial.partId ?? '')?.id ?? 'anschlagbolzen';
+    this.setup = initial.setup === 2 ? 2 : 1;
+    this.tutorial = initial.tutorial ?? true;
 
     this.style = el('style');
     this.style.textContent = TESTBENCH_CSS;
@@ -263,7 +298,19 @@ export class TestbenchUI {
     this.labels = el('div', 'dt-labels');
     this.softkeyBar = el('div', 'dt-softkeys');
     this.vSoftkeyBar = el('div', 'dt-vsoftkeys');
-    this.root.append(el('div', 'dt-view-frame'), this.labels, this.status, this.left, this.hint, this.vSoftkeyBar, this.softkeyBar);
+    this.clipboardButton = el('button', 'dt-clipboard-toggle', 'Klemmbrett');
+    this.clipboardButton.type = 'button';
+    this.clipboardButton.addEventListener('click', () => this.toggleClipboard());
+    this.root.append(
+      el('div', 'dt-view-frame'),
+      this.labels,
+      this.status,
+      this.left,
+      this.hint,
+      this.clipboardButton,
+      this.vSoftkeyBar,
+      this.softkeyBar,
+    );
     parent.appendChild(this.root);
 
     window.addEventListener('keydown', this.onKeyDown);
@@ -303,14 +350,197 @@ export class TestbenchUI {
     this.renderHint();
   }
 
+  private toggleClipboard(): void {
+    if (this.clipboardWindow) {
+      this.clipboardWindow.remove();
+      this.clipboardWindow = null;
+      return;
+    }
+    this.renderClipboard();
+  }
+
+  private renderClipboard(): void {
+    const part = findPart(this.partId);
+    if (!part) return;
+    this.clipboardWindow?.remove();
+    this.clipboardWindow = null;
+    const window = el('div', 'dt-clipboard-window');
+    const heading = el('div', 'dt-clipboard-heading');
+    heading.append(
+      el('b', undefined, `Klemmbrett · ${part.name} · ${part.drawingNumber}`),
+      document.createTextNode(`  Werkstoff ${part.material} · ${part.generalTolerance}`),
+    );
+    const controls = el('div', 'dt-clipboard-controls');
+    const button = (label: string, action: () => void) => {
+      const control = el('button', 'dt-clipboard-control', label);
+      control.type = 'button';
+      control.addEventListener('click', action);
+      return control;
+    };
+    controls.append(
+      button('−', () => {
+        this.clipboardZoom = Math.max(0.7, this.clipboardZoom - 0.15);
+        this.renderClipboard();
+      }),
+      button('+', () => {
+        this.clipboardZoom = Math.min(2.5, this.clipboardZoom + 0.15);
+        this.renderClipboard();
+      }),
+      button('Ansicht zurücksetzen', () => {
+        this.clipboardZoom = 1;
+        this.clipboardPan = { x: 0, y: 0 };
+        this.renderClipboard();
+      }),
+      button('Schließen', () => this.toggleClipboard()),
+    );
+    const viewport = el('div', 'dt-drawing-viewport');
+    const drawing = this.renderDrawing(part);
+    const applyTransform = () => {
+      drawing.style.transform = `translate(${this.clipboardPan.x}px, ${this.clipboardPan.y}px) scale(${this.clipboardZoom})`;
+    };
+    applyTransform();
+    let drag: { x: number; y: number; panX: number; panY: number } | null = null;
+    viewport.addEventListener('pointerdown', (event) => {
+      if (event.button !== 0) return;
+      drag = { x: event.clientX, y: event.clientY, panX: this.clipboardPan.x, panY: this.clipboardPan.y };
+      viewport.setPointerCapture(event.pointerId);
+    });
+    viewport.addEventListener('pointermove', (event) => {
+      if (!drag) return;
+      this.clipboardPan = {
+        x: drag.panX + event.clientX - drag.x,
+        y: drag.panY + event.clientY - drag.y,
+      };
+      applyTransform();
+    });
+    viewport.addEventListener('pointerup', () => {
+      drag = null;
+    });
+    viewport.addEventListener(
+      'wheel',
+      (event) => {
+        event.preventDefault();
+        this.clipboardZoom = Math.min(2.5, Math.max(0.7, this.clipboardZoom + (event.deltaY < 0 ? 0.1 : -0.1)));
+        applyTransform();
+      },
+      { passive: false },
+    );
+
+    const measurements = el('div', 'dt-drawing-measurements');
+    measurements.append(el('div', 'dt-title', 'Prüfmaße · simuliertes Ergebnis'));
+    if (!this.lastPreview?.valid) {
+      measurements.append(el('div', 'dt-issue fehler', 'Programm zuerst fehlerfrei simulieren.'));
+    } else {
+      const cutoff = [...this.program.steps].reverse().find((step) => step.direction === 'abstechen');
+      const results = measurePart(part, this.lastPreview.stock, cutoff?.Z0);
+      for (const result of results) {
+        const row = el('div', 'dt-measurement-row');
+        row.dataset.dimension = result.dimension.id;
+        if (this.selectedDimension === result.dimension.id) row.classList.add('dt-dimension-selected');
+        const actual = result.actual === null ? '—' : `${num(result.actual, 2)} mm`;
+        const tolerance = `${num(result.lowerLimit, 2)}–${num(result.upperLimit, 2)} mm`;
+        const state = {
+          passend: 'OK',
+          uebermass: 'Übermaß',
+          untermaß: 'Untermaß',
+          'nicht messbar': 'nicht messbar',
+        }[result.status];
+        const statusClass = {
+          passend: 'dt-measure-passend',
+          uebermass: 'dt-measure-uebermass',
+          untermaß: 'dt-measure-untermaß',
+          'nicht messbar': 'dt-measure-nichtmessbar',
+        }[result.status];
+        row.append(
+          el('span', undefined, result.dimension.label),
+          el('span', undefined, `${actual} · ${tolerance}`),
+          el('b', statusClass, state),
+        );
+        row.addEventListener('click', () => {
+          this.selectedDimension = result.dimension.id;
+          this.renderClipboard();
+        });
+        measurements.append(row);
+      }
+    }
+    const hint = el('div', 'dt-tutorial-hint', part.tutorialHint);
+    window.append(heading, controls, viewport, measurements, hint);
+    viewport.append(drawing);
+    this.clipboardWindow = window;
+    this.root.insertBefore(window, this.softkeyBar);
+  }
+
+  private renderDrawing(part: PartDefinition): SVGSVGElement {
+    const drawing = svg('svg', { viewBox: '0 0 520 210', width: '520', height: '210', role: 'img', 'aria-label': `Technische Zeichnung ${part.name}` });
+    drawing.style.transformOrigin = 'center center';
+    drawing.append(svg('rect', { x: '0', y: '0', width: '520', height: '210', fill: '#e6dfc9' }));
+    drawing.append(svg('text', { x: '18', y: '18', class: 'dt-blueprint-title' }, part.name.toUpperCase()));
+    drawing.append(svg('text', { x: '18', y: '31', class: 'dt-blueprint-note' }, `${part.drawingNumber} · ${part.material} · ISO 2768-m`));
+
+    const length = Math.abs(Math.min(...part.outline.map((point) => point.z)));
+    const zMin = -length - 5;
+    const zMax = 5;
+    const xAt = (z: number) => 70 + ((z - zMin) / (zMax - zMin)) * 390;
+    const yAt = (diameter: number) => 101 - diameter * 2.4;
+    const top = part.outline.map((point) => `${xAt(point.z)},${yAt(point.diameter)}`);
+    const bottom = [...part.outline].reverse().map((point) => `${xAt(point.z)},${202 - yAt(point.diameter)}`);
+    drawing.append(
+      svg('path', {
+        d: `M ${top.join(' L ')} L ${bottom.join(' L ')} Z`,
+        fill: '#d2c8a9',
+        stroke: '#27394a',
+        'stroke-width': '1.5',
+      }),
+    );
+    drawing.append(svg('line', { x1: String(xAt(zMin)), y1: '101', x2: String(xAt(zMax)), y2: '101', class: 'dt-blueprint-axis' }));
+
+    for (const dimension of part.dimensions) {
+      const label =
+        dimension.kind === 'length'
+          ? `${dimension.label} ±${num(dimension.upperDeviation, 1)}`
+          : dimension.kind === 'diameter'
+            ? `Ø ${num(dimension.nominal, 0)} ±${num(dimension.upperDeviation, 1)}`
+            : `${dimension.label}`;
+      const selected = this.selectedDimension === dimension.id;
+      const common = {
+        class: selected ? 'dt-blueprint-dimension selected' : 'dt-blueprint-dimension',
+        tabindex: '0',
+        'data-dimension': dimension.id,
+      };
+      const text = svg(
+        'text',
+        { ...common, x: String(dimension.kind === 'length' ? 265 : dimension.z !== undefined && dimension.z > -length / 2 ? 440 : 90), y: String(dimension.kind === 'length' ? 190 : dimension.kind === 'diameter' ? 62 : 46), 'text-anchor': 'middle' },
+        label,
+      );
+      text.addEventListener('click', () => {
+        this.selectedDimension = dimension.id;
+        this.renderClipboard();
+      });
+      drawing.append(text);
+    }
+
+    drawing.append(
+      svg('line', { x1: String(xAt(-length)), y1: '177', x2: String(xAt(0)), y2: '177', class: 'dt-blueprint-dim-line' }),
+      svg('line', { x1: String(xAt(-length)), y1: '168', x2: String(xAt(-length)), y2: '183', class: 'dt-blueprint-dim-line' }),
+      svg('line', { x1: String(xAt(0)), y1: '168', x2: String(xAt(0)), y2: '183', class: 'dt-blueprint-dim-line' }),
+      svg('text', { x: '466', y: '198', class: 'dt-blueprint-note', 'text-anchor': 'end' }, 'Maße in mm · schematisch'),
+    );
+    return drawing;
+  }
+
   // ------------------------------------------------------------ Statuszeile & Hinweis
 
   private renderStatus(): void {
     const material = findMaterial(this.materialId);
+    const part = findPart(this.partId);
+    this.clipboardButton.hidden = !part;
     const area = this.mode === 'sim' ? 'Simulation' : this.mode === 'mask' ? 'Programm · Maske' : 'Programm · Arbeitsplan';
     this.status.replaceChildren(
       el('b', undefined, 'DIALOG-T'),
-      document.createTextNode(`  Testbank M1  │  ${area}  │  Programm ${this.program.name}  │  Werkstoff ${material?.name ?? '?'}`),
+      document.createTextNode(
+        `  Testbank M2  │  ${area}  │  ${part?.name ?? 'Freies Programm'} · Aufspannung ${this.setup}  │  ${material?.name ?? '?'}`,
+      ),
+      this.clipboardButton,
     );
   }
 
@@ -354,7 +584,13 @@ export class TestbenchUI {
   // ------------------------------------------------------------ Arbeitsplan
 
   private changed(): void {
-    saveTestbench({ program: this.program, materialId: this.materialId });
+    saveTestbench({
+      program: this.program,
+      materialId: this.materialId,
+      partId: this.partId,
+      setup: this.setup,
+      tutorial: this.tutorial,
+    });
   }
 
   private focusTargetOfSelection(): FocusTarget {
@@ -373,9 +609,13 @@ export class TestbenchUI {
     const result = this.events.preview({
       program: this.program,
       materialId: this.materialId,
+      partId: this.partId,
+      setup: this.setup,
+      tutorial: this.tutorial,
       focusStep: this.focusTargetOfSelection(),
       focusField: null,
     });
+    this.lastPreview = result;
 
     const marked = new Set(this.markAnchor === null ? [] : this.targetIndices());
     const list = el('div', 'dt-list');
@@ -427,7 +667,40 @@ export class TestbenchUI {
     materialSelect.style.gridColumn = '2 / 4';
     materialRow.append(el('label', undefined, 'Werkstoff'), materialSelect);
 
-    this.left.replaceChildren(el('div', 'dt-title', 'Arbeitsplan'), list, materialRow, this.renderIssues(result, this.focusTargetOfSelection()));
+    const partRow = el('div', 'dt-form');
+    const partSelect = el('select', 'dt-input');
+    const freeOption = el('option', undefined, 'Freies Programm');
+    freeOption.value = '';
+    partSelect.append(freeOption);
+    for (const part of TUTORIAL_PARTS) {
+      const option = el('option', undefined, `${part.name} · T${part.id === 'anschlagbolzen' ? '2' : '3'}`);
+      option.value = part.id;
+      partSelect.append(option);
+    }
+    partSelect.value = this.partId;
+    partSelect.addEventListener('change', () => this.selectTutorialPart(partSelect.value));
+    partRow.append(el('label', undefined, 'Bauteil'), partSelect);
+
+    const setupRow = el('div', 'dt-form');
+    const setupSelect = el('select', 'dt-input');
+    for (const [value, label] of [['1', 'Seite 1'], ['2', 'Seite 2']] as const) {
+      const option = el('option', undefined, label);
+      option.value = value;
+      setupSelect.append(option);
+    }
+    setupSelect.value = String(this.setup);
+    setupSelect.disabled = this.partId !== 'distanzbolzen';
+    setupSelect.addEventListener('change', () => this.selectSetup(setupSelect.value === '2' ? 2 : 1));
+    setupRow.append(el('label', undefined, 'Aufspannung'), setupSelect);
+
+    this.left.replaceChildren(
+      el('div', 'dt-title', 'Arbeitsplan'),
+      list,
+      partRow,
+      setupRow,
+      materialRow,
+      this.renderIssues(result, this.focusTargetOfSelection()),
+    );
 
     if (this.markAnchor !== null) {
       this.helpText = `Markieren: ${marked.size} ${marked.size === 1 ? 'Schritt' : 'Schritte'} markiert. Bereich mit Pfeiltasten oder Klick ändern, dann Kopieren, Ausschneiden oder Löschen.`;
@@ -439,6 +712,7 @@ export class TestbenchUI {
     this.planNote = '';
     this.renderHint();
     this.renderStatus();
+    if (this.clipboardWindow) this.renderClipboard();
 
     const onStep = this.selected >= 0 && this.selected < this.program.steps.length;
     const hasTargets = this.targetIndices().length > 0;
@@ -454,7 +728,7 @@ export class TestbenchUI {
       EMPTY,
     ];
     this.setSoftkeys([
-      { label: 'Abspanen\nneu', action: () => this.newStep(), disabled: marking },
+      { label: 'Zyklus\nneu', action: () => this.newStep(), disabled: marking },
       { label: 'Ändern', action: () => this.editSelected(), disabled: marking || this.selected >= this.program.steps.length },
       EMPTY,
       { label: 'Schritt\nnach oben', action: () => this.moveSelected(-1), disabled: marking || !onStep || this.selected === 0 },
@@ -587,8 +861,40 @@ export class TestbenchUI {
 
   private loadExample(): void {
     if (this.program.steps.length > 0 && !window.confirm('Aktuelles Programm durch das Beispiel „Anschlagbolzen“ ersetzen?')) return;
-    this.program = createAnschlagbolzen();
+    this.program = createTutorialT2();
     this.materialId = EXAMPLE_MATERIAL_ID;
+    this.partId = 'anschlagbolzen';
+    this.setup = 1;
+    this.tutorial = true;
+    this.selected = -1;
+    this.changed();
+    this.renderPlan();
+  }
+
+  private selectTutorialPart(partId: string): void {
+    const part = findPart(partId);
+    if (!part) throw new Error(`Unbekanntes Tutorialbauteil: ${partId}`);
+    if (this.program.steps.length > 0 && !window.confirm(`Programm durch „${part.name}“ ersetzen?`)) {
+      this.renderPlan();
+      return;
+    }
+    this.partId = part.id;
+    this.setup = 1;
+    this.tutorial = true;
+    this.program = part.id === 'distanzbolzen' ? createTutorialT3Setup1() : createTutorialT2();
+    this.selected = -1;
+    this.changed();
+    this.renderPlan();
+  }
+
+  private selectSetup(setup: 1 | 2): void {
+    if (this.partId !== 'distanzbolzen' && setup !== 1) return;
+    if (this.program.steps.length > 0 && !window.confirm(`Programm durch Aufspannung ${setup} ersetzen?`)) {
+      this.renderPlan();
+      return;
+    }
+    this.setup = setup;
+    this.program = setup === 2 ? createTutorialT3Setup2() : createTutorialT3Setup1();
     this.selected = -1;
     this.changed();
     this.renderPlan();
@@ -597,7 +903,10 @@ export class TestbenchUI {
   private newProgram(): void {
     if (this.program.steps.length > 0 && !window.confirm('Aktuelles Programm verwerfen und neu anfangen?')) return;
     this.program = { name: 'NEU_S1', header: createDefaultHeader(), steps: [] };
+    this.partId = '';
+    this.setup = 1;
     this.selected = -1;
+    this.tutorial = false;
     this.changed();
     this.renderPlan();
   }
@@ -625,6 +934,9 @@ export class TestbenchUI {
 
   private isDisabled(key: string): boolean {
     if (this.mask?.context === 'kopf') return key === 'XI' && this.draft.blank !== 'rohr';
+    if (this.draft.direction === 'abstechen' || this.draft.direction === 'gerade') {
+      return key === 'machining' || key === 'infeed' || key === 'UX' || key === 'UZ';
+    }
     return (key === 'infeed' || key === 'UX' || key === 'UZ') && this.draft.machining === 'schlichten';
   }
 
@@ -689,6 +1001,15 @@ export class TestbenchUI {
         select.value = this.draft[f.key] ?? '';
         select.addEventListener('change', () => {
           this.draft[f.key] = select.value;
+          if (f.key === 'direction') {
+            if (select.value === 'abstechen') {
+              this.draft.tool = 'ABSTECHER_3';
+              this.draft.X1 = '0';
+              this.draft.Z1 = this.draft['Z0'] ?? '0';
+            } else if (this.draft.tool === 'ABSTECHER_3') {
+              this.draft.tool = 'SCHLICHTER_35';
+            }
+          }
           // Auswahl kann andere Felder (de)aktivieren oder Beschriftungen ändern
           this.renderMask(f.key);
         });
@@ -719,7 +1040,7 @@ export class TestbenchUI {
     const title =
       state.context === 'kopf'
         ? 'Programmkopf'
-        : `${state.isNew ? 'Neuer Schritt' : `Schritt N${state.index + 1}`}: Abspanen (Gerade, außen)`;
+        : `${state.isNew ? 'Neuer Schritt' : `Schritt N${state.index + 1}`}: ${this.draft.direction === 'abstechen' ? 'Abstechen' : this.draft.direction === 'gerade' ? 'Gerade / Fase' : 'Abspanen'}`;
     this.left.replaceChildren(el('div', 'dt-title', title), form, el('div', 'dt-issues'));
     this.renderStatus();
     // Wie an der Steuerung: Abbrechen und Übernehmen unten in der rechten Leiste
@@ -756,9 +1077,13 @@ export class TestbenchUI {
     const result = this.events.preview({
       program,
       materialId: this.materialId,
+      partId: this.partId,
+      setup: this.setup,
+      tutorial: this.tutorial,
       focusStep: this.maskTarget(),
       focusField: this.focusField,
     });
+    this.lastPreview = result;
 
     const issuesBox = this.left.querySelector('.dt-issues');
     if (issuesBox) {
@@ -771,7 +1096,12 @@ export class TestbenchUI {
 
     const key = this.focusField;
     if (key) {
-      const helpKey = key === 'speed' ? (this.draft.speedMode === 'S' ? 'S' : 'V') : key;
+      const helpKey =
+        key === 'speed'
+          ? this.draft.speedMode === 'S' ? 'S' : 'V'
+          : key === 'direction' && (this.draft.direction === 'abstechen' || this.draft.direction === 'gerade')
+            ? this.draft.direction
+            : key;
       this.helpText = (this.mask?.context === 'kopf' ? HEADER_HELP[helpKey] : ABSPANEN_HELP[helpKey]) ?? '';
     } else {
       this.helpText = 'Enter übernimmt die Maske, Esc bricht ab.';
@@ -806,11 +1136,12 @@ export class TestbenchUI {
   // ------------------------------------------------------------ Simulation
 
   private startSimulation(): void {
-    this.events.startSimulation(this.program, this.materialId);
+    this.events.startSimulation(this.program, this.materialId, this.partId, this.setup);
   }
 
   /** Wird von der Szene aufgerufen, wenn die Simulation beginnt. */
   showSimulation(result: SimulationResult): void {
+    this.lastPreview = result;
     this.mode = 'sim';
     this.closeResultWindow();
     this.renderStatus();

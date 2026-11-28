@@ -9,6 +9,9 @@ const KEY = 'spanwerk.testbank.v1';
 export interface TestbenchState {
   program: Program;
   materialId: string;
+  partId?: string;
+  setup?: 1 | 2;
+  tutorial?: boolean;
 }
 
 const HEADER_NUMBERS: (keyof ProgramHeader)[] = ['XA', 'XI', 'ZA', 'ZI', 'ZB', 'XRA', 'ZRA', 'XT', 'ZT', 'SC', 'S1'];
@@ -36,7 +39,10 @@ export function loadTestbench(): TestbenchState | null {
     if (!raw) return null;
     const data: unknown = JSON.parse(raw);
     if (!isRecord(data) || typeof data.materialId !== 'string' || !looksLikeProgram(data.program)) return null;
-    return { program: data.program, materialId: data.materialId };
+    const partId = typeof data.partId === 'string' ? data.partId : undefined;
+    const setup = data.setup === 2 ? 2 : 1;
+    const tutorial = typeof data.tutorial === 'boolean' ? data.tutorial : true;
+    return { program: data.program, materialId: data.materialId, partId, setup, tutorial };
   } catch {
     return null;
   }

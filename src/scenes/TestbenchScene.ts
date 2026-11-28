@@ -1,6 +1,7 @@
 import * as Phaser from 'phaser';
 import { PALETTE, toColorNumber } from '../art/palette';
-import { describeStep, type Program, type ProgramHeader } from '../cnc/program';
+import { describeStep, type Program, type ProgramHeader, type ProgramStep } from '../cnc/program';
+import { activeTreatment, cornerContour, edgeCorners } from '../cnc/edges';
 import { cuttingSpeed, spindleSpeed } from '../cnc/formulas';
 import { cuttingDiameter, effectiveRpm, feedRateAt, rapidMoveTime, simulateProgram, type SimulationResult } from '../cnc/simulator';
 import { StockProfile } from '../cnc/stock';
@@ -9,7 +10,7 @@ import { buildToolShape, type ToolShape } from '../cnc/toolShape';
 import { formatDecimal } from '../core/decimal';
 import { findPart } from '../data/parts';
 import { BAUER_DL180 } from '../data/machines';
-import { TOOL_CATALOG } from '../data/tools';
+import { TOOL_CATALOG, type ToolCatalog } from '../data/tools';
 import { createDefaultTestbenchState, loadTestbench } from '../ui/testbenchStorage';
 import { LAYOUT } from '../ui/testbenchStyles';
 import { TestbenchUI, type PreviewRequest, type SimCommand, type SimStatus, type ViewLabel } from '../ui/TestbenchUI';
@@ -19,6 +20,17 @@ import { clipLine, clipPolygon, ViewTransform, type Rect } from '../ui/viewTrans
  * DIALOG-T-Testbank (M2): Programm eingeben, Vorschau sehen, simulieren und messen.
  * Die Szene zeichnet nur; Prüfung und Simulation macht der CNC-Kern.
  */
+
+/** Spannbacken (Spielwerte bis zum Einrichten in M3) */
+const CHUCK = {
+  /** so weit fassen die Backen das Rohteil vom Rohteilende ZI aus, in mm */
+  clampLength: 2,
+  jawLength: 12,
+  /** radiale Höhe der Backen in mm */
+  jawHeight: 4,
+  /** Spalt zwischen Rohteil und Spindelrohr (Radius), in mm */
+  boreClearance: 2,
+} as const;
 
 const C = {
   bg: toColorNumber(PALETTE.screenBg),
@@ -33,6 +45,7 @@ const C = {
   alarm: toColorNumber(PALETTE.alarm),
   insert: toColorNumber(PALETTE.brass),
   holder: toColorNumber(PALETTE.machineGrey),
+  marker: toColorNumber(PALETTE.screenText),
 };
 
 /** Tempostufen der Simulation als Faktor gegenüber Echtzeit */
@@ -85,6 +98,9 @@ export class TestbenchScene extends Phaser.Scene {
   private gfx!: Phaser.GameObjects.Graphics;
   private view!: ViewTransform;
   private preview: PreviewState | null = null;
+  /** Werkzeugtabelle der Oberfläche (alle Werkzeuge) und die im Revolver */
+  private tools: ToolCatalog = TOOL_CATALOG;
+  private loadedTools: ReadonlySet<string> | undefined;
   private sim: SimRun | null = null;
   private overlayKey = '';
   private lastFrame = performance.now();
@@ -165,14 +181,17 @@ export class TestbenchScene extends Phaser.Scene {
     const part = findPart(request.partId);
     const initialStock =
       request.setup === 2 && part?.setup2StockOutline ? StockProfile.fromOutline(part.setup2StockOutline) : undefined;
-    const result = simulateProgram(request.program, { materialId: request.materialId, initialStock });
+    this.tools = request.tools;
+    this.loadedTools = request.loadedTools;
+    const options = { materialId: request.materialId, initialStock, tools: this.tools, loadedTools: this.loadedTools };
+    const result = simulateProgram(request.program, options);
     // Gezeichnet wird das Werkstück so, wie es nach dem gewählten Schritt aussieht
     const focus = request.focusStep;
     const shown =
       typeof focus === 'number' && focus < request.program.steps.length - 1
         ? simulateProgram(
             { ...request.program, steps: request.program.steps.slice(0, focus + 1) },
-            { materialId: request.materialId, initialStock },
+            options,
           )
         : result;
     this.preview = { request, result: shown.valid ? shown : result };
@@ -185,7 +204,8 @@ export class TestbenchScene extends Phaser.Scene {
     if (!ok) return new ViewTransform(this.viewRect, -50, 10, 20);
     const z0s = program.steps.map((s) => s.Z0).filter(Number.isFinite);
     const zMax = Math.max(h.ZA, ...z0s) + 6;
-    const zMin = h.ZI - 4;
+    // links noch ein Stück Spindelrohr hinter den Backen zeigen
+    const zMin = h.ZI + CHUCK.clampLength - CHUCK.jawLength - 6;
     return new ViewTransform(this.viewRect, zMin, zMax, h.XA / 2 + 5);
   }
 
@@ -222,6 +242,10 @@ export class TestbenchScene extends Phaser.Scene {
         this.drawFieldMarker(request.focusField, null, h, labels);
       }
     }
+
+    const focusStep = request.focusStep;
+    const edgeStep = typeof focusStep === 'number' ? program.steps[focusStep] : undefined;
+    if (edgeStep) this.drawEdgeMarkers(edgeStep, request.focusField, labels);
 
     if (result.crash) this.drawCrash(result.crash.point, result.toolpath?.moves[result.crash.moveIndex]?.noseRadius ?? 0.8);
     this.ui?.setViewLabels(labels);
@@ -283,30 +307,91 @@ export class TestbenchScene extends Phaser.Scene {
     }
   }
 
+  /**
+   * Spannmittel: nur zwei glatte Backen ohne Absatz oder Anlage. Hinter den Backen
+   * ist das Spindelrohr hohl, ein langes Rohteil darf also hineinragen.
+   */
   private drawChuck(h: ProgramHeader): void {
     if (!Number.isFinite(h.XA) || !Number.isFinite(h.ZI) || h.XA <= 0) return;
     const radius = h.XA / 2;
-    const rear = h.ZI - 4;
-    const front = h.ZI + 2;
-    const drawBlock = (z0: number, z1: number, r0: number, r1: number, color: number) => {
-      const points = clipPolygon(
-        [
-          { x: this.view.x(z0), y: this.view.y(r0) },
-          { x: this.view.x(z1), y: this.view.y(r0) },
-          { x: this.view.x(z1), y: this.view.y(r1) },
-          { x: this.view.x(z0), y: this.view.y(r1) },
-        ],
-        this.viewRect,
+    const front = h.ZI + CHUCK.clampLength;
+    const rear = front - CHUCK.jawLength;
+    const toPoints = (corners: { z: number; r: number }[]) =>
+      clipPolygon(corners.map((c) => ({ x: this.view.x(c.z), y: this.view.y(c.r) })), this.viewRect).map(
+        (point) => new Phaser.Math.Vector2(point.x, point.y),
       );
+    const jaw = (sign: 1 | -1) => {
+      const r0 = sign * radius;
+      const r1 = sign * (radius + CHUCK.jawHeight);
+      const points = toPoints([
+        { z: rear, r: r0 },
+        { z: front, r: r0 },
+        { z: front, r: r1 },
+        { z: rear, r: r1 },
+      ]);
       if (points.length < 3) return;
-      this.gfx.fillStyle(color, 1).fillPoints(points.map((point) => new Phaser.Math.Vector2(point.x, point.y)), true);
-      this.gfx.lineStyle(1, C.axis, 0.9).strokePoints(points.map((point) => new Phaser.Math.Vector2(point.x, point.y)), true);
+      this.gfx.fillStyle(C.insert, 1).fillPoints(points, true);
+      this.gfx.lineStyle(1, C.axis, 0.9).strokePoints(points, true);
+      // Riffelung der Spannfläche
+      for (let z = front - 2; z > rear; z -= 2) {
+        this.line(this.view.x(z), this.view.y(r0), this.view.x(z), this.view.y(r0 + sign * 0.8), C.holder);
+      }
     };
+    jaw(1);
+    jaw(-1);
+    // Spindelrohr hinter den Backen (gestrichelt), das Rohteil kann hineinragen
+    const bore = radius + CHUCK.boreClearance;
+    const xRear = this.view.x(rear);
+    this.dashed(this.viewRect.x, this.view.y(bore), xRear, this.view.y(bore), C.blank);
+    this.dashed(this.viewRect.x, this.view.y(-bore), xRear, this.view.y(-bore), C.blank);
+  }
 
-    drawBlock(rear, front, -radius - 3, radius + 3, C.holder);
-    drawBlock(h.ZI - 2, h.ZI + 3, radius - 1, radius + 4, C.insert);
-    drawBlock(h.ZI - 2, h.ZI + 3, -radius - 4, -radius + 1, C.insert);
-    drawBlock(rear, h.ZI, -1.5, 1.5, C.blank);
+  /**
+   * Hilfebild der Fasen-/Radiusstellen: nummerierte Marken an den Konturecken des
+   * Zyklus, die Kante mit Eingabefokus gelb, eingegebene Fasen als Zielkontur.
+   */
+  private drawEdgeMarkers(step: ProgramStep, focusField: string | null, labels: ViewLabel[]): void {
+    const tool = this.tools.get(step.tool);
+    const count = step.kind === 'abspanen' ? 3 : step.operation === 'einstechen' ? 4 : 2;
+    const corners = edgeCorners(step, tool?.cuttingWidth ?? 0).filter((corner) => corner.index < count);
+    const v = this.view;
+    const rect = this.viewRect;
+    const focused = focusField ? /^edge(\d)/.exec(focusField)?.[1] : undefined;
+    for (const corner of corners) {
+      const isFocus = focused !== undefined && Number(focused) === corner.index;
+      const color = isFocus ? C.focus : C.marker;
+      const treatment = activeTreatment(step.edges, corner.index);
+      const x = v.x(corner.z);
+      const y = v.y(corner.r);
+      if (x < rect.x || x > rect.x + rect.width || y < rect.y || y > rect.y + rect.height) continue;
+      if (treatment) {
+        const { start, end, center } = cornerContour(corner, treatment.value);
+        const points = treatment.mode === 'radius'
+          ? Array.from({ length: 9 }, (_, i) => {
+              const a0 = Math.atan2(start.r - center.r, start.z - center.z);
+              let a1 = Math.atan2(end.r - center.r, end.z - center.z);
+              if (a1 - a0 > Math.PI) a1 -= 2 * Math.PI;
+              if (a0 - a1 > Math.PI) a1 += 2 * Math.PI;
+              const a = a0 + ((a1 - a0) * i) / 8;
+              return { z: center.z + treatment.value * Math.cos(a), r: center.r + treatment.value * Math.sin(a) };
+            })
+          : [start, end];
+        for (let i = 0; i < points.length - 1; i++) {
+          this.line(v.x(points[i]!.z), v.y(points[i]!.r), v.x(points[i + 1]!.z), v.y(points[i + 1]!.r), color);
+        }
+      }
+      // Marke: kleines Quadrat auf der Ecke, Nummer schräg außerhalb des Materials
+      this.gfx.lineStyle(1, color, 1).strokeRect(Math.round(x) - 1.5, Math.round(y) - 1.5, 4, 4);
+      // Außenkante: Nummer über dem Material, Innenecke: Nummer im freien Grund
+      const outward = corner.kind === 'outer' ? corner.side : -corner.side;
+      labels.push({
+        x: x + outward * 4,
+        y: y - 7,
+        text: String(corner.index + 1),
+        color: isFocus ? PALETTE.warnYellow : PALETTE.screenText,
+        align: outward > 0 ? 'left' : 'right',
+      });
+    }
   }
 
   /** Zeichnet den subpixelgenauen Profilumriss oben und gespiegelt unten. */
@@ -513,7 +598,7 @@ export class TestbenchScene extends Phaser.Scene {
 
   /** Drehmeißel aus der echten Werkzeugform: Halter, Wendeschneidplatte, Schneidenrundung */
   private drawTool(pos: PathPoint, toolId: string | null): void {
-    const tool = toolId ? TOOL_CATALOG.get(toolId) : undefined;
+    const tool = toolId ? this.tools.get(toolId) : undefined;
     if (!tool) return;
     const shape = buildToolShape(tool);
     const v = this.view;
@@ -545,7 +630,7 @@ export class TestbenchScene extends Phaser.Scene {
   ): void {
     const part = findPart(partId);
     const initialStock = setup === 2 && part?.setup2StockOutline ? StockProfile.fromOutline(part.setup2StockOutline) : undefined;
-    const result = simulateProgram(program, { materialId, initialStock });
+    const result = simulateProgram(program, { materialId, initialStock, tools: this.tools, loadedTools: this.loadedTools });
     const h = program.header;
     this.viewRect = {
       ...LAYOUT.view,
@@ -558,7 +643,7 @@ export class TestbenchScene extends Phaser.Scene {
     const moves = result.toolpath?.moves ?? [];
     const shapes = new Map<string, ToolShape>();
     for (const move of moves) {
-      const tool = move.toolId ? TOOL_CATALOG.get(move.toolId) : undefined;
+      const tool = move.toolId ? this.tools.get(move.toolId) : undefined;
       if (tool && !shapes.has(tool.id)) shapes.set(tool.id, buildToolShape(tool));
     }
     this.sim = {

@@ -1,5 +1,6 @@
 import { TOOL_CATALOG, type ToolCatalog } from '../data/tools';
 import type { AbspanenStep, Program, ProgramHeader, SpeedMode, StechenStep } from './program';
+import { activeTreatment, cornerContour, edgeCorners } from './edges';
 
 /**
  * Zyklus-Generator (Konzept Abschnitt 20, „Der CNC-Kern“ Punkt 2).
@@ -211,29 +212,126 @@ function abspanenPlan(b: PathBuilder, h: ProgramHeader, s: AbspanenStep): void {
     }
     b.rapid(zAbove, rStart);
   } else {
-    // Schlichten: Planfläche nach innen, dann (falls vorhanden) den Zapfen Ø X1 nach außen
-    const zc = Z1 + rho;
-    b.rapid(zc, rStart);
-    b.cut(zc, rEnd);
-    if (R1 > 0) {
-      b.cut(s.Z0 + rho, rEnd);
-      b.cut(s.Z0 + rho + h.SC, rEnd + h.SC);
+    planFinish(b, h, s, R0, R1, Z1);
+  }
+}
+
+/**
+ * Plan schlichten entlang der Kontur: Außenkante (Kante 3), Planfläche nach innen,
+ * Innenecke (Kante 2), Zapfen Ø X1 nach vorne, vordere Kante (Kante 1).
+ */
+function planFinish(b: PathBuilder, h: ProgramHeader, s: AbspanenStep, R0: number, R1: number, Z1: number): void {
+  const rho = b.noseRadius;
+  const corners = edgeCorners({ ...s, Z1 }, 0);
+  const at = (index: number) => {
+    const corner = corners.find((c) => c.index === index);
+    const treatment = corner ? activeTreatment(s.edges, index) : null;
+    return corner && treatment ? { corner, treatment, contour: cornerContour(corner, treatment.value) } : null;
+  };
+  const contour: PathPoint[] = [];
+  const outer = at(2);
+  if (outer) {
+    const { start, end, center } = outer.contour;
+    if (outer.treatment.mode === 'chamfer') contour.push({ z: start.z - h.SC, r: start.r + h.SC }, start);
+    else contour.push({ z: start.z, r: start.r + h.SC + rho }, start);
+    contour.push(...cornerPoints(start, end, outer.treatment.mode, outer.treatment.value, center));
+  } else {
+    contour.push({ z: Z1, r: R0 + h.SC + rho });
+  }
+
+  if (R1 <= 0) {
+    // bis zur Mitte: wie bisher endet die Schneidenmitte bei R1 + rε
+    contour.push({ z: Z1, r: R1 + rho });
+  } else {
+    const inner = at(1);
+    if (inner) {
+      const { start, end, center } = inner.contour;
+      contour.push(end, ...cornerPoints(end, start, inner.treatment.mode, inner.treatment.value, center));
     } else {
-      b.cut(zc + h.SC, rEnd + h.SC);
+      contour.push({ z: Z1, r: R1 });
+    }
+    const front = at(0);
+    if (front) {
+      const { start, end, center } = front.contour;
+      contour.push(start, ...cornerPoints(start, end, front.treatment.mode, front.treatment.value, center));
+      contour.push({ z: end.z + h.SC, r: end.r - h.SC });
+    } else {
+      contour.push({ z: s.Z0, r: R1 }, { z: s.Z0 + h.SC, r: R1 });
     }
   }
-  if (!roughing && s.edges[0]?.mode !== 'none') {
-    const treatment = s.edges[0]!;
-    const rOuter = R0 + rho;
-    const start = { z: Z1 + rho, r: rEnd - treatment.value };
-    const end = { z: Z1 + rho + treatment.value, r: rEnd };
-    b.approach(start.z, rOuter + h.SC);
-    b.cut(start.z, start.r);
-    for (const point of cornerPoints(start, end, treatment.mode, treatment.value, {
-      z: end.z,
-      r: start.r,
-    })) b.cut(point.z, point.r);
+
+  const path = offsetContour(contour, rho, 1);
+  const first = path[0]!;
+  b.rapid(first.z, Math.max(first.r, b.pos.r));
+  b.rapid(first.z, first.r);
+  for (const point of path.slice(1)) b.cut(point.z, point.r);
+  // im Vorschub unter 45° abheben
+  b.cut(b.pos.z + h.SC, b.pos.r + h.SC);
+}
+
+/**
+ * Schneidenradiuskorrektur: Bahn des Rundungsmittelpunkts im Abstand rho neben
+ * der Kontur. freeSide = +1, wenn das Material rechts der Fahrtrichtung liegt
+ * (frei ist links), sonst −1. An Außenecken fährt die Bahn einen Bogen um die Ecke,
+ * an Innenecken schneiden sich die versetzten Geraden.
+ */
+export function offsetContour(points: readonly PathPoint[], rho: number, freeSide: 1 | -1): PathPoint[] {
+  const pts: PathPoint[] = [];
+  for (const p of points) {
+    const last = pts[pts.length - 1];
+    if (!last || Math.hypot(p.z - last.z, p.r - last.r) > EPS) pts.push({ ...p });
   }
+  if (rho <= EPS || pts.length < 2) return pts;
+
+  interface Seg { a: PathPoint; b: PathPoint; dir: PathPoint; vertexB: PathPoint }
+  const segs: Seg[] = [];
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i]!;
+    const bb = pts[i + 1]!;
+    const len = Math.hypot(bb.z - a.z, bb.r - a.r);
+    const dir = { z: (bb.z - a.z) / len, r: (bb.r - a.r) / len };
+    const n = { z: -dir.r * freeSide * rho, r: dir.z * freeSide * rho };
+    segs.push({ a: { z: a.z + n.z, r: a.r + n.r }, b: { z: bb.z + n.z, r: bb.r + n.r }, dir, vertexB: bb });
+  }
+
+  const out: PathPoint[] = [segs[0]!.a];
+  let current = segs[0]!;
+  for (let j = 1; j < segs.length; j++) {
+    let next = segs[j]!;
+    const cross = current.dir.z * next.dir.r - current.dir.r * next.dir.z;
+    if (Math.abs(cross) <= 1e-9) {
+      current = { ...current, b: next.b, vertexB: next.vertexB };
+      continue;
+    }
+    if (cross * freeSide < 0) {
+      // Außenecke: Bogen um die Konturecke
+      out.push(current.b, ...cornerPoints(current.b, next.a, 'radius', rho, current.vertexB));
+      current = next;
+      continue;
+    }
+    // Innenecke: Schnittpunkt der versetzten Geraden; zu kurze Stücke fallen weg
+    let hit = intersect(current.a, current.dir, next.a, next.dir);
+    while (hit && j + 1 < segs.length) {
+      const along = (hit.z - next.a.z) * next.dir.z + (hit.r - next.a.r) * next.dir.r;
+      const length = Math.hypot(next.b.z - next.a.z, next.b.r - next.a.r);
+      if (along <= length) break;
+      j++;
+      next = segs[j]!;
+      hit = intersect(current.a, current.dir, next.a, next.dir);
+    }
+    const corner = hit ?? current.b;
+    out.push(corner);
+    current = { ...next, a: corner };
+  }
+  out.push(current.b);
+  return out;
+}
+
+function intersect(p: PathPoint, d: PathPoint, q: PathPoint, e: PathPoint): PathPoint | null {
+  const denom = d.z * e.r - d.r * e.z;
+  if (Math.abs(denom) < 1e-12) return null;
+  const t = ((q.z - p.z) * e.r - (q.r - p.r) * e.z) / denom;
+  return { z: p.z + d.z * t, r: p.r + d.r * t };
 }
 
 function cornerPoints(
@@ -277,67 +375,84 @@ function applyFrontEdge(b: PathBuilder, h: ProgramHeader, s: AbspanenStep, finis
 
 function stechen(b: PathBuilder, h: ProgramHeader, s: StechenStep, cuttingWidth: number): void {
   const rho = b.noseRadius;
+  const half = cuttingWidth / 2;
   const rOuter = s.X1 / 2 + rho;
   const rEnd = s.X2 / 2 + rho;
+  const corners = edgeCorners(s, cuttingWidth);
+  const treated = (index: number) => {
+    const corner = corners.find((c) => c.index === index);
+    const treatment = activeTreatment(s.edges, index);
+    return corner && treatment ? { corner, treatment } : null;
+  };
+  /** Konturpunkt an einer Wand → Mitte der Schneide (die Flanke zur Materialseite liegt an der Wand) */
+  const toCenter = (p: PathPoint, side: -1 | 1): PathPoint => ({ z: p.z - side * half, r: p.r + rho });
+
+  /** Außenkante brechen: von oben an die Fläche, entlang Fase/Radius bis an die Wand, wieder heraus */
+  const cutOuter = (index: number) => {
+    const edge = treated(index);
+    if (!edge) return;
+    const { start, end, center } = cornerContour(edge.corner, edge.treatment.value);
+    const side = edge.corner.side;
+    const points = [start, ...cornerPoints(start, end, edge.treatment.mode, edge.treatment.value, center)].map((p) => toCenter(p, side));
+    const first = points[0]!;
+    b.rapid(b.pos.z, Math.max(b.pos.r, rOuter + h.SC));
+    b.approach(first.z, rOuter + h.SC);
+    b.rapid(first.z, first.r);
+    for (const point of points.slice(1)) b.cut(point.z, point.r);
+    b.rapid(b.pos.z, rOuter + h.SC);
+  };
+
   if (s.operation === 'abstechen') {
-    const zCut = s.Z0 - cuttingWidth / 2;
+    // Fasen vor dem Abstechen, solange das Teil noch hält: erst Stangenseite, dann Teilseite
+    cutOuter(1);
+    cutOuter(0);
+    const zCut = s.Z0 - half;
     b.approach(zCut, rOuter + h.SC);
     b.rapid(zCut, rOuter);
     b.cut(zCut, rEnd);
-    applyStechEdges(b, h, s, [zCut, zCut + cuttingWidth], [0, 1], rOuter, rEnd);
+    b.rapid(zCut, rOuter + h.SC);
     return;
   }
 
+  // Einstechen: Innenecken mit Fase/Radius lassen Material stehen, darum erst nur bis darüber stechen
+  const innerLeft = treated(1);
+  const innerRight = treated(3);
+  const leave = Math.max(innerLeft?.treatment.value ?? 0, innerRight?.treatment.value ?? 0);
   const usableWidth = Math.max(0, s.B - cuttingWidth);
-  const centers = [s.Z0 - cuttingWidth / 2, ...splitCuts(usableWidth, cuttingWidth).map((distance) => s.Z0 - cuttingWidth / 2 - distance)];
+  const centers = [s.Z0 - half, ...splitCuts(usableWidth, cuttingWidth).map((distance) => s.Z0 - half - distance)];
   for (const z of [...new Set(centers)]) {
     b.approach(z, rOuter + h.SC);
     b.rapid(z, rOuter);
-    b.cut(z, rEnd);
+    b.cut(z, rEnd + leave);
     b.rapid(z, rOuter + h.SC);
   }
-  const grooveZ0 = s.Z0 - s.B;
-  applyStechEdges(b, h, s, [grooveZ0, grooveZ0, s.Z0, s.Z0], [0, 1, 2, 3], rOuter, rEnd);
-}
-
-function applyStechEdges(
-  b: PathBuilder,
-  h: ProgramHeader,
-  s: StechenStep,
-  edgesZ: number[],
-  edgeIndices: number[],
-  rOuter: number,
-  rInner: number,
-): void {
-  for (let position = 0; position < edgeIndices.length; position++) {
-    const edgeIndex = edgeIndices[position]!;
-    const treatment = s.edges[edgeIndex];
-    const z = edgesZ[position];
-    if (!treatment || treatment.mode === 'none' || treatment.value <= 0 || z === undefined) continue;
-
-    const size = treatment.value;
-    const outerSide = s.operation === 'abstechen' || edgeIndex === 0 || edgeIndex === 2;
-    const start = outerSide
-      ? { z: z + (position === 0 ? size : -size), r: rOuter }
-      : { z, r: rInner + size };
-    const end = outerSide
-      ? { z, r: rOuter - size }
-      : { z: z + (edgeIndex === 1 ? size : -size), r: rInner };
-    const center = outerSide
-      ? { z: end.z, r: start.r }
-      : { z: end.z, r: start.r };
-    b.rapid(b.pos.z, Math.max(b.pos.r, rOuter + h.SC));
-    b.approach(start.z, rOuter + h.SC);
-    b.cut(start.z, start.r);
-    for (const point of cornerPoints(start, end, treatment.mode, size, center)) b.cut(point.z, point.r);
+  if (leave > 0) {
+    // Grund schlichten: linke Wand hinunter, Innenecke, Grund, Innenecke, rechte Wand hinauf
+    const left = s.Z0 - s.B;
+    const path: PathPoint[] = [];
+    if (innerLeft) {
+      const { start, end, center } = cornerContour(innerLeft.corner, innerLeft.treatment.value);
+      path.push(...[end, ...cornerPoints(end, start, innerLeft.treatment.mode, innerLeft.treatment.value, center)].map((p) => toCenter(p, -1)));
+    } else {
+      path.push(toCenter({ z: left, r: s.X2 / 2 }, -1));
+    }
+    if (innerRight) {
+      const { start, end, center } = cornerContour(innerRight.corner, innerRight.treatment.value);
+      path.push(...[start, ...cornerPoints(start, end, innerRight.treatment.mode, innerRight.treatment.value, center)].map((p) => toCenter(p, 1)));
+    } else {
+      path.push(toCenter({ z: s.Z0, r: s.X2 / 2 }, 1));
+    }
+    const first = path[0]!;
+    b.approach(first.z, rOuter + h.SC);
+    b.rapid(first.z, rEnd + leave);
+    for (const point of path) b.cut(point.z, point.r);
+    b.cut(b.pos.z, rEnd + leave);
     b.rapid(b.pos.z, rOuter + h.SC);
   }
+  cutOuter(0);
+  cutOuter(2);
 }
 
-/**
- * Erzeugt die komplette Werkzeugbahn eines Programms.
- * Das Programm sollte vorher mit validateProgram geprüft sein.
- */
 export function generateToolpath(program: Program, tools: ToolCatalog = TOOL_CATALOG): Toolpath {
   const h = program.header;
   const b = new PathBuilder({ z: h.ZT, r: h.XT / 2 });

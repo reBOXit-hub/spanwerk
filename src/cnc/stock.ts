@@ -1,0 +1,239 @@
+import type { ProgramHeader } from './program';
+import type { PathPoint } from './toolpath';
+import { chainAt, sweepPolygon, type Hull, type ToolShape } from './toolShape';
+
+/**
+ * 2D-Materialmodell (Konzept Abschnitt 20, „Der CNC-Kern“ Punkt 3).
+ *
+ * Drehteile sind rotationssymmetrisch, darum reicht ein Profil: Das Rohteil
+ * wird entlang Z in schmale Scheiben (Breite dz) geteilt. Jede Scheibe merkt
+ * sich, in welchen Radiusbereichen Material ist, als Liste [von, bis, von, bis …].
+ * Meist ist das ein Bereich (innen bis außen); hinterschnittene Stellen,
+ * etwa die leicht schräge Wand, die ein 93°-Drehmeißel an einer Schulter
+ * hinterlässt, ergeben mehrere Bereiche.
+ *
+ * Abtrag: Schneidenrundung und Schneidteil der Platte tragen ab, was sie
+ * überstreichen. Was danach noch im Weg von Plattenrest und Halter liegt,
+ * ist eine Kollision.
+ */
+
+export interface SweepResult {
+  /** größte in einer Scheibe abgetragene (bzw. berührte) Länge in mm */
+  maxDepth: number;
+  /** abgetragene Fläche im Z-R-Schnitt in mm² */
+  removedArea: number;
+  /** Breite in Z, auf der Material abgetragen wurde (mm) */
+  touchedWidth: number;
+  /** größte Überdeckung von Plattenrest/Halter mit Material in mm (0 = keine Kollision) */
+  bodyContact: number;
+}
+
+/** Abtrag unter dieser Länge (mm) zählt nicht als Berührung. */
+export const TOUCH_TOLERANCE = 1e-6;
+
+type Intervals = number[];
+
+/** Zieht den Bereich [a, b] von einer sortierten Bereichsliste ab. */
+function subtract(segs: Intervals, a: number, b: number): Intervals {
+  const out: Intervals = [];
+  for (let k = 0; k < segs.length; k += 2) {
+    const lo = segs[k]!;
+    const hi = segs[k + 1]!;
+    if (b <= lo || a >= hi) {
+      out.push(lo, hi);
+      continue;
+    }
+    if (a - lo > TOUCH_TOLERANCE) out.push(lo, a);
+    if (hi - b > TOUCH_TOLERANCE) out.push(b, hi);
+  }
+  return out;
+}
+
+/** Wie viel Material liegt im Bereich [a, b]? */
+function overlap(segs: Intervals, a: number, b: number): number {
+  let sum = 0;
+  for (let k = 0; k < segs.length; k += 2) {
+    const len = Math.min(b, segs[k + 1]!) - Math.max(a, segs[k]!);
+    if (len > 0) sum += len;
+  }
+  return sum;
+}
+
+function total(segs: Intervals): number {
+  let sum = 0;
+  for (let k = 0; k < segs.length; k += 2) sum += segs[k + 1]! - segs[k]!;
+  return sum;
+}
+
+function hullInterval(hull: Hull | null, z: number): [number, number] | null {
+  if (!hull || z < hull.zMin || z > hull.zMax) return null;
+  const lo = chainAt(hull.lower, z, 'min');
+  const hi = chainAt(hull.upper, z, 'max');
+  return lo === null || hi === null ? null : [lo, hi];
+}
+
+export class StockProfile {
+  readonly zStart: number;
+  readonly zEnd: number;
+  readonly dz: number;
+  readonly count: number;
+  private segs: Intervals[];
+
+  constructor(zStart: number, zEnd: number, outerRadius: number, innerRadius: number, dz = 0.01) {
+    this.zStart = zStart;
+    this.zEnd = zEnd;
+    this.dz = dz;
+    this.count = Math.max(1, Math.round((zEnd - zStart) / dz));
+    this.segs = Array.from({ length: this.count }, () => (outerRadius > innerRadius ? [innerRadius, outerRadius] : []));
+  }
+
+  /** Rohteil laut Programmkopf: von ZI bis ZA, Ø XA (bei Rohr innen Ø XI). */
+  static fromHeader(header: ProgramHeader, dz = 0.01): StockProfile {
+    const inner = header.blank === 'rohr' ? header.XI / 2 : 0;
+    return new StockProfile(header.ZI, header.ZA, header.XA / 2, inner, dz);
+  }
+
+  clone(): StockProfile {
+    const copy = new StockProfile(this.zStart, this.zEnd, 0, 0, this.dz);
+    copy.segs = this.segs.map((s) => [...s]);
+    return copy;
+  }
+
+  /** Z-Mitte der Scheibe i */
+  zAt(i: number): number {
+    return this.zStart + (i + 0.5) * this.dz;
+  }
+
+  /** Index der Scheibe, in der z liegt, oder −1 außerhalb des Rohteils */
+  indexAt(z: number): number {
+    const i = Math.floor((z - this.zStart) / this.dz);
+    return i >= 0 && i < this.count ? i : -1;
+  }
+
+  /** Materialbereiche der Scheibe i als [von, bis, von, bis …] (Radien in mm) */
+  intervalsAt(i: number): readonly number[] {
+    return this.segs[i] ?? [];
+  }
+
+  /** Außenradius bei z, oder null, wenn dort kein Material ist */
+  outerRadiusAt(z: number): number | null {
+    const segs = this.segs[this.indexAt(z)];
+    if (!segs || segs.length === 0) return null;
+    return segs[segs.length - 1]!;
+  }
+
+  /** Größte Z-Position, an der noch Material ist (die Planseite), oder null */
+  materialFront(): number | null {
+    for (let i = this.count - 1; i >= 0; i--) {
+      if ((this.segs[i]?.length ?? 0) > 0) return this.zAt(i) + this.dz / 2;
+    }
+    return null;
+  }
+
+  /** Größter Außenradius des ganzen Werkstücks */
+  maxRadius(): number {
+    let max = 0;
+    for (const segs of this.segs) {
+      if (segs.length > 0) max = Math.max(max, segs[segs.length - 1]!);
+    }
+    return max;
+  }
+
+  /** Außendurchmesser bei z, oder null */
+  diameterAt(z: number): number | null {
+    const r = this.outerRadiusAt(z);
+    return r === null ? null : r * 2;
+  }
+
+  /**
+   * Fährt das Werkzeug (Rundungsmittelpunkt von `from` nach `to`) durchs Material.
+   * Mit apply = false wird nur geprüft, nichts abgetragen.
+   */
+  sweep(from: PathPoint, to: PathPoint, shape: ToolShape, apply = true): SweepResult {
+    const rho = shape.noseRadius;
+    const cutHull = sweepPolygon(shape.cutting, from, to);
+    const bodyHull = sweepPolygon(shape.body, from, to);
+    let zMin = Math.min(from.z, to.z) - rho;
+    let zMax = Math.max(from.z, to.z) + rho;
+    for (const hull of [cutHull, bodyHull]) {
+      if (!hull) continue;
+      zMin = Math.min(zMin, hull.zMin);
+      zMax = Math.max(zMax, hull.zMax);
+    }
+    const iLo = Math.max(0, Math.ceil((zMin - this.zStart) / this.dz - 0.5));
+    const iHi = Math.min(this.count - 1, Math.floor((zMax - this.zStart) / this.dz - 0.5));
+
+    let maxDepth = 0;
+    let removedArea = 0;
+    let bodyContact = 0;
+    let firstTouched = -1;
+    let lastTouched = -1;
+
+    for (let i = iLo; i <= iHi; i++) {
+      const before = this.segs[i]!;
+      if (before.length === 0) continue;
+      const z = this.zAt(i);
+
+      let after = before;
+      const lo = lowestPointAt(z, from, to, rho);
+      const hi = highestPointAt(z, from, to, rho);
+      if (lo !== null && hi !== null) after = subtract(after, lo, hi);
+      const cut = hullInterval(cutHull, z);
+      if (cut) after = subtract(after, cut[0], cut[1]);
+
+      const removed = after === before ? 0 : total(before) - total(after);
+      if (removed > TOUCH_TOLERANCE) {
+        maxDepth = Math.max(maxDepth, removed);
+        removedArea += removed * this.dz;
+        if (firstTouched < 0) firstTouched = i;
+        lastTouched = i;
+      }
+
+      const body = hullInterval(bodyHull, z);
+      if (body && after.length > 0) {
+        bodyContact = Math.max(bodyContact, overlap(after, body[0], body[1]));
+      }
+      if (apply) this.segs[i] = after;
+    }
+
+    const touchedWidth = firstTouched < 0 ? 0 : (lastTouched - firstTouched + 1) * this.dz;
+    return { maxDepth, removedArea, touchedWidth, bodyContact };
+  }
+}
+
+/**
+ * Tiefster Radius, den ein Kreis (Radius rho), dessen Mittelpunkt die Strecke
+ * A→B abfährt, an der Stelle z erreicht. null, wenn der Kreis z nie berührt.
+ *
+ * Für eine schräge Strecke r = rA + k·(zs − zA) wird
+ *   g(u) = k·u − √(ρ² − u²),  u = zs − z
+ * minimiert. g ist konvex, das Minimum liegt bei u* = −k·ρ / √(1 + k²),
+ * begrenzt auf den Teil der Strecke, der höchstens ρ von z entfernt ist.
+ */
+export function lowestPointAt(z: number, a: PathPoint, b: PathPoint, rho: number): number | null {
+  return extremePointAt(z, a, b, rho, -1);
+}
+
+/** Höchster Radius, den der fahrende Kreis bei z erreicht (Gegenstück zu lowestPointAt). */
+export function highestPointAt(z: number, a: PathPoint, b: PathPoint, rho: number): number | null {
+  return extremePointAt(z, a, b, rho, 1);
+}
+
+function extremePointAt(z: number, a: PathPoint, b: PathPoint, rho: number, sign: 1 | -1): number | null {
+  const dzSeg = b.z - a.z;
+  if (Math.abs(dzSeg) < 1e-12) {
+    const u = a.z - z;
+    if (Math.abs(u) > rho) return null;
+    const base = sign < 0 ? Math.min(a.r, b.r) : Math.max(a.r, b.r);
+    return base + sign * Math.sqrt(Math.max(0, rho * rho - u * u));
+  }
+  const k = (b.r - a.r) / dzSeg;
+  const uLo = Math.max(Math.min(a.z, b.z) - z, -rho);
+  const uHi = Math.min(Math.max(a.z, b.z) - z, rho);
+  if (uLo > uHi) return null;
+  // tiefster Punkt: u* = −kρ/√(1+k²), höchster Punkt: u* = +kρ/√(1+k²)
+  const uStar = (sign * k * rho) / Math.sqrt(1 + k * k);
+  const u = Math.min(uHi, Math.max(uLo, uStar));
+  const rs = a.r + k * (z + u - a.z);
+  return rs + sign * Math.sqrt(Math.max(0, rho * rho - u * u));
+}

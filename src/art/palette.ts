@@ -18,6 +18,14 @@ export const PALETTE = {
   coolant: '#3fbfb0',
   brass: '#d4a73c',
   white: '#f4efe6',
+  // Bildschirm der Steuerung DIALOG-T
+  screenBg: '#121c1a',
+  screenPanel: '#1b2a26',
+  screenLine: '#355247',
+  screenText: '#d6e4cf',
+  screenDim: '#7f9a8c',
+  alarm: '#e0503c',
+  ok: '#7ccf6a',
 } as const;
 
 export type PaletteColor = keyof typeof PALETTE;

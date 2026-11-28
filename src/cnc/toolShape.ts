@@ -1,0 +1,146 @@
+import type { ToolData } from '../data/tools';
+
+/**
+ * Form eines Außendrehmeißels (Schneidenlage 3) in Werkstück-Koordinaten:
+ * z nach rechts, r nach oben, Ursprung = Mittelpunkt der Schneidenrundung.
+ *
+ * - Schneidenrundung: Kreis mit Radius rε um den Ursprung
+ * - Schneidteil: die Wendeschneidplatte von der Ecke bis zur nutzbaren Schneidenlänge
+ * - Körper: Plattenrest und Halter dahinter. Berührt der Material, ist das ein Crash.
+ *
+ * Die Hauptschneide steht unter 87° zur Z-Achse (Einstellwinkel 93°), die
+ * Nebenschneide um den Plattenwinkel ε weiter gedreht.
+ */
+export interface Pt {
+  z: number;
+  r: number;
+}
+
+export interface ToolShape {
+  noseRadius: number;
+  /** konvexes Vieleck des Schneidteils (ohne Kreis), relativ zum Rundungsmittelpunkt */
+  cutting: Pt[];
+  /** konvexes Vieleck von Plattenrest und Halter */
+  body: Pt[];
+  /** komplette Platte zum Zeichnen: Ecke, Hauptschneide, ferne Ecke, Nebenschneide */
+  insert: Pt[];
+  cuttingEdgeLength: number;
+}
+
+/** Winkel der Hauptschneide zur +Z-Achse in Grad */
+export const MAIN_EDGE_ANGLE = 87;
+/** Ausdehnung des Halters in mm (nach oben und nach rechts) */
+const HOLDER_SIZE = 15;
+
+const deg = (d: number) => (d * Math.PI) / 180;
+
+/** Nur die Schneidenrundung, ohne Platte und Halter (für Tests und Bohrer). */
+export function circleShape(noseRadius: number): ToolShape {
+  return { noseRadius, cutting: [], body: [], insert: [], cuttingEdgeLength: Number.POSITIVE_INFINITY };
+}
+
+export function buildToolShape(tool: ToolData): ToolShape {
+  if (tool.kind !== 'drehen-aussen' || tool.insertAngle === null) {
+    return circleShape(tool.noseRadius);
+  }
+  const rho = tool.noseRadius;
+  const eps = deg(tool.insertAngle);
+  const a1 = deg(MAIN_EDGE_ANGLE);
+  const a2 = a1 - eps;
+  const bis = (a1 + a2) / 2;
+  const e1 = { z: Math.cos(a1), r: Math.sin(a1) };
+  const e2 = { z: Math.cos(a2), r: Math.sin(a2) };
+
+  // theoretische (spitze) Schneidenecke T: auf der Winkelhalbierenden hinter dem Kreismittelpunkt
+  const dT = rho / Math.sin(eps / 2);
+  const T = { z: -Math.cos(bis) * dT, r: -Math.sin(bis) * dT };
+  const along = (e: Pt, len: number): Pt => ({ z: T.z + e.z * len, r: T.r + e.r * len });
+
+  // Berührpunkte der Schneiden am Kreis
+  const tangent = rho / Math.tan(eps / 2);
+  const t1 = along(e1, tangent);
+  const t2 = along(e2, tangent);
+  const le = tool.cuttingEdgeLength;
+  const A = along(e1, le); // Ende der Hauptschneide
+  const B = along(e2, le); // Ende der Nebenschneide
+  const F = { z: A.z + B.z - T.z, r: A.r + B.r - T.r }; // ferne Plattenecke
+
+  return {
+    noseRadius: rho,
+    cutting: [t2, B, A, t1],
+    body: [A, { z: A.z, r: A.r + HOLDER_SIZE }, { z: B.z + HOLDER_SIZE, r: A.r + HOLDER_SIZE }, { z: B.z + HOLDER_SIZE, r: B.r }, B],
+    insert: [t2, B, F, A, t1],
+    cuttingEdgeLength: le,
+  };
+}
+
+/**
+ * Größte Schnitttiefe, die die Platte schafft, bevor Plattenrest oder Halter
+ * das Material berühren: radial (Längsdrehen) und axial (Plandrehen), in mm.
+ * Wegen der Schneidenwinkel ist das etwas weniger als die Schneidenlänge.
+ */
+export function cuttingCapacity(shape: ToolShape): { radial: number; axial: number } {
+  const B = shape.cutting[1];
+  const A = shape.cutting[2];
+  if (!A || !B) return { radial: Number.POSITIVE_INFINITY, axial: Number.POSITIVE_INFINITY };
+  return { radial: A.r + shape.noseRadius, axial: B.z + shape.noseRadius };
+}
+
+/** Untere und obere Kante einer konvexen Hülle, beide von links nach rechts. */
+export interface Hull {
+  lower: Pt[];
+  upper: Pt[];
+  zMin: number;
+  zMax: number;
+}
+
+const cross = (o: Pt, a: Pt, b: Pt) => (a.z - o.z) * (b.r - o.r) - (a.r - o.r) * (b.z - o.z);
+
+/** Konvexe Hülle (Andrew-Verfahren). null bei weniger als einem Punkt. */
+export function convexHull(points: readonly Pt[]): Hull | null {
+  if (points.length === 0) return null;
+  const pts = [...points].sort((p, q) => p.z - q.z || p.r - q.r);
+  const lower: Pt[] = [];
+  for (const p of pts) {
+    while (lower.length >= 2 && cross(lower[lower.length - 2]!, lower[lower.length - 1]!, p) <= 0) lower.pop();
+    lower.push(p);
+  }
+  const upper: Pt[] = [];
+  for (const p of pts) {
+    while (upper.length >= 2 && cross(upper[upper.length - 2]!, upper[upper.length - 1]!, p) >= 0) upper.pop();
+    upper.push(p);
+  }
+  return { lower, upper, zMin: pts[0]!.z, zMax: pts[pts.length - 1]!.z };
+}
+
+/** Wert einer Hüllkante bei z (pick: kleinster oder größter Wert bei senkrechten Stücken). */
+export function chainAt(chain: readonly Pt[], z: number, pick: 'min' | 'max'): number | null {
+  if (chain.length === 1) {
+    const only = chain[0]!;
+    return Math.abs(only.z - z) < 1e-12 ? only.r : null;
+  }
+  let result: number | null = null;
+  for (let i = 0; i < chain.length - 1; i++) {
+    const a = chain[i]!;
+    const b = chain[i + 1]!;
+    if (z < Math.min(a.z, b.z) || z > Math.max(a.z, b.z)) continue;
+    let value: number;
+    if (Math.abs(b.z - a.z) < 1e-12) {
+      value = pick === 'min' ? Math.min(a.r, b.r) : Math.max(a.r, b.r);
+    } else {
+      value = a.r + ((b.r - a.r) * (z - a.z)) / (b.z - a.z);
+    }
+    if (result === null || (pick === 'min' ? value < result : value > result)) result = value;
+  }
+  return result;
+}
+
+/** Fläche, die ein Vieleck überstreicht, wenn sein Ursprung von a nach b fährt. */
+export function sweepPolygon(polygon: readonly Pt[], a: Pt, b: Pt): Hull | null {
+  if (polygon.length === 0) return null;
+  const points: Pt[] = [];
+  for (const p of polygon) {
+    points.push({ z: p.z + a.z, r: p.r + a.r }, { z: p.z + b.z, r: p.r + b.r });
+  }
+  return convexHull(points);
+}

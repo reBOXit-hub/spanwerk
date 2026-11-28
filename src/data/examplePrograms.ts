@@ -1,0 +1,101 @@
+import type { Program } from '../cnc/program';
+
+/**
+ * Beispielprogramm „Anschlagbolzen“ (angelehnt an Tutorial T2):
+ * Rohteil Ø 25 aus 11SMnPb30, fertig Ø 20 × 30 mm, nur Seite 1.
+ * 1. Planfläche schruppen, 2. Ø 20 schruppen, 3. Planfläche schlichten, 4. Ø 20 schlichten.
+ */
+export function createAnschlagbolzen(): Program {
+  return {
+    name: 'ANSCHLAGBOLZEN_S1',
+    header: {
+      unit: 'mm',
+      workOffset: 'G54',
+      blank: 'zylinder',
+      XA: 25,
+      XI: 0,
+      ZA: 1,
+      ZI: -40,
+      ZB: -32,
+      retract: 'einfach',
+      XRA: 30,
+      ZRA: 5,
+      XT: 100,
+      ZT: 50,
+      SC: 1,
+      S1: 3000,
+    },
+    steps: [
+      {
+        kind: 'abspanen',
+        tool: 'SCHRUPPER_80',
+        edge: 1,
+        F: 0.25,
+        speedMode: 'V',
+        speed: 220,
+        machining: 'schruppen',
+        direction: 'plan',
+        X0: 27,
+        Z0: 1,
+        X1: -1.6,
+        Z1: 0,
+        infeed: 2,
+        UX: 0,
+        UZ: 0.1,
+      },
+      {
+        kind: 'abspanen',
+        tool: 'SCHRUPPER_80',
+        edge: 1,
+        F: 0.3,
+        speedMode: 'V',
+        speed: 220,
+        machining: 'schruppen',
+        direction: 'laengs',
+        X0: 25,
+        Z0: 0,
+        X1: 20,
+        Z1: -30,
+        infeed: 2,
+        UX: 0.2,
+        UZ: 0.1,
+      },
+      {
+        kind: 'abspanen',
+        tool: 'SCHLICHTER_35',
+        edge: 1,
+        F: 0.1,
+        speedMode: 'V',
+        speed: 260,
+        machining: 'schlichten',
+        direction: 'plan',
+        X0: 27,
+        Z0: 1,
+        X1: -0.8,
+        Z1: 0,
+        infeed: 0,
+        UX: 0,
+        UZ: 0,
+      },
+      {
+        kind: 'abspanen',
+        tool: 'SCHLICHTER_35',
+        edge: 1,
+        F: 0.1,
+        speedMode: 'V',
+        speed: 260,
+        machining: 'schlichten',
+        direction: 'laengs',
+        X0: 25,
+        Z0: 0,
+        X1: 20,
+        Z1: -30,
+        infeed: 0,
+        UX: 0,
+        UZ: 0,
+      },
+    ],
+  };
+}
+
+export const EXAMPLE_MATERIAL_ID = '11SMnPb30';

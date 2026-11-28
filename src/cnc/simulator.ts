@@ -1,0 +1,466 @@
+import { formatDecimal } from '../core/decimal';
+import { BAUER_DL180, type MachineData } from '../data/machines';
+import { findMaterial, type MaterialData } from '../data/materials';
+import { TOOL_CATALOG, type ToolCatalog, type ToolData } from '../data/tools';
+import { cuttingPower, cuttingSpeed, spindleSpeed, theoreticalRoughness } from './formulas';
+import { hasErrors, validateProgram, type Issue, type Program } from './program';
+import { StockProfile } from './stock';
+import { generateToolpath, type Move, type PathPoint, type Toolpath } from './toolpath';
+import { buildToolShape, circleShape, cuttingCapacity, type ToolShape } from './toolShape';
+
+/**
+ * Simulator und Prüfer (Konzept Abschnitt 20, „Der CNC-Kern“ Punkte 3 und 4):
+ * fährt die Werkzeugbahn ab, trägt Material ab, erkennt Crashs und
+ * berechnet Zeiten und Schnittleistung.
+ */
+
+/** Ab dieser Eindringtiefe (mm) gilt ein Eilgang als Crash. */
+export const CRASH_DEPTH = 0.001;
+
+export interface Crash {
+  /** eilgang = Eilgang ins Material, schnitttiefe = Halter/Plattenrest im Material */
+  kind: 'eilgang' | 'schnitttiefe';
+  stepIndex: number;
+  moveIndex: number;
+  /** Mittelpunkt der Schneidenrundung beim ersten Materialkontakt */
+  point: PathPoint;
+  /** Schnitttiefe, die das Werkzeug hätte nehmen müssen (nur bei kind = schnitttiefe), in mm */
+  ap?: number;
+  message: string;
+  explanation: string;
+}
+
+export interface StepStats {
+  stepIndex: number;
+  /** Hauptzeit: Vorschubbewegungen, in min */
+  cuttingTime: number;
+  /** Nebenzeit: Eilgänge und Werkzeugwechsel, in min */
+  idleTime: number;
+  /** größte Schnittleistung in kW */
+  maxPower: number;
+  /** größte Schnitttiefe ap in mm */
+  maxAp: number;
+  /** theoretische Rautiefe Rt in µm (nur beim Schlichten) */
+  roughness: number | null;
+  /** abgetragene Fläche im Z-R-Schnitt, mm² (0 = nichts zerspant) */
+  removedArea: number;
+}
+
+export interface SimulationOptions {
+  materialId: string;
+  tools?: ToolCatalog;
+  machine?: MachineData;
+  /** Scheibenbreite des Materialmodells in mm */
+  dz?: number;
+}
+
+export interface SimulationResult {
+  /** false, wenn die Programmprüfung Fehler gefunden hat (dann wurde nicht simuliert) */
+  valid: boolean;
+  issues: Issue[];
+  toolpath: Toolpath | null;
+  /** Dauer jeder Bewegung in min (gleiche Reihenfolge wie toolpath.moves) */
+  moveTimes: number[];
+  /** Rohteil vor der Bearbeitung */
+  blank: StockProfile;
+  /** Werkstück nach der Simulation (bei Crash: Stand vor dem Crash) */
+  stock: StockProfile;
+  crash: Crash | null;
+  steps: StepStats[];
+  /** Gesamtlaufzeit in min */
+  totalTime: number;
+}
+
+const fmt = (v: number, digits = 2) => formatDecimal(v, digits);
+
+/** Drehzahl an einem Durchmesser, begrenzt durch S1 und die Maschine. */
+export function effectiveRpm(move: Move, diameter: number, s1: number, machine: MachineData): number {
+  const limit = Math.min(s1, machine.maxRpm);
+  if (move.speedMode === 'S') return Math.min(move.speed, machine.maxRpm);
+  if (diameter <= 1e-6) return limit;
+  return Math.min(spindleSpeed(move.speed, diameter), limit);
+}
+
+function length(a: PathPoint, b: PathPoint): number {
+  return Math.hypot(b.z - a.z, b.r - a.r);
+}
+
+function lerp(a: PathPoint, b: PathPoint, t: number): PathPoint {
+  return { z: a.z + (b.z - a.z) * t, r: a.r + (b.r - a.r) * t };
+}
+
+/** Durchmesser, an dem die Schneide gerade schneidet (für Drehzahl und vc) */
+export function cuttingDiameter(point: PathPoint, noseRadius: number): number {
+  return 2 * Math.max(0, point.r - noseRadius);
+}
+
+/** Realer Vorschub vf = f · n in mm/min an einer Stelle der Bahn. */
+export function feedRateAt(move: Move, point: PathPoint, s1: number, machine: MachineData): number {
+  return move.feed * effectiveRpm(move, cuttingDiameter(point, move.noseRadius), s1, machine);
+}
+
+/** Zeit einer Vorschubbewegung in min; bei konstanter vc ändert sich n mit dem Durchmesser. */
+function feedMoveTime(move: Move, s1: number, machine: MachineData, until = 1): number {
+  const total = length(move.from, move.to) * until;
+  if (total === 0) return 0;
+  const end = lerp(move.from, move.to, until);
+  const pieces = Math.min(2000, Math.max(1, Math.ceil(total / 0.5)));
+  let time = 0;
+  for (let i = 0; i < pieces; i++) {
+    const mid = lerp(move.from, end, (i + 0.5) / pieces);
+    time += total / pieces / feedRateAt(move, mid, s1, machine);
+  }
+  return time;
+}
+
+/** Eilgang: beide Achsen fahren gleichzeitig, die längere bestimmt die Zeit. */
+export function rapidMoveTime(move: Move, machine: MachineData): number {
+  const axis = Math.max(Math.abs(move.to.z - move.from.z), Math.abs(move.to.r - move.from.r));
+  return axis / machine.rapidRate;
+}
+
+/** Sucht per Halbierung die Stelle t (0…1) auf der Bewegung, an der zuerst eine Kollision auftritt. */
+function findFirstContact(collides: (t: number) => boolean): number {
+  let lo = 0;
+  let hi = 1;
+  for (let i = 0; i < 30; i++) {
+    const mid = (lo + hi) / 2;
+    if (collides(mid)) hi = mid;
+    else lo = mid;
+  }
+  return hi;
+}
+
+const NO_TOOL = circleShape(0);
+
+export function simulateProgram(program: Program, options: SimulationOptions): SimulationResult {
+  const tools = options.tools ?? TOOL_CATALOG;
+  const machine = options.machine ?? BAUER_DL180;
+  const material = findMaterial(options.materialId);
+  const issues = validateProgram(program, tools, machine);
+  const h = program.header;
+  const blank = StockProfile.fromHeader(h, options.dz);
+
+  if (!material) {
+    issues.push({ severity: 'fehler', step: null, field: null, message: `Werkstoff „${options.materialId}“ ist unbekannt.` });
+  }
+  if (hasErrors(issues) || !material) {
+    return { valid: false, issues, toolpath: null, moveTimes: [], blank, stock: blank.clone(), crash: null, steps: [], totalTime: 0 };
+  }
+
+  const toolpath = generateToolpath(program, tools);
+  const stock = blank.clone();
+  const steps: StepStats[] = program.steps.map((step, stepIndex) => {
+    const tool = tools.get(step.tool);
+    return {
+      stepIndex,
+      cuttingTime: 0,
+      idleTime: 0,
+      maxPower: 0,
+      maxAp: 0,
+      roughness: step.machining === 'schlichten' && tool ? theoreticalRoughness(step.F, tool.noseRadius) : null,
+      removedArea: 0,
+    };
+  });
+  const moveTimes: number[] = [];
+  let overhead = 0;
+  let crash: Crash | null = null;
+  const warnedZB = new Set<number>();
+  /** Schritte, in denen schon im Vorschub gefahren wurde (danach ist ein Eilgang-Crash ein Rückzug) */
+  const stepHadFeed = new Set<number>();
+
+  const shapes = new Map<string, ToolShape>();
+  const shapeFor = (toolId: string | null): ToolShape => {
+    const tool = toolId ? tools.get(toolId) : undefined;
+    if (!toolId || !tool) return NO_TOOL;
+    let shape = shapes.get(toolId);
+    if (!shape) {
+      shape = buildToolShape(tool);
+      shapes.set(toolId, shape);
+    }
+    return shape;
+  };
+
+  const toolChangeTime = machine.toolChangeSeconds / 60;
+  const changesBeforeMove = new Map(toolpath.toolChanges.map((c) => [c.beforeMove, c]));
+
+  for (let i = 0; i < toolpath.moves.length; i++) {
+    const move = toolpath.moves[i];
+    if (!move) continue;
+    const stats = steps[move.stepIndex];
+    if (changesBeforeMove.has(i)) {
+      if (stats) stats.idleTime += toolChangeTime;
+      else overhead += toolChangeTime;
+    }
+
+    const shape = shapeFor(move.toolId);
+    const where = move.stepIndex >= 0 ? `in Schritt ${move.stepIndex + 1}` : 'beim Rückweg zum Werkzeugwechselpunkt';
+
+    if (move.type === 'eilgang') {
+      const touches = (t: number) => {
+        const hit = stock.sweep(move.from, lerp(move.from, move.to, t), shape, false);
+        return hit.maxDepth > CRASH_DEPTH || hit.bodyContact > CRASH_DEPTH;
+      };
+      if (touches(1)) {
+        const t = findFirstContact(touches);
+        crash = {
+          kind: 'eilgang',
+          stepIndex: move.stepIndex,
+          moveIndex: i,
+          point: lerp(move.from, move.to, t),
+          message: `Crash! Eilgang ins Material ${where}.`,
+          explanation: explainRapidCrash(program, move.stepIndex, stepHadFeed.has(move.stepIndex), stock),
+        };
+        moveTimes.push(rapidMoveTime(move, machine) * t);
+        break;
+      }
+      const t = rapidMoveTime(move, machine);
+      moveTimes.push(t);
+      if (stats) stats.idleTime += t;
+      else overhead += t;
+      continue;
+    }
+
+    // Vorschubbewegung: Fahren Plattenrest oder Halter ins Material, ist die Schnitttiefe zu groß
+    const bodyHits = (t: number) => stock.sweep(move.from, lerp(move.from, move.to, t), shape, false).bodyContact > CRASH_DEPTH;
+    if (bodyHits(1)) {
+      const t = findFirstContact(bodyHits);
+      const point = lerp(move.from, move.to, t);
+      stock.sweep(move.from, point, shape, true);
+      const tool = move.toolId ? tools.get(move.toolId) : undefined;
+      const ap = depthAhead(stock, move, point);
+      crash = {
+        kind: 'schnitttiefe',
+        stepIndex: move.stepIndex,
+        moveIndex: i,
+        point,
+        ap,
+        ...explainDepthCrash(program, move, tool, shape, ap, stock),
+      };
+      const partial = feedMoveTime(move, h.S1, machine, t);
+      moveTimes.push(partial);
+      if (stats) stats.cuttingTime += partial;
+      break;
+    }
+
+    stepHadFeed.add(move.stepIndex);
+    const hit = stock.sweep(move.from, move.to, shape, true);
+    const t = feedMoveTime(move, h.S1, machine);
+    moveTimes.push(t);
+    if (!stats) {
+      overhead += t;
+      continue;
+    }
+    stats.cuttingTime += t;
+    stats.removedArea += hit.removedArea;
+
+    const leftmost = Math.min(move.from.z, move.to.z) - move.noseRadius;
+    if (leftmost < h.ZB - 1e-6 && !warnedZB.has(move.stepIndex)) {
+      warnedZB.add(move.stepIndex);
+      issues.push({
+        severity: 'warnung',
+        step: move.stepIndex,
+        field: 'Z1',
+        message: `Schritt ${move.stepIndex + 1}: Das Werkzeug fährt bis Z ${fmt(leftmost)} und damit hinter die Bearbeitungsgrenze ZB.`,
+      });
+    }
+
+    if (hit.removedArea > 1e-6) {
+      // Schnitttiefe ap: beim Längsdrehen die mittlere radiale Tiefe, beim Plandrehen die Breite in Z
+      const alongZ = Math.abs(move.to.z - move.from.z) >= Math.abs(move.to.r - move.from.r);
+      const ap = alongZ ? hit.removedArea / hit.touchedWidth : hit.touchedWidth;
+      const outerDiameter = 2 * Math.max(0, Math.max(move.from.r, move.to.r) - move.noseRadius);
+      const vc = cuttingSpeed(effectiveRpm(move, outerDiameter, h.S1, machine), outerDiameter);
+      stats.maxAp = Math.max(stats.maxAp, ap);
+      stats.maxPower = Math.max(stats.maxPower, cuttingPower(ap, move.feed, vc, material.kc));
+    }
+  }
+
+  const crashed: Crash | null = crash;
+  if (crashed) {
+    issues.push({ severity: 'fehler', step: crashed.stepIndex >= 0 ? crashed.stepIndex : null, field: 'Z0', message: crashed.message });
+  }
+  // Schritte ab dem Crash wurden nicht mehr gefahren, also auch nicht bewerten
+  const ranSteps = crashed ? steps.filter((s) => crashed.stepIndex < 0 || s.stepIndex < crashed.stepIndex) : steps;
+  addStepChecks(program, ranSteps, tools, machine, material, issues);
+
+  const totalTime = steps.reduce((sum, s) => sum + s.cuttingTime + s.idleTime, overhead);
+  return { valid: true, issues, toolpath, moveTimes, blank, stock, crash, steps, totalTime };
+}
+
+/** Prüfungen je Schritt, die erst nach der Simulation möglich sind. */
+function addStepChecks(
+  program: Program,
+  steps: StepStats[],
+  tools: ToolCatalog,
+  machine: MachineData,
+  material: MaterialData,
+  issues: Issue[],
+): void {
+  for (const stats of steps) {
+    const step = program.steps[stats.stepIndex];
+    const tool = step ? tools.get(step.tool) : undefined;
+    if (!step || !tool) continue;
+    const nr = `Schritt ${stats.stepIndex + 1}`;
+
+    if (stats.maxPower > machine.powerKw) {
+      issues.push({
+        severity: 'warnung',
+        step: stats.stepIndex,
+        field: 'D',
+        message: `${nr}: Spindel überlastet! Pc = ${fmt(stats.maxPower, 1)} kW, die Maschine hat nur ${fmt(machine.powerKw, 1)} kW. Weniger Zustellung D oder Vorschub F.`,
+      });
+    }
+    if (stats.maxAp > tool.maxDepth + 0.01) {
+      issues.push({
+        severity: 'warnung',
+        step: stats.stepIndex,
+        field: 'D',
+        message: `${nr}: Schnitttiefe ap = ${fmt(stats.maxAp)} mm ist zu groß für ${tool.id} (max. ${fmt(tool.maxDepth)} mm).`,
+      });
+    }
+
+    const range = tool.cuttingMaterial === 'HM' ? material.vcCarbide : material.vcHss;
+    if (step.speedMode === 'V' && range) {
+      if (step.speed > range[1]) {
+        issues.push({
+          severity: 'warnung',
+          step: stats.stepIndex,
+          field: 'V',
+          message: `${nr}: vc = ${step.speed} m/min ist für ${material.name} zu hoch (Richtwert ${range[0]}–${range[1]}). Die Schneide verschleißt schnell.`,
+        });
+      } else if (step.speed < range[0]) {
+        issues.push({
+          severity: 'hinweis',
+          step: stats.stepIndex,
+          field: 'V',
+          message: `${nr}: vc = ${step.speed} m/min ist für ${material.name} eher niedrig (Richtwert ${range[0]}–${range[1]}). Die Oberfläche kann schlechter werden.`,
+        });
+      }
+    }
+
+    if (stats.removedArea < 1e-6) {
+      issues.push({
+        severity: 'hinweis',
+        step: stats.stepIndex,
+        field: 'X0',
+        message: `${nr} hat kein Material zerspant. Stimmen X0, Z0, X1 und Z1?`,
+      });
+    }
+  }
+}
+
+// ------------------------------------------------------------ Crash-Erklärungen
+
+/** Wie tief hätte die Schneide an der Crashstelle schneiden müssen? (mm) */
+function depthAhead(stock: StockProfile, move: Move, p: PathPoint): number {
+  const rho = move.noseRadius;
+  const bottom = p.r - rho;
+  const alongZ = Math.abs(move.to.z - move.from.z) >= Math.abs(move.to.r - move.from.r);
+  if (alongZ) {
+    // Material direkt vor der Schneide (in Fahrtrichtung)
+    const dir = Math.sign(move.to.z - move.from.z) || -1;
+    const top = stock.outerRadiusAt(p.z + dir * (rho + 0.05));
+    return top === null ? 0 : Math.max(0, top - bottom);
+  }
+  // Plandrehen: Breite des Materials rechts der Planfläche oberhalb der Schneidenecke
+  const face = p.z - rho;
+  const start = Math.max(0, stock.indexAt(face));
+  let last = face;
+  for (let k = start; k < stock.count; k++) {
+    const segs = stock.intervalsAt(k);
+    if (segs.length > 0 && segs[segs.length - 1]! > bottom + 1e-6) last = stock.zAt(k) + stock.dz / 2;
+  }
+  return Math.max(0, last - face);
+}
+
+/** Überschrift und Erklärung für einen Crash durch zu große Schnitttiefe, je nach Ursache. */
+function explainDepthCrash(
+  program: Program,
+  move: Move,
+  tool: ToolData | undefined,
+  shape: ToolShape,
+  ap: number,
+  stock: StockProfile,
+): { message: string; explanation: string } {
+  const stepIndex = move.stepIndex;
+  const alongZ = Math.abs(move.to.z - move.from.z) >= Math.abs(move.to.r - move.from.r);
+  const capacity = cuttingCapacity(shape);
+  const cap = alongZ ? capacity.radial : capacity.axial;
+  const where = stepIndex >= 0 ? `in Schritt ${stepIndex + 1}` : '';
+  const step = program.steps[stepIndex];
+  const edge = tool?.cuttingEdgeLength ?? 0;
+  const name = tool?.id ?? 'Das Werkzeug';
+  const head =
+    (ap > 0 ? `Hier hätte die Platte etwa ${fmt(ap, 1)} mm tief schneiden müssen. ` : '') +
+    `${name} schafft mit ${fmt(edge, 1)} mm Schneidenlänge nur etwa ${fmt(cap, 1)} mm ${alongZ ? 'radial' : 'axial'}, dahinter kommen Plattenrest und Halter.`;
+
+  if (!step || !tool) {
+    return { message: `Crash! Schnitttiefe zu groß ${where}.`, explanation: head };
+  }
+  if (step.machining === 'schlichten') {
+    return {
+      message: `Crash! Zu viel Material zum Schlichten ${where}.`,
+      explanation:
+        `${head} Der Schlichtschnitt nimmt das ganze Restmaterial in einem Schnitt. ` +
+        'Erst schruppen und nur ein kleines Aufmaß (UX/UZ, wenige Zehntel) zum Schlichten stehen lassen.',
+    };
+  }
+  if (step.infeed > cap) {
+    return {
+      message: `Crash! Zustellung D zu groß ${where}.`,
+      explanation:
+        `${head} Die Zustellung D = ${fmt(step.infeed)} mm ist mehr, als die Platte schafft. ` +
+        `Empfohlen für ${tool.id}: höchstens ${fmt(tool.maxDepth)} mm.`,
+    };
+  }
+  if (step.direction === 'plan') {
+    const front = stock.materialFront();
+    return {
+      message: `Crash! Schnitttiefe zu groß ${where}: Z0 liegt zu weit innen.`,
+      explanation:
+        `${head} Die Zustellung D ist in Ordnung, aber der Zyklus verteilt nur den Weg von Z0 bis Z1 auf Schnitte. ` +
+        `Das Rohteil steht bis Z ${fmt(front ?? 0)} über, Z0 = ${fmt(step.Z0)} liegt dahinter. Z0 muss an der Planseite des Rohteils liegen.`,
+    };
+  }
+  return {
+    message: `Crash! Schnitttiefe zu groß ${where}: X0 ist zu klein.`,
+    explanation:
+      `${head} Die Zustellung D ist in Ordnung, aber der Zyklus verteilt nur den Weg von X0 bis X1 auf Schnitte. ` +
+      `X0 = Ø${fmt(step.X0)} liegt im Material, das Werkstück hat dort Ø${fmt(2 * stock.maxRadius())}. X0 muss außen am Rohteil liegen.`,
+  };
+}
+
+/** Erklärung für einen Eilgang ins Material, je nach Ursache. */
+function explainRapidCrash(program: Program, stepIndex: number, afterFeed: boolean, stock: StockProfile): string {
+  const h = program.header;
+  const step = program.steps[stepIndex];
+  if (!step) {
+    return 'Auf dem Weg zum Werkzeugwechselpunkt lag Material im Weg. XRA/ZRA und XT/ZT müssen außerhalb des Rohteils liegen.';
+  }
+  if (afterFeed) {
+    return (
+      'Beim Zurückfahren im Eilgang (G0) lag noch Material im Weg. ' +
+      'Meist ist vom Schnitt davor zu viel stehen geblieben, etwa weil Zustellung oder Aufmaß zu groß waren.'
+    );
+  }
+  const maxD = 2 * stock.maxRadius();
+  const front = stock.materialFront();
+  if (step.direction === 'plan' && step.X0 / 2 + h.SC < maxD / 2) {
+    return (
+      `Startpunkt im Material: X0 = Ø${fmt(step.X0)}, das Werkstück hat aber noch Ø${fmt(maxD)}. ` +
+      'Beim Plandrehen fährt das Werkzeug im Eilgang auf Höhe X0 + SC an die Planseite heran. X0 muss mindestens so groß wie der Rohteil-Ø sein.'
+    );
+  }
+  if (step.direction === 'laengs' && front !== null && step.Z0 + h.SC < front) {
+    return (
+      `Startpunkt im Material: Z0 = ${fmt(step.Z0)}, das Material reicht aber noch bis Z ${fmt(front)}. ` +
+      'Beim Längsdrehen fährt das Werkzeug bei Z0 + SC im Eilgang auf den Schnittdurchmesser. Z0 muss an der Planseite liegen, also erst plandrehen.'
+    );
+  }
+  return (
+    'Im Eilgang (G0) darf das Werkzeug nie das Werkstück berühren. ' +
+    'Meist liegt der Startpunkt (X0, Z0 plus Sicherheitsabstand SC) im Rohteil, oder eine Stelle davor wurde noch nicht zerspant.'
+  );
+}
+

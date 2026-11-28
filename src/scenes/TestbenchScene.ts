@@ -92,7 +92,7 @@ export class TestbenchScene extends Phaser.Scene {
   private singleBlock = false;
   private showPath = true;
   private showTool = true;
-  private readonly viewRect: Rect = { ...LAYOUT.view, x: LAYOUT.view.x + 1, y: LAYOUT.view.y + 1, width: LAYOUT.view.width - 2, height: LAYOUT.view.height - 2 };
+  private viewRect: Rect = { ...LAYOUT.view, x: LAYOUT.view.x + 1, y: LAYOUT.view.y + 1, width: LAYOUT.view.width - 2, height: LAYOUT.view.height - 2 };
 
   constructor() {
     super('Testbench');
@@ -194,6 +194,13 @@ export class TestbenchScene extends Phaser.Scene {
     const { request, result } = this.preview;
     const program = request.program;
     const h = program.header;
+    this.viewRect = {
+      ...LAYOUT.preview,
+      x: LAYOUT.preview.x + 1,
+      y: LAYOUT.preview.y + 1,
+      width: LAYOUT.preview.width - 2,
+      height: LAYOUT.preview.height - 2,
+    };
     this.view = this.makeView(h, program);
     const labels: ViewLabel[] = [];
 
@@ -540,6 +547,13 @@ export class TestbenchScene extends Phaser.Scene {
     const initialStock = setup === 2 && part?.setup2StockOutline ? StockProfile.fromOutline(part.setup2StockOutline) : undefined;
     const result = simulateProgram(program, { materialId, initialStock });
     const h = program.header;
+    this.viewRect = {
+      ...LAYOUT.view,
+      x: LAYOUT.view.x + 1,
+      y: LAYOUT.view.y + 1,
+      width: LAYOUT.view.width - 2,
+      height: LAYOUT.view.height - 2,
+    };
     this.view = this.makeView(h, program);
     const moves = result.toolpath?.moves ?? [];
     const shapes = new Map<string, ToolShape>();

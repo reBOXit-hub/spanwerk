@@ -5,6 +5,8 @@ export const LAYOUT = {
   status: { x: 0, y: 0, width: 640, height: 12 },
   left: { x: 4, y: 15, width: 292, height: 306 },
   view: { x: 300, y: 15, width: 286, height: 282 },
+  preview: { x: 300, y: 15, width: 286, height: 142 },
+  clipboard: { x: 300, y: 157, width: 286, height: 140 },
   hint: { x: 300, y: 299, width: 286, height: 22 },
   /** senkrechte Softkeys rechts */
   vkeys: { x: 590, y: 15, width: 48, height: 306 },
@@ -128,7 +130,7 @@ select.dt-input { padding:0; height:11px; }
 .dt-labels { position:absolute; left:0; top:0; width:640px; height:360px; pointer-events:none; overflow:hidden; }
 .dt-label { position:absolute; white-space:nowrap; font-size:8px; line-height:8px; padding:0 1px;
   background:${P.screenBg}cc; }
-.dt-clipboard-mini { position:absolute; z-index:2; ${box(LAYOUT.view)} display:flex; flex-direction:column;
+.dt-clipboard-mini { position:absolute; z-index:2; ${box(LAYOUT.clipboard)} display:flex; flex-direction:column;
   gap:2px; padding:3px; overflow:hidden; pointer-events:auto; background:${P.screenPanel};
   border:1px solid ${P.screenLine}; cursor:zoom-in; }
 .dt-clipboard-mini[hidden] { display:none; }
@@ -136,7 +138,7 @@ select.dt-input { padding:0; height:11px; }
 .dt-mini-controls { position:absolute; z-index:1; top:2px; right:2px; display:flex; gap:2px; }
 .dt-mini-control { min-width:15px; height:12px; padding:0 2px; font:inherit; line-height:9px; color:${P.night};
   background:${P.concreteLight}; border:1px solid ${P.white}; cursor:pointer; }
-.dt-mini-drawing { display:block; width:100%; height:auto; flex:none; transform-origin:center center;
+.dt-mini-drawing { display:block; width:100%; height:88px; flex:none; transform-origin:center center;
   background:#e6dfc9; cursor:zoom-in; }
 .dt-mini-dimensions { display:flex; flex-wrap:wrap; gap:1px 5px; color:${P.screenText}; }
 .dt-mini-dimensions span { white-space:nowrap; }

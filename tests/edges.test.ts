@@ -1,0 +1,143 @@
+import { describe, expect, it } from 'vitest';
+import { cornerContour, edgeCorners } from '../src/cnc/edges';
+import {
+  createDefaultHeader,
+  createDefaultStechen,
+  type AbspanenStep,
+  type EdgeTreatment,
+  type Program,
+  type StechenStep,
+} from '../src/cnc/program';
+import { simulateProgram } from '../src/cnc/simulator';
+import { StockProfile } from '../src/cnc/stock';
+import { offsetContour } from '../src/cnc/toolpath';
+import { EXAMPLE_MATERIAL_ID } from '../src/data/examplePrograms';
+
+const chamfer = (value = 1): EdgeTreatment => ({ mode: 'chamfer', value });
+const MAT = { materialId: EXAMPLE_MATERIAL_ID };
+
+/** Rohteil Ø 20 von Z 0 bis Z −50 */
+const cylinder20 = () => StockProfile.fromOutline([{ z: 0, diameter: 20 }, { z: -50, diameter: 20 }]);
+
+function stechen(overrides: Partial<StechenStep>): StechenStep {
+  return { ...createDefaultStechen(createDefaultHeader()), X1: 20, ...overrides };
+}
+
+function run(step: AbspanenStep | StechenStep, initialStock: StockProfile): StockProfile {
+  const program: Program = { name: 'TEST', header: { ...createDefaultHeader(), XA: 25, ZA: 0, ZI: -50, ZB: -45 }, steps: [step] };
+  const result = simulateProgram(program, { ...MAT, initialStock });
+  expect(result.crash, result.crash?.message).toBeNull();
+  return result.stock;
+}
+
+describe('Lage der Fasen-/Radiusstellen', () => {
+  it('Abspanen: Kante 1 vorne am Ø X1, Kante 2 Innenecke, Kante 3 Außenkante am Ø X0', () => {
+    const step = { kind: 'abspanen', X0: 25, Z0: 0, X1: 20, Z1: -30 } as AbspanenStep;
+    expect(edgeCorners(step).map(({ index, z, r, kind }) => ({ index, z, r, kind }))).toEqual([
+      { index: 0, z: 0, r: 10, kind: 'outer' },
+      { index: 1, z: -30, r: 10, kind: 'inner' },
+      { index: 2, z: -30, r: 12.5, kind: 'outer' },
+    ]);
+  });
+
+  it('Einstechen: vier Ecken an den Wänden bei Z0 − B und Z0', () => {
+    const corners = edgeCorners(stechen({ operation: 'einstechen', X2: 15, Z0: -20, B: 6 }), 3);
+    expect(corners.map(({ z, r }) => [z, r])).toEqual([[-26, 10], [-26, 7.5], [-20, 10], [-20, 7.5]]);
+  });
+
+  it('Abstechen: Teilseite bei Z0, Stangenseite eine Schneidenbreite dahinter', () => {
+    const corners = edgeCorners(stechen({ operation: 'abstechen', X2: 0, Z0: -20 }), 3);
+    expect(corners.map(({ z, side }) => [z, side])).toEqual([[-20, 1], [-23, -1]]);
+  });
+
+  it('Fase an einer Außenkante beginnt auf dem Ø und endet an der Wand', () => {
+    const contour = cornerContour({ index: 0, z: 0, r: 10, side: -1, kind: 'outer' }, 1);
+    expect(contour.start).toEqual({ z: -1, r: 10 });
+    expect(contour.end).toEqual({ z: 0, r: 9 });
+  });
+});
+
+describe('Fasen in der Simulation', () => {
+  it('Einstechen: Nut genau B breit, alle vier Fasen 1 × 45°', () => {
+    const stock = run(stechen({ operation: 'einstechen', X2: 15, Z0: -20, B: 6, edges: [chamfer(), chamfer(), chamfer(), chamfer()] }), cylinder20());
+    const d = (z: number) => stock.diameterAt(z)!;
+    expect(d(-27.5)).toBeCloseTo(20, 1);
+    expect(d(-26.5)).toBeCloseTo(19, 1); // Außenkante links
+    expect(d(-25.5)).toBeCloseTo(16, 1); // Innenecke links
+    expect(d(-23)).toBeCloseTo(15, 1);
+    expect(d(-20.5)).toBeCloseTo(16, 1); // Innenecke rechts
+    expect(d(-19.5)).toBeCloseTo(19, 1); // Außenkante rechts
+    expect(d(-18.5)).toBeCloseTo(20, 1);
+  });
+
+  it('Einstechen ohne Fasen: Nut genau zwischen Z0 − B und Z0', () => {
+    const stock = run(stechen({ operation: 'einstechen', X2: 15, Z0: -20, B: 6 }), cylinder20());
+    expect(stock.diameterAt(-26.05)).toBeCloseTo(20, 1);
+    expect(stock.diameterAt(-25.95)).toBeCloseTo(15, 1);
+    expect(stock.diameterAt(-20.05)).toBeCloseTo(15, 1);
+    expect(stock.diameterAt(-19.95)).toBeCloseTo(20, 1);
+  });
+
+  it('Abstechen: Fase am Teil und an der Stange', () => {
+    const stock = run(stechen({ operation: 'abstechen', X2: 0, Z0: -20, edges: [chamfer(), chamfer(), chamfer(0), chamfer(0)] }), cylinder20());
+    expect(stock.diameterAt(-19.5)).toBeCloseTo(19, 1);
+    expect(stock.diameterAt(-21.5)).toBeNull();
+    expect(stock.diameterAt(-23.5)).toBeCloseTo(19, 1);
+    expect(stock.diameterAt(-24.5)).toBeCloseTo(20, 1);
+  });
+
+  it('Planen mit Zapfen: Fasen vorne, in der Innenecke und an der Außenkante', () => {
+    // vorgedreht: Zapfen Ø 10,4 bis Z −4, dahinter Ø 25,4
+    const pre = StockProfile.fromOutline([
+      { z: 0, diameter: 10.4 },
+      { z: -4, diameter: 10.4 },
+      { z: -4, diameter: 25.4 },
+      { z: -50, diameter: 25.4 },
+    ]);
+    const step: AbspanenStep = {
+      kind: 'abspanen',
+      tool: 'SCHLICHTER_35',
+      edge: 1,
+      F: 0.1,
+      speedMode: 'V',
+      speed: 250,
+      machining: 'schlichten',
+      direction: 'plan',
+      X0: 25,
+      Z0: 0,
+      X1: 10,
+      Z1: -5,
+      infeed: 1,
+      UX: 0,
+      UZ: 0,
+      edges: [chamfer(), chamfer(), chamfer()],
+    };
+    const stock = run(step, pre);
+    const d = (z: number) => stock.diameterAt(z)!;
+    expect(d(-0.5)).toBeCloseTo(9, 1); // vordere Fase am Zapfen
+    expect(d(-2.5)).toBeCloseTo(10, 1);
+    expect(d(-4.5)).toBeCloseTo(11, 1); // Fase in der Innenecke
+    expect(d(-5.5)).toBeCloseTo(24, 1); // Außenkante
+    expect(d(-7)).toBeCloseTo(25.4, 1);
+  });
+});
+
+describe('Schneidenradiuskorrektur', () => {
+  it('versetzt eine Planfläche um rε und läuft an der Außenecke im Bogen herum', () => {
+    const path = offsetContour([{ z: 0, r: 20 }, { z: 0, r: 5 }, { z: 10, r: 5 }], 0.5, 1);
+    expect(path[0]).toEqual({ z: 0.5, r: 20 });
+    // Innenecke: Schnittpunkt der versetzten Geraden
+    expect(path[1]!.z).toBeCloseTo(0.5, 9);
+    expect(path[1]!.r).toBeCloseTo(5.5, 9);
+    expect(path[path.length - 1]).toEqual({ z: 10, r: 5.5 });
+  });
+
+  it('fährt an einer Außenecke einen Bogen mit Radius rε um die Ecke', () => {
+    const path = offsetContour([{ z: -10, r: 5 }, { z: 0, r: 5 }, { z: 0, r: 0 }], 0.5, 1);
+    for (const p of path.slice(1, -1)) {
+      const distance = Math.hypot(p.z - 0, p.r - 5);
+      if (p.z > 0 && p.r > 5) expect(distance).toBeCloseTo(0.5, 9);
+    }
+    expect(path[path.length - 1]).toEqual({ z: 0.5, r: 0 });
+  });
+});

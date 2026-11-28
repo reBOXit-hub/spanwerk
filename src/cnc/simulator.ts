@@ -54,6 +54,8 @@ export interface SimulationOptions {
   dz?: number;
   /** Bereits vorgedrehtes Teil für eine zweite Aufspannung. */
   initialStock?: StockProfile;
+  /** Werkzeuge im Revolver. Fehlt die Angabe, gelten alle Werkzeuge als eingebaut. */
+  loadedTools?: ReadonlySet<string>;
 }
 
 export interface SimulationResult {
@@ -140,6 +142,19 @@ export function simulateProgram(program: Program, options: SimulationOptions): S
   const machine = options.machine ?? BAUER_DL180;
   const material = findMaterial(options.materialId);
   const issues = validateProgram(program, tools, machine);
+  const loaded = options.loadedTools;
+  if (loaded) {
+    program.steps.forEach((step, index) => {
+      if (tools.has(step.tool) && !loaded.has(step.tool)) {
+        issues.push({
+          severity: 'fehler',
+          step: index,
+          field: 'T',
+          message: `Schritt ${index + 1}: ${step.tool} ist nicht im Revolver. Lade es unter OFS → Werkzeugliste auf einen freien Platz.`,
+        });
+      }
+    });
+  }
   const h = program.header;
   const blank = options.initialStock?.clone() ?? StockProfile.fromHeader(h, options.dz);
 

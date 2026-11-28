@@ -17,7 +17,8 @@ import { measurePart } from '../cnc/measurement';
 import { BAUER_DL180 } from '../data/machines';
 import { findMaterial } from '../data/materials';
 import { ABSPANEN_HELP, HEADER_HELP } from '../data/texts';
-import { TOOLS } from '../data/tools';
+import type { ToolCatalog, ToolKind } from '../data/tools';
+import { findTool, loadedToolIds, toolCatalog } from '../cnc/toolTable';
 import { copySteps, insertSteps, markedRange, removeSteps } from '../cnc/programEdit';
 import {
   saveTestbench,
@@ -25,6 +26,11 @@ import {
   type TestbenchState,
 } from './testbenchStorage';
 import { TESTBENCH_CSS } from './testbenchStyles';
+import { renderPartDrawing } from './partDrawing';
+import { el, EMPTY, NO_KEYS, type Softkey } from './dom';
+import { toolIcon } from './toolIcons';
+import { loadMachineSetup, saveMachineSetup, type MachineSetup } from './toolStorage';
+import { OffsetWindow, ToolPicker, type WindowHost } from './toolWindows';
 import type { SpeedMode } from '../cnc/program';
 
 /**
@@ -45,6 +51,9 @@ export interface PreviewRequest {
   focusStep: FocusTarget;
   /** Parameter mit Eingabefokus, z. B. 'X1' */
   focusField: string | null;
+  /** alle Werkzeuge der Werkzeugtabelle und die im Revolver eingebauten */
+  tools: ToolCatalog;
+  loadedTools: ReadonlySet<string>;
 }
 
 /** single = Einzelsatz an/aus, path = Bahn zeigen an/aus, tool = Werkzeug zeigen an/aus */
@@ -96,22 +105,11 @@ interface FieldSpec {
   key: string;
   label: string;
   title: string;
-  kind: 'number' | 'select' | 'text';
+  /** tool = Knopf, der die Werkzeugauswahl öffnet */
+  kind: 'number' | 'select' | 'text' | 'tool';
   unit?: string;
   options?: readonly { value: string; label: string }[];
 }
-
-interface Softkey {
-  label: string;
-  action?: () => void;
-  disabled?: boolean;
-  /** eingerastet (z. B. Markieren, Einzelsatz) */
-  active?: boolean;
-}
-
-const EMPTY: Softkey = { label: '' };
-/** acht leere Softkeys */
-const NO_KEYS: Softkey[] = Array.from({ length: 8 }, () => EMPTY);
 
 type MaskState =
   | { context: 'kopf' }
@@ -151,7 +149,7 @@ const HEADER_FIELDS: readonly FieldSpec[] = [
 ];
 
 const STEP_FIELDS: readonly FieldSpec[] = [
-  { key: 'tool', label: 'T', title: 'Werkzeug', kind: 'select', options: TOOLS.map((t) => ({ value: t.id, label: t.id })) },
+  { key: 'tool', label: 'T', title: 'Werkzeug', kind: 'tool' },
   { key: 'edge', label: 'D', title: 'Schneide', kind: 'number' },
   { key: 'F', label: 'F', title: 'Vorschub', kind: 'number', unit: 'mm/U' },
   {
@@ -195,7 +193,7 @@ const STEP_FIELDS: readonly FieldSpec[] = [
 ];
 
 const STECHEN_FIELDS: readonly FieldSpec[] = [
-  { key: 'tool', label: 'T', title: 'Abstechmeißel', kind: 'select', options: TOOLS.filter((tool) => tool.kind === 'abstecher').map((tool) => ({ value: tool.id, label: tool.id })) },
+  { key: 'tool', label: 'T', title: 'Abstechmeißel', kind: 'tool' },
   { key: 'edge', label: 'D', title: 'Schneide', kind: 'number' },
   { key: 'F', label: 'F', title: 'Vorschub', kind: 'number', unit: 'mm/U' },
   {
@@ -225,27 +223,8 @@ const STECHEN_FIELDS: readonly FieldSpec[] = [
   { key: 'B', label: 'B', title: 'Einstichbreite', kind: 'number', unit: 'mm' },
 ];
 
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string): HTMLElementTagNameMap[K] {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text !== undefined) node.textContent = text;
-  return node;
-}
-
-function svg<K extends keyof SVGElementTagNameMap>(
-  tag: K,
-  attributes: Record<string, string>,
-  text?: string,
-): SVGElementTagNameMap[K] {
-  const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
-  for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
-  if (text !== undefined) node.textContent = text;
-  return node;
-}
-
 const num = (v: number, digits = 3) => formatDecimal(v, digits);
 
-/** Ganze Zahl mit Tausenderpunkt, z. B. 2.801 */
 function formatInt(value: number): string {
   return Math.round(value).toLocaleString('de-DE');
 }
@@ -287,6 +266,13 @@ export class TestbenchUI {
   private readonly style: HTMLStyleElement;
   private clipboardWindow: HTMLDivElement | null = null;
   private managerWindow: HTMLDivElement | null = null;
+  /** Werkzeugtabelle und Nullpunkte der Maschine */
+  private machineSetup: MachineSetup;
+  private toolPicker: ToolPicker | null = null;
+  private offsetWindow: OffsetWindow | null = null;
+  private readonly windowHost: WindowHost = {
+    setSoftkeys: (keys, vertical) => this.setSoftkeys(keys, vertical),
+  };
   private clipboardZoom = 1;
   private clipboardPan = { x: 0, y: 0 };
   private selectedDimension: string | null = null;
@@ -316,10 +302,10 @@ export class TestbenchUI {
   private cycleMenu: 'main' | 'drehen' = 'main';
   /** −1 = Programmkopf, 0…n−1 = Schritte, n = Programmende */
   private selected = -1;
-  private mode: 'plan' | 'mask' | 'sim' | 'manager' = 'plan';
+  private mode: 'plan' | 'mask' | 'sim' | 'manager' | 'offset' = 'plan';
   private mask: MaskState | null = null;
   private draft: Record<string, string> = {};
-  private inputs = new Map<string, HTMLInputElement | HTMLSelectElement>();
+  private inputs = new Map<string, HTMLInputElement | HTMLSelectElement | HTMLButtonElement>();
   private focusField: string | null = null;
   private helpText = '';
   private measureText = '';
@@ -341,6 +327,7 @@ export class TestbenchUI {
     this.tutorial = initial.tutorial ?? true;
     this.activeProgramId = initial.activeProgramId;
     this.managerPrograms = initial.managerPrograms;
+    this.machineSetup = loadMachineSetup(BAUER_DL180.turretSlots);
 
     this.style = el('style');
     this.style.textContent = TESTBENCH_CSS;
@@ -381,6 +368,11 @@ export class TestbenchUI {
     window.addEventListener('keydown', this.onKeyDown);
     this.renderMachineKeys();
     this.renderPlan();
+  }
+
+  /** Werkzeuge für Vorschau und Simulation: alle aus der Tabelle, eingebaut nur die im Revolver */
+  private toolInfo(): { tools: ToolCatalog; loadedTools: ReadonlySet<string> } {
+    return { tools: toolCatalog(this.machineSetup.toolTable), loadedTools: loadedToolIds(this.machineSetup.toolTable) };
   }
 
   destroy(): void {
@@ -428,7 +420,7 @@ export class TestbenchUI {
   private renderMiniClipboard(): void {
     const part = findPart(this.partId);
     this.clipboardMini.replaceChildren();
-    this.clipboardMini.hidden = !part || this.mode === 'sim' || this.mode === 'manager';
+    this.clipboardMini.hidden = !part || this.mode === 'sim' || this.mode === 'manager' || this.mode === 'offset';
     if (!part || this.clipboardMini.hidden) return;
 
     const heading = el('div', 'dt-mini-heading', `Klemmbrett · ${part.name}`);
@@ -444,20 +436,16 @@ export class TestbenchUI {
       return button;
     };
     controls.append(zoomButton('−', -0.15), zoomButton('+', 0.15));
-    const drawing = this.renderDrawing(part);
+    const frame = el('div', 'dt-mini-paper');
+    const drawing = this.renderDrawing(part, true);
     drawing.classList.add('dt-mini-drawing');
     drawing.style.transform = `translate(${this.clipboardPan.x}px, ${this.clipboardPan.y}px) scale(${this.clipboardZoom})`;
-    drawing.addEventListener('click', (event) => {
+    frame.append(drawing);
+    frame.addEventListener('click', (event) => {
       event.stopPropagation();
       this.renderClipboard();
     });
-    const dimensions = el('div', 'dt-mini-dimensions');
-    for (const dimension of part.dimensions) {
-      const low = dimension.nominal + dimension.lowerDeviation;
-      const high = dimension.nominal + dimension.upperDeviation;
-      dimensions.append(el('span', undefined, `${dimension.label} · ${num(low, 2)}–${num(high, 2)} mm`));
-    }
-    this.clipboardMini.append(heading, controls, drawing, dimensions);
+    this.clipboardMini.append(heading, controls, frame);
   }
 
   private renderClipboard(): void {
@@ -571,62 +559,15 @@ export class TestbenchUI {
     this.root.insertBefore(window, this.softkeyBar);
   }
 
-  private renderDrawing(part: PartDefinition): SVGSVGElement {
-    const drawing = svg('svg', { viewBox: '0 0 520 210', width: '520', height: '210', role: 'img', 'aria-label': `Technische Zeichnung ${part.name}` });
-    drawing.style.transformOrigin = 'center center';
-    drawing.append(svg('rect', { x: '0', y: '0', width: '520', height: '210', fill: '#e6dfc9' }));
-    drawing.append(svg('text', { x: '18', y: '18', class: 'dt-blueprint-title' }, part.name.toUpperCase()));
-    drawing.append(svg('text', { x: '18', y: '31', class: 'dt-blueprint-note' }, `${part.drawingNumber} · ${part.material} · ISO 2768-m`));
-
-    const length = Math.abs(Math.min(...part.outline.map((point) => point.z)));
-    const zMin = -length - 5;
-    const zMax = 5;
-    const xAt = (z: number) => 70 + ((z - zMin) / (zMax - zMin)) * 390;
-    const yAt = (diameter: number) => 101 - diameter * 2.4;
-    const top = part.outline.map((point) => `${xAt(point.z)},${yAt(point.diameter)}`);
-    const bottom = [...part.outline].reverse().map((point) => `${xAt(point.z)},${202 - yAt(point.diameter)}`);
-    drawing.append(
-      svg('path', {
-        d: `M ${top.join(' L ')} L ${bottom.join(' L ')} Z`,
-        fill: '#d2c8a9',
-        stroke: '#27394a',
-        'stroke-width': '1.5',
-      }),
-    );
-    drawing.append(svg('line', { x1: String(xAt(zMin)), y1: '101', x2: String(xAt(zMax)), y2: '101', class: 'dt-blueprint-axis' }));
-
-    for (const dimension of part.dimensions) {
-      const label =
-        dimension.kind === 'length'
-          ? `${dimension.label} ±${num(dimension.upperDeviation, 1)}`
-          : dimension.kind === 'diameter'
-            ? `Ø ${num(dimension.nominal, 0)} ±${num(dimension.upperDeviation, 1)}`
-            : `${dimension.label}`;
-      const selected = this.selectedDimension === dimension.id;
-      const common = {
-        class: selected ? 'dt-blueprint-dimension selected' : 'dt-blueprint-dimension',
-        tabindex: '0',
-        'data-dimension': dimension.id,
-      };
-      const text = svg(
-        'text',
-        { ...common, x: String(dimension.kind === 'length' ? 265 : dimension.z !== undefined && dimension.z > -length / 2 ? 440 : 90), y: String(dimension.kind === 'length' ? 190 : dimension.kind === 'diameter' ? 62 : 46), 'text-anchor': 'middle' },
-        label,
-      );
-      text.addEventListener('click', () => {
-        this.selectedDimension = dimension.id;
+  private renderDrawing(part: PartDefinition, cropToPart = false): SVGSVGElement {
+    return renderPartDrawing(part, {
+      selectedDimension: this.selectedDimension,
+      cropToPart,
+      onSelect: (id) => {
+        this.selectedDimension = id;
         this.renderClipboard();
-      });
-      drawing.append(text);
-    }
-
-    drawing.append(
-      svg('line', { x1: String(xAt(-length)), y1: '177', x2: String(xAt(0)), y2: '177', class: 'dt-blueprint-dim-line' }),
-      svg('line', { x1: String(xAt(-length)), y1: '168', x2: String(xAt(-length)), y2: '183', class: 'dt-blueprint-dim-line' }),
-      svg('line', { x1: String(xAt(0)), y1: '168', x2: String(xAt(0)), y2: '183', class: 'dt-blueprint-dim-line' }),
-      svg('text', { x: '466', y: '198', class: 'dt-blueprint-note', 'text-anchor': 'end' }, 'Maße in mm · schematisch'),
-    );
-    return drawing;
+      },
+    });
   }
 
   // ------------------------------------------------------------ Statuszeile & Hinweis
@@ -641,14 +582,16 @@ export class TestbenchUI {
           ? 'Programm · Maske'
           : this.mode === 'manager'
             ? 'Programm-Manager'
-            : 'Programm · Arbeitsplan';
+            : this.mode === 'offset'
+              ? 'Parameter · Offset'
+              : 'Programm · Arbeitsplan';
     this.status.replaceChildren(
       el('b', undefined, 'DIALOG-T'),
       document.createTextNode(
         `  Testbank M2  │  ${area}  │  ${this.program.name}  │  ${part?.name ?? 'Freies Programm'} · Aufspannung ${this.setup}  │  ${material?.name ?? '?'}`,
       ),
     );
-    this.clipboardMini.hidden = !part || this.mode === 'sim' || this.mode === 'manager';
+    this.clipboardMini.hidden = !part || this.mode === 'sim' || this.mode === 'manager' || this.mode === 'offset';
     this.renderMachineKeys();
   }
 
@@ -702,7 +645,7 @@ export class TestbenchUI {
       {
         label: 'PM',
         title: 'Programm-Manager',
-        disabled: this.mode === 'mask',
+        disabled: this.mode === 'mask' || this.mode === 'offset',
         action: () => (this.mode === 'manager' ? this.closeProgramManager() : this.openProgramManager()),
       },
       {
@@ -712,13 +655,22 @@ export class TestbenchUI {
         action: () => {
           if (this.mode === 'sim') this.leaveSimulation();
           else if (this.mode === 'manager') this.closeProgramManager();
+          else if (this.mode === 'offset') this.closeOffset();
           else this.renderPlan();
         },
       },
+      {
+        label: 'OFS',
+        title: 'Offset: Werkzeugliste, Verschleiß, Nullpunkte',
+        disabled: this.mode === 'mask' || this.mode === 'sim',
+        action: () => (this.mode === 'offset' ? this.closeOffset() : this.openOffset()),
+      },
     ];
+    const activeLabel = this.mode === 'manager' ? 'PM' : this.mode === 'offset' ? 'OFS' : this.mode === 'sim' ? '' : 'PRG';
     this.machineKeyBar.replaceChildren(
       ...buttons.map(({ label, title, disabled, action }) => {
         const button = el('button', 'dt-mode-key', label);
+        if (label === activeLabel) button.classList.add('dt-active');
         button.type = 'button';
         button.title = title;
         button.setAttribute('aria-label', title);
@@ -775,6 +727,7 @@ export class TestbenchUI {
       tutorial: this.tutorial,
       focusStep: this.focusTargetOfSelection(),
       focusField: null,
+      ...this.toolInfo(),
     });
     this.lastPreview = result;
 
@@ -991,6 +944,65 @@ export class TestbenchUI {
     }
     const step = this.program.steps[this.selected];
     if (step) this.openMask({ context: 'step', index: this.selected, isNew: false, kind: step.kind }, step);
+  }
+
+  // ------------------------------------------------------------ Offset (OFS) und Werkzeugauswahl
+
+  private openOffset(): void {
+    this.managerWindow?.remove();
+    this.managerWindow = null;
+    this.markAnchor = null;
+    this.mode = 'offset';
+    this.offsetWindow = new OffsetWindow(this.windowHost, {
+      setup: this.machineSetup,
+      materialId: this.materialId,
+      activeOffset: this.program.header.workOffset,
+      onChange: (setup) => {
+        this.machineSetup = setup;
+        saveMachineSetup(setup);
+      },
+      onClose: () => this.closeOffset(),
+    });
+    this.root.insertBefore(this.offsetWindow.element, this.softkeyBar);
+    this.helpText = 'Pfeiltasten wählen, Enter ändert, Esc schließt. Softkeys 1–3 wechseln den Reiter.';
+    this.renderHint();
+    this.renderStatus();
+    this.renderMiniClipboard();
+  }
+
+  private closeOffset(): void {
+    this.offsetWindow?.element.remove();
+    this.offsetWindow = null;
+    this.mode = 'plan';
+    this.renderPlan();
+  }
+
+  private openToolPicker(): void {
+    if (this.mask?.context !== 'step') return;
+    const stechen = this.mask.kind === 'stechen';
+    const allowedKinds: ToolKind[] = stechen ? ['abstecher'] : ['drehen-aussen'];
+    this.closeToolPicker();
+    this.toolPicker = new ToolPicker(this.windowHost, {
+      table: this.machineSetup.toolTable,
+      current: this.draft.tool ?? '',
+      allowedKinds,
+      cycleName: stechen ? 'Stechen' : 'Abspanen',
+      onPick: (id) => {
+        this.draft.tool = id;
+        this.closeToolPicker();
+        this.renderMask('tool');
+      },
+      onCancel: () => {
+        this.closeToolPicker();
+        this.renderMask('tool');
+      },
+    });
+    this.root.insertBefore(this.toolPicker.element, this.softkeyBar);
+  }
+
+  private closeToolPicker(): void {
+    this.toolPicker?.element.remove();
+    this.toolPicker = null;
   }
 
   private openProgramManager(): void {
@@ -1257,8 +1269,19 @@ export class TestbenchUI {
       const shownLabel = f.key === 'speed' ? (this.draft.speedMode === 'S' ? 'S' : 'V') : f.label;
       const shownTitle = f.key === 'speed' ? (this.draft.speedMode === 'S' ? 'Drehzahl' : 'Schnittgeschw.') : f.title;
       label.append(el('b', undefined, shownLabel), document.createTextNode(shownTitle ? ` ${shownTitle}` : ''));
-      let input: HTMLInputElement | HTMLSelectElement;
-      if (f.kind === 'select') {
+      let input: HTMLInputElement | HTMLSelectElement | HTMLButtonElement;
+      if (f.kind === 'tool') {
+        const button = el('button', 'dt-input dt-tool-button');
+        button.type = 'button';
+        button.dataset.field = 'tool';
+        const id = this.draft[f.key] ?? '';
+        const tool = findTool(this.machineSetup.toolTable, id);
+        if (tool) button.append(toolIcon(tool));
+        button.append(el('span', undefined, id || '—'), el('span', 'dt-tool-button-arrow', '▸'));
+        button.title = 'Werkzeug auswählen (Klick oder Enter)';
+        button.addEventListener('click', () => this.openToolPicker());
+        input = button;
+      } else if (f.kind === 'select') {
         const select = el('select', 'dt-input');
         for (const o of f.options ?? []) {
           const option = el('option', undefined, o.label);
@@ -1317,7 +1340,7 @@ export class TestbenchUI {
           this.renderMask(this.focusField);
         },
       },
-      EMPTY,
+      state.context === 'step' ? { label: 'Werkzeug\nwählen', action: () => this.openToolPicker() } : EMPTY,
       EMPTY,
       EMPTY,
       EMPTY,
@@ -1393,6 +1416,7 @@ export class TestbenchUI {
       tutorial: this.tutorial,
       focusStep: this.maskTarget(),
       focusField: this.focusField,
+      ...this.toolInfo(),
     });
     this.lastPreview = result;
 
@@ -1416,6 +1440,7 @@ export class TestbenchUI {
           ? HEADER_HELP[helpKey]
           : this.mask?.context === 'step' && this.mask.kind === 'stechen'
             ? ({
+                tool: 'Abstechmeißel (T). Klick oder Softkey „Werkzeug wählen“ öffnet die Liste der Werkzeuge im Revolver.',
                 X1: 'X1 ist der Außendurchmesser, an dem der Abstechmeißel beginnt.',
                 X2: 'X2 ist der Zieldurchmesser. Beim Abstechen bis zur Mitte ist X2 = 0.',
                 Z0: 'Z0 legt die vordere Kante des Abstichs oder Einstichs fest.',
@@ -1423,7 +1448,10 @@ export class TestbenchUI {
                 operation: 'Wähle Abstechen bis zur Mitte oder einen Einstich mit Breite B.',
               } satisfies Record<string, string>)[helpKey]
             : ABSPANEN_HELP[helpKey];
-      this.helpText = help ?? '';
+      const edgeNumber = /^edge(\d)/.exec(key)?.[1];
+      this.helpText = edgeNumber !== undefined
+        ? `Kante ${Number(edgeNumber) + 1}: Fase oder Radius an der Ecke, die in der Vorschau mit ${Number(edgeNumber) + 1} markiert ist. Das Maß ist die Fasenlänge bzw. der Radius.`
+        : help ?? '';
     } else {
       this.helpText = 'Enter übernimmt die Maske, Esc bricht ab.';
     }
@@ -1690,11 +1718,35 @@ export class TestbenchUI {
   // ------------------------------------------------------------ Tastatur
 
   private handleKey(event: KeyboardEvent): void {
+    if (this.clipboardWindow && event.key === 'Escape') {
+      event.preventDefault();
+      this.toggleClipboard();
+      return;
+    }
     const target = event.target as HTMLElement | null;
     const typing = target instanceof HTMLInputElement || target instanceof HTMLSelectElement;
     // Softkey-Nummer aus der Taste (event.code, damit Umschalt + 1 auf jeder Tastaturbelegung klappt)
     const digit = /^(Digit|Numpad)([1-8])$/.exec(event.code)?.[2];
     const softkey = digit ? Number(digit) - 1 : null;
+
+    if (this.toolPicker) {
+      if (this.toolPicker.handleKey(event)) return;
+      if (softkey !== null && event.shiftKey) {
+        event.preventDefault();
+        this.pressSoftkey(softkey, true);
+      }
+      return;
+    }
+
+    if (this.mode === 'offset' && this.offsetWindow) {
+      if (this.offsetWindow.handleKey(event)) return;
+      const editing = this.offsetWindow.editing;
+      if (softkey !== null && !event.ctrlKey && !event.altKey && (event.shiftKey || !editing)) {
+        event.preventDefault();
+        this.pressSoftkey(softkey, event.shiftKey);
+      }
+      return;
+    }
 
     if (this.mode === 'manager') {
       if (event.key === 'Escape') {

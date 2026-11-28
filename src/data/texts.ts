@@ -21,7 +21,7 @@ export const HEADER_HELP: Readonly<Record<string, string>> = {
 };
 
 export const ABSPANEN_HELP: Readonly<Record<string, string>> = {
-  tool: 'Werkzeug (T). Schruppen mit dem 80°-Schrupper, Schlichten mit dem 35°-Schlichter.',
+  tool: 'Werkzeug (T). Klick oder Softkey „Werkzeug wählen“ öffnet die Liste. Schruppen mit dem 80°-Schrupper, Schlichten mit dem 35°-Schlichter.',
   edge: 'Schneide (D). Unsere Werkzeuge haben nur die Schneide 1.',
   F: 'Vorschub in mm pro Umdrehung. Größer = schneller, aber rauere Oberfläche.',
   speedMode: 'V = konstante Schnittgeschwindigkeit (G96), S = feste Drehzahl (G97).',

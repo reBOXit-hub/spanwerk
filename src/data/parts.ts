@@ -10,7 +10,11 @@ export interface PartDimension {
   nominal: number;
   lowerDeviation: number;
   upperDeviation: number;
+  /** Lage in Z: Durchmesser = Messstelle, Fase = Mitte der Fase */
   z?: number;
+  /** Längenmaß: Anfang und Ende in Z (Standard: 0 bis −Nennmaß) */
+  zFrom?: number;
+  zTo?: number;
   recommendedInstrument: string;
 }
 
@@ -55,7 +59,7 @@ export const TUTORIAL_PARTS: readonly PartDefinition[] = [
     ],
     dimensions: [
       { id: 'diameter', label: 'Ø 20', kind: 'diameter', nominal: 20, lowerDeviation: -0.2, upperDeviation: 0.2, z: -15, recommendedInstrument: 'Messschieber' },
-      { id: 'length', label: '30', kind: 'length', nominal: 30, lowerDeviation: -0.2, upperDeviation: 0.2, recommendedInstrument: 'Messschieber' },
+      { id: 'length', label: '30', kind: 'length', nominal: 30, lowerDeviation: -0.2, upperDeviation: 0.2, zFrom: 0, zTo: -30, recommendedInstrument: 'Messschieber' },
     ],
     tutorialHint: 'X wird als Durchmesser programmiert. Drehe den Zapfen auf Ø 20 und trenne ihn bei Z −30 ab.',
   },
@@ -79,7 +83,7 @@ export const TUTORIAL_PARTS: readonly PartDefinition[] = [
     ],
     dimensions: [
       { id: 'diameter', label: 'Ø 20', kind: 'diameter', nominal: 20, lowerDeviation: -0.2, upperDeviation: 0.2, z: -20, recommendedInstrument: 'Messschieber' },
-      { id: 'length', label: '40', kind: 'length', nominal: 40, lowerDeviation: -0.3, upperDeviation: 0.3, recommendedInstrument: 'Messschieber' },
+      { id: 'length', label: '40', kind: 'length', nominal: 40, lowerDeviation: -0.3, upperDeviation: 0.3, zFrom: 0, zTo: -40, recommendedInstrument: 'Messschieber' },
       { id: 'chamfer-front', label: '1 × 45°', kind: 'chamfer', nominal: 1, lowerDeviation: -0.2, upperDeviation: 0.2, z: -0.5, recommendedInstrument: 'Fasenlehre' },
       { id: 'chamfer-back', label: '1 × 45°', kind: 'chamfer', nominal: 1, lowerDeviation: -0.2, upperDeviation: 0.2, z: -39.5, recommendedInstrument: 'Fasenlehre' },
     ],

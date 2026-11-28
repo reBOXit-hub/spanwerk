@@ -10,7 +10,9 @@ export const LAYOUT = {
   hint: { x: 300, y: 299, width: 286, height: 22 },
   /** senkrechte Softkeys rechts */
   vkeys: { x: 590, y: 15, width: 48, height: 306 },
-  softkeys: { x: 2, y: 325, width: 636, height: 32 },
+  softkeys: { x: 2, y: 325, width: 560, height: 32 },
+  /** feste Bedientasten (JOG, 1S, AUTO, PM, PRG, OFS) unten rechts */
+  machineKeys: { x: 566, y: 325, width: 72, height: 32 },
 } as const;
 
 const px = (n: number) => `${n}px`;
@@ -23,7 +25,7 @@ export const TESTBENCH_CSS = `
   font-family:monospace; font-size:8px; line-height:10px; color:${P.screenText}; user-select:none; }
 .dt-root * { box-sizing:border-box; }
 .dt-status { position:absolute; ${box(LAYOUT.status)} background:${P.screenLine}; color:${P.white};
-  padding:1px 60px 1px 4px; white-space:nowrap; overflow:hidden; pointer-events:auto; }
+  padding:1px 4px; white-space:nowrap; overflow:hidden; pointer-events:auto; }
 .dt-status b { color:${P.warnYellow}; font-weight:bold; }
 .dt-clipboard-toggle { position:absolute; right:2px; top:0; height:11px; font:inherit; font-size:8px;
   line-height:8px; padding:0 3px; border:1px solid ${P.white}; color:${P.night}; background:${P.warnYellow}; cursor:pointer; }
@@ -48,13 +50,19 @@ export const TESTBENCH_CSS = `
 .dt-softkey .dt-key { position:absolute; left:2px; top:0; font-size:8px; color:${P.woodDark}; }
 .dt-softkey:disabled .dt-key { color:${P.concrete}; }
 .dt-softkey.dt-empty { visibility:hidden; }
-.dt-machine-keys { position:absolute; z-index:10; top:15px; right:51px; display:flex; gap:1px;
-  pointer-events:auto; }
-.dt-mode-key { width:14px; height:14px; padding:0; font:inherit; font-size:8px; line-height:11px;
-  text-align:center; color:${P.night}; background:${P.concreteLight}; border:1px solid ${P.white}; cursor:pointer; }
-.dt-mode-key:disabled { color:${P.concrete}; background:${P.machineGrey}; border-color:${P.machineGrey}; cursor:default; }
-.dt-mode-key:hover:not(:disabled) { background:${P.warnYellow}; }
-.dt-mode-key.dt-active { background:${P.coolant}; }
+.dt-machine-keys { position:absolute; z-index:10; ${box(LAYOUT.machineKeys)} display:grid;
+  grid-template-columns:repeat(3, 1fr); grid-template-rows:repeat(2, 1fr); gap:2px; pointer-events:auto; }
+.dt-mode-key { padding:0 0 1px; font:inherit; font-size:8px; line-height:8px; font-weight:bold; text-align:center;
+  color:${P.night}; background:linear-gradient(${P.white}, ${P.concreteLight}); cursor:pointer;
+  border:1px solid ${P.concrete}; border-top-color:${P.white}; border-left-color:${P.white};
+  box-shadow:0 2px 0 ${P.screenBg}, 1px 1px 0 1px ${P.machineGrey}; }
+.dt-mode-key:hover:not(:disabled) { background:linear-gradient(${P.white}, ${P.warnYellow}); }
+.dt-mode-key:active:not(:disabled) { transform:translateY(1px); box-shadow:0 1px 0 ${P.screenBg};
+  border-color:${P.concrete}; border-bottom-color:${P.white}; border-right-color:${P.white}; }
+.dt-mode-key:disabled { color:${P.concrete}; background:${P.machineGrey}; border-color:${P.machineGrey}; cursor:default;
+  box-shadow:0 1px 0 ${P.screenBg}; }
+.dt-mode-key.dt-active { background:linear-gradient(${P.white}, ${P.coolant}); transform:translateY(1px);
+  box-shadow:0 1px 0 ${P.screenBg}; }
 .dt-title { color:${P.warnYellow}; font-weight:bold; margin-bottom:2px; }
 .dt-list { border:1px solid ${P.screenLine}; margin-bottom:4px; }
 .dt-row { display:grid; grid-template-columns:18px 1fr 10px; padding:0 2px; cursor:pointer; white-space:nowrap; overflow:hidden; }
@@ -138,23 +146,21 @@ select.dt-input { padding:0; height:11px; }
 .dt-mini-controls { position:absolute; z-index:1; top:2px; right:2px; display:flex; gap:2px; }
 .dt-mini-control { min-width:15px; height:12px; padding:0 2px; font:inherit; line-height:9px; color:${P.night};
   background:${P.concreteLight}; border:1px solid ${P.white}; cursor:pointer; }
-.dt-mini-drawing { display:block; width:100%; height:88px; flex:none; transform-origin:center center;
-  background:#e6dfc9; cursor:zoom-in; }
-.dt-mini-dimensions { display:flex; flex-wrap:wrap; gap:1px 5px; color:${P.screenText}; }
-.dt-mini-dimensions span { white-space:nowrap; }
-.dt-clipboard-window { position:absolute; z-index:8; left:42px; top:18px; width:556px; max-height:302px;
-  overflow:auto; padding:4px; pointer-events:auto; color:${P.screenText}; background:${P.screenPanel};
+.dt-mini-paper { flex:1; min-height:0; overflow:hidden; background:#ffffff; border:1px solid ${P.screenLine}; cursor:zoom-in; }
+.dt-mini-drawing { display:block; width:100%; height:100%; transform-origin:center center; }
+.dt-clipboard-window { position:absolute; z-index:8; ${box(LAYOUT.left)} width:${px(LAYOUT.view.x + LAYOUT.view.width - LAYOUT.left.x)};
+  display:flex; flex-direction:column; padding:4px; pointer-events:auto; color:${P.screenText}; background:${P.screenPanel};
   border:1px solid ${P.warnYellow}; box-shadow:0 0 0 2px ${P.screenBg}; }
-.dt-clipboard-heading { display:flex; justify-content:space-between; gap:4px; padding:1px 2px 3px;
+.dt-clipboard-heading { flex:none; display:flex; justify-content:space-between; gap:4px; padding:1px 2px 3px;
   border-bottom:1px solid ${P.screenLine}; color:${P.screenDim}; white-space:nowrap; overflow:hidden; }
 .dt-clipboard-heading b { color:${P.warnYellow}; }
-.dt-clipboard-controls { display:flex; gap:3px; justify-content:flex-end; padding:3px 0; }
+.dt-clipboard-controls { flex:none; display:flex; gap:3px; justify-content:flex-end; padding:3px 0; }
 .dt-clipboard-control { font:inherit; font-size:8px; line-height:9px; color:${P.night}; background:${P.concreteLight};
   border:1px solid ${P.white}; padding:1px 4px; cursor:pointer; }
 .dt-program-manager { position:absolute; z-index:9; left:32px; top:22px; width:576px; height:292px;
   display:flex; flex-direction:column; pointer-events:auto; background:${P.screenPanel};
   border:1px solid ${P.warnYellow}; box-shadow:0 0 0 2px ${P.screenBg}; }
-.dt-program-manager .dt-window-title { flex:none; }
+.dt-program-manager .dt-window-title { flex:none; margin:0; }
 .dt-manager-content { display:grid; grid-template-columns:172px 1fr; gap:5px; flex:1; min-height:0; padding:4px; }
 .dt-manager-tree { border-right:1px solid ${P.screenLine}; padding-right:4px; color:${P.screenDim}; }
 .dt-manager-machine { color:${P.warnYellow}; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
@@ -168,22 +174,62 @@ select.dt-input { padding:0; height:11px; }
 .dt-manager-file:hover { background:${P.warnYellow}; color:${P.night}; }
 .dt-manager-file.dt-selected { background:${P.coolant}; color:${P.night}; }
 .dt-manager-empty { padding:4px; color:${P.screenDim}; }
-.dt-drawing-viewport { height:185px; overflow:hidden; touch-action:none; cursor:grab;
-  background:#e6dfc9; border:1px solid ${P.screenLine}; }
+.dt-drawing-viewport { flex:1; min-height:120px; overflow:hidden; touch-action:none; cursor:grab;
+  display:flex; align-items:center; justify-content:center; background:${P.concrete}; border:1px solid ${P.screenLine}; }
 .dt-drawing-viewport:active { cursor:grabbing; }
-.dt-drawing-viewport svg { display:block; max-width:none; transform-origin:center center; }
-.dt-blueprint-title { font-family:monospace; font-size:12px; font-weight:bold; fill:#27394a; }
-.dt-blueprint-note { font-family:monospace; font-size:8px; fill:#27394a; }
-.dt-blueprint-axis { stroke:#596673; stroke-width:0.6; stroke-dasharray:8 3 2 3; }
-.dt-blueprint-dimension { font-family:monospace; font-size:9px; fill:#27394a; cursor:pointer; }
-.dt-blueprint-dimension.selected { fill:#a63328; font-weight:bold; }
-.dt-blueprint-dim-line { stroke:#27394a; stroke-width:0.7; }
-.dt-drawing-measurements { padding:2px 1px 0; }
+.dt-drawing-viewport svg { display:block; flex:none; height:100%; width:auto; max-width:none; transform-origin:center center;
+  box-shadow:1px 1px 0 ${P.machineGrey}; }
+.dt-drawing-measurements { flex:none; padding:2px 1px 0; }
 .dt-measurement-row { display:grid; grid-template-columns:70px 1fr 64px; gap:4px; cursor:pointer;
   padding:1px 3px; border-bottom:1px solid ${P.screenLine}; }
 .dt-measurement-row.dt-dimension-selected { background:${P.screenLine}; }
 .dt-measure-passend { color:${P.ok}; }
 .dt-measure-uebermass, .dt-measure-untermaß { color:${P.alarm}; }
 .dt-measure-nichtmessbar { color:${P.warnYellow}; }
-.dt-tutorial-hint { color:${P.warnYellow}; padding:3px 1px 1px; }
+.dt-tutorial-hint { flex:none; color:${P.warnYellow}; padding:3px 1px 1px; }
+.dt-tool-window { position:absolute; z-index:9; ${box(LAYOUT.left)} width:${px(LAYOUT.view.x + LAYOUT.view.width - LAYOUT.left.x)};
+  display:flex; flex-direction:column; pointer-events:auto; background:${P.screenPanel};
+  border:1px solid ${P.warnYellow}; box-shadow:0 0 0 2px ${P.screenBg}; }
+.dt-tool-window .dt-window-title { flex:none; margin:0; }
+.dt-tool-window .dt-manager-content { grid-template-columns:96px 1fr; }
+.dt-tool-icon { display:block; width:12px; height:12px; flex:none; }
+.dt-tool-row { display:grid; grid-template-columns:22px 14px 84px 1fr; align-items:center; width:100%; padding:1px 4px;
+  font:inherit; line-height:10px; text-align:left; color:${P.screenText}; background:transparent; border:0; cursor:pointer;
+  white-space:nowrap; overflow:hidden; }
+.dt-tool-row:nth-child(odd) { background:${P.screenPanel}; }
+.dt-tool-row:hover:not(:disabled) { background:${P.screenLine}; }
+.dt-tool-row.dt-selected { background:${P.coolant}; color:${P.night}; }
+.dt-tool-row.dt-tool-unavailable { color:${P.screenDim}; }
+.dt-tool-row.dt-tool-unavailable .dt-tool-icon { opacity:0.45; }
+.dt-tool-row.dt-tool-empty { color:${P.screenDim}; cursor:default; }
+.dt-tool-head { color:${P.screenDim}; cursor:default; border-bottom:1px solid ${P.screenLine}; }
+.dt-tool-section { padding:2px 4px 0; color:${P.warnYellow}; font-weight:bold; }
+.dt-tool-button { display:flex; align-items:center; gap:3px; height:12px; text-align:left; cursor:pointer; }
+.dt-tool-button span:first-of-type { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.dt-tool-button-arrow { color:${P.machineGrey}; }
+.dt-tabs { flex:none; display:flex; gap:2px; padding:3px 4px 0; border-bottom:1px solid ${P.screenLine}; }
+.dt-tab { font:inherit; padding:1px 6px; color:${P.screenDim}; background:${P.screenBg}; border:1px solid ${P.screenLine};
+  border-bottom:0; cursor:pointer; }
+.dt-tab.dt-active { color:${P.night}; background:${P.warnYellow}; border-color:${P.warnYellow}; font-weight:bold; }
+.dt-offset-body { flex:1; min-height:0; overflow:auto; margin:3px 4px; border:1px solid ${P.screenLine};
+  background:${P.screenBg}; scrollbar-width:thin; }
+.dt-offset-table { width:100%; }
+.dt-offset-table td, .dt-offset-table th { padding:1px 4px; }
+.dt-offset-table tr { cursor:pointer; }
+.dt-offset-table tr.dt-selected td { background:${P.coolant}; color:${P.night}; }
+.dt-offset-table tr.dt-tool-empty td { color:${P.screenDim}; }
+.dt-offset-table td:nth-child(2) { width:16px; }
+.dt-tool-list td:nth-child(2), .dt-tool-list th:nth-child(2), .dt-tool-list td:nth-child(3), .dt-tool-list th:nth-child(3),
+.dt-wear-list td:nth-child(2), .dt-wear-list th:nth-child(2), .dt-wear-list td:nth-child(3), .dt-wear-list th:nth-child(3) { text-align:left; }
+.dt-offset-table td .dt-tool-icon { display:inline-block; vertical-align:middle; }
+.dt-offset-list td:nth-child(2), .dt-offset-list th:nth-child(2) { width:auto; }
+.dt-tool-section-row td { color:${P.warnYellow}; font-weight:bold; background:${P.screenPanel} !important; text-align:left !important; }
+.dt-offset-footer { flex:none; min-height:22px; padding:0 4px 4px; }
+.dt-offset-note { color:${P.screenDim}; }
+.dt-offset-form .dt-form { grid-template-columns:96px 128px 1fr; }
+.dt-wear-cell { display:flex; align-items:center; gap:3px; justify-content:flex-end; }
+.dt-wear-bar { width:40px; height:5px; background:${P.screenPanel}; border:1px solid ${P.screenLine}; }
+.dt-wear-fill { height:100%; background:${P.ok}; }
+.dt-wear-fill.warnung { background:${P.warnYellow}; }
+.dt-wear-fill.verbraucht { background:${P.alarm}; }
 `;

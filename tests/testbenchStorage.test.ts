@@ -1,6 +1,26 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { speedUnit } from '../src/ui/TestbenchUI';
-import { createDefaultTestbenchState, loadTestbench } from '../src/ui/testbenchStorage';
+import { createDefaultTestbenchState, createTutorialPrograms, loadTestbench } from '../src/ui/testbenchStorage';
+
+describe('Umstieg auf echte Spannbacken (M3)', () => {
+  it('spannt unveränderte alte Tutorial-Programme weiter aus', () => {
+    const programs = createTutorialPrograms();
+    const t2 = programs.find((file) => file.id === 't2-anschlagbolzen')!;
+    Object.assign(t2.program.header, { ZB: -32, ZI: -40 });
+    const s1 = programs.find((file) => file.id === 't3-distanzbolzen-s1')!.program;
+    Object.assign(s1.header, { ZB: -42, ZI: -45 });
+    for (const step of s1.steps) {
+      if (step.kind === 'stechen') step.Z0 = -40;
+      else if (step.Z1 === -41) step.Z1 = -40;
+    }
+    const saved = JSON.stringify({ ...createDefaultTestbenchState(), managerPrograms: programs });
+    vi.stubGlobal('window', { localStorage: { getItem: () => saved } });
+    const loaded = loadTestbench()!.managerPrograms.find((file) => file.id === 't2-anschlagbolzen')!;
+    expect(loaded.program.header).toMatchObject({ ZB: -36, ZI: -50 });
+    const newS1 = loadTestbench()!.managerPrograms.find((file) => file.id === 't3-distanzbolzen-s1')!.program;
+    expect(newS1).toEqual(createTutorialPrograms().find((file) => file.id === 't3-distanzbolzen-s1')!.program);
+  });
+});
 
 describe('Testbench-Programmverwaltung', () => {
   it('stellt T1 bis T3 im Tutorialordner bereit und startet mit T2', () => {

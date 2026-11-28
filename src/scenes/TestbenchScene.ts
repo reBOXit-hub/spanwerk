@@ -9,10 +9,11 @@ import type { Move, PathPoint } from '../cnc/toolpath';
 import { buildToolShape, type ToolShape } from '../cnc/toolShape';
 import { formatDecimal } from '../core/decimal';
 import { findPart } from '../data/parts';
-import { BAUER_DL180 } from '../data/machines';
+import { BAUER_DL180, JAWS } from '../data/machines';
 import { TOOL_CATALOG, type ToolCatalog } from '../data/tools';
 import { createDefaultTestbenchState, loadTestbench } from '../ui/testbenchStorage';
 import { LAYOUT } from '../ui/testbenchStyles';
+import { MachineRenderer } from './machineRenderer';
 import { TestbenchUI, type PreviewRequest, type SimCommand, type SimStatus, type ViewLabel } from '../ui/TestbenchUI';
 import { clipLine, clipPolygon, ViewTransform, type Rect } from '../ui/viewTransform';
 
@@ -23,9 +24,9 @@ import { clipLine, clipPolygon, ViewTransform, type Rect } from '../ui/viewTrans
 
 /** Spannbacken: Vorderkante liegt bei ZB, die Länge ist ein Spielwert */
 const CHUCK = {
-  jawLength: 12,
+  jawLength: JAWS.length,
   /** radiale Höhe der Backen in mm */
-  jawHeight: 4,
+  jawHeight: JAWS.height,
   /** Spalt zwischen Rohteil und Spindelrohr (Radius), in mm */
   boreClearance: 2,
 } as const;
@@ -102,6 +103,9 @@ export class TestbenchScene extends Phaser.Scene {
   private sim: SimRun | null = null;
   private overlayKey = '';
   private lastFrame = performance.now();
+  /** Blick in die Maschine (JOG/AUTO) */
+  private machine: MachineRenderer | null = null;
+  private atMachine = false;
   /** Ansicht der Simulation, bleibt beim Neustart erhalten */
   private singleBlock = false;
   private showPath = true;
@@ -115,6 +119,7 @@ export class TestbenchScene extends Phaser.Scene {
   create(): void {
     this.cameras.main.setBackgroundColor(PALETTE.screenBg);
     this.gfx = this.add.graphics();
+    this.machine = new MachineRenderer(this, this.gfx);
 
     const parent = this.game.canvas.parentElement;
     if (!parent) throw new Error('Canvas hat kein Elternelement.');
@@ -129,13 +134,31 @@ export class TestbenchScene extends Phaser.Scene {
         leaveSimulation: () => {
           this.sim = null;
         },
+        machineView: (active) => {
+          this.atMachine = active;
+          if (active) this.machine?.reset();
+        },
+        machineRenderer: () => this.machine,
+        setCursor: (cursor) => this.input.setDefaultCursor(cursor),
       },
       initial,
     );
     // Die erste Vorschau lief schon im Konstruktor, als ui noch fehlte: Beschriftung nachholen
     if (this.preview) this.drawPreview();
 
-    this.input.on('pointermove', (pointer: Phaser.Input.Pointer) => this.updateMeasure(pointer.x, pointer.y));
+    this.input.on('pointermove', (pointer: Phaser.Input.Pointer) => {
+      if (this.ui?.atMachine) this.ui.machineUi.pointerMove(pointer.x, pointer.y);
+      else this.updateMeasure(pointer.x, pointer.y);
+    });
+    this.input.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
+      if (this.ui?.atMachine) this.ui.machineUi.pointerDown(pointer.x, pointer.y);
+    });
+    // auch außerhalb des Bilds loslassen: das Teil kommt dann auf den Messplatz
+    for (const type of ['pointerup', 'pointerupoutside']) {
+      this.input.on(type, () => {
+        if (this.ui?.atMachine) this.ui.machineUi.pointerUp();
+      });
+    }
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
       this.ui?.destroy();
       this.ui = null;
@@ -150,6 +173,13 @@ export class TestbenchScene extends Phaser.Scene {
     const now = performance.now();
     const realSeconds = Math.min(0.25, (now - this.lastFrame) / 1000);
     this.lastFrame = now;
+    if (this.atMachine && this.ui && this.machine) {
+      this.ui.session.update(realSeconds);
+      const labels = this.machine.draw(this.ui.session, realSeconds);
+      this.ui.setViewLabels(labels);
+      if (this.ui.atMachine) this.ui.machineUi.update();
+      return;
+    }
     if (this.sim) {
       if (this.sim.playing && !this.sim.done) this.advanceSim(realSeconds);
       this.drawSim();
@@ -193,7 +223,7 @@ export class TestbenchScene extends Phaser.Scene {
           )
         : result;
     this.preview = { request, result: shown.valid ? shown : result };
-    if (!this.sim) this.drawPreview();
+    if (!this.sim && !this.atMachine) this.drawPreview();
     return result;
   }
 
@@ -867,7 +897,7 @@ export class TestbenchScene extends Phaser.Scene {
 
   private updateMeasure(x: number, y: number): void {
     const rect = this.viewRect;
-    if (!this.ui || !this.view) return;
+    if (!this.ui || !this.view || this.atMachine) return;
     if (x < rect.x || x > rect.x + rect.width || y < rect.y || y > rect.y + rect.height) {
       this.ui.setMeasure(null);
       return;

@@ -31,6 +31,10 @@ import { el, EMPTY, NO_KEYS, type Softkey } from './dom';
 import { toolIcon } from './toolIcons';
 import { loadMachineSetup, saveMachineSetup, type MachineSetup } from './toolStorage';
 import { OffsetWindow, ToolPicker, type WindowHost } from './toolWindows';
+import { MachineSession, type MachineMode } from '../cnc/machineSession';
+import type { MachineRenderer } from '../scenes/machineRenderer';
+import { MACHINE_CSS } from './machineStyles';
+import { MachineUI } from './machineUI';
 import type { SpeedMode } from '../cnc/program';
 
 /**
@@ -65,6 +69,11 @@ export interface TestbenchEvents {
   startSimulation(program: Program, materialId: string, partId: string, setup: 1 | 2): void;
   simCommand(command: SimCommand): void;
   leaveSimulation(): void;
+  /** Maschinenansicht betreten (true) oder verlassen (false) */
+  machineView(active: boolean): void;
+  machineRenderer(): MachineRenderer | null;
+  /** Mauszeiger über dem Spielbild */
+  setCursor(cursor: string): void;
 }
 
 export interface ViewLabel {
@@ -74,6 +83,8 @@ export interface ViewLabel {
   color: string;
   /** Verankerung: 'left' = Text beginnt bei x, 'right' = endet bei x, 'center' = mittig */
   align?: 'left' | 'right' | 'center';
+  /** ohne dunklen Hintergrund (z. B. Zahlen auf dem Lineal) */
+  plain?: boolean;
 }
 
 export interface SimStatus {
@@ -138,7 +149,7 @@ const HEADER_FIELDS: readonly FieldSpec[] = [
   { key: 'XI', label: 'XI', title: 'Innen-Ø', kind: 'number', unit: 'mm Ø' },
   { key: 'ZA', label: 'ZA', title: 'Rohteilbeginn', kind: 'number', unit: 'mm' },
   { key: 'ZI', label: 'ZI', title: 'Rohteilende', kind: 'number', unit: 'mm abs' },
-  { key: 'ZB', label: 'ZB', title: 'Bearb.-Grenze', kind: 'number', unit: 'mm abs' },
+  { key: 'ZB', label: 'ZB', title: 'Bearb.-Maß', kind: 'number', unit: 'mm abs' },
   { key: 'retract', label: 'Rückzug', title: '', kind: 'select', options: [{ value: 'einfach', label: 'einfach' }] },
   { key: 'XRA', label: 'XRA', title: 'Rückzug X', kind: 'number', unit: 'mm Ø' },
   { key: 'ZRA', label: 'ZRA', title: 'Rückzug Z', kind: 'number', unit: 'mm' },
@@ -302,7 +313,12 @@ export class TestbenchUI {
   private cycleMenu: 'main' | 'drehen' = 'main';
   /** −1 = Programmkopf, 0…n−1 = Schritte, n = Programmende */
   private selected = -1;
-  private mode: 'plan' | 'mask' | 'sim' | 'manager' | 'offset' = 'plan';
+  private mode: 'plan' | 'mask' | 'sim' | 'manager' | 'offset' | 'machine' = 'plan';
+  /** Maschine vor der man in JOG/AUTO steht, und ihr Bedienpult */
+  readonly session: MachineSession;
+  readonly machineUi: MachineUI;
+  /** OFS wurde von der Maschine aus geöffnet */
+  private offsetFromMachine = false;
   private mask: MaskState | null = null;
   private draft: Record<string, string> = {};
   private inputs = new Map<string, HTMLInputElement | HTMLSelectElement | HTMLButtonElement>();
@@ -311,9 +327,11 @@ export class TestbenchUI {
   private measureText = '';
   private simStatusBox: HTMLDivElement | null = null;
   private resultWindow: HTMLDivElement | null = null;
+  private lastFileClick: { id: string; time: number } | null = null;
   private lastRowClick: { index: number; time: number } | null = null;
 
   private readonly onKeyDown = (event: KeyboardEvent) => this.handleKey(event);
+  private readonly onKeyUp = (event: KeyboardEvent) => this.machineUi.handleKeyUp(event);
 
   constructor(
     parent: HTMLElement,
@@ -330,7 +348,7 @@ export class TestbenchUI {
     this.machineSetup = loadMachineSetup(BAUER_DL180.turretSlots);
 
     this.style = el('style');
-    this.style.textContent = TESTBENCH_CSS;
+    this.style.textContent = TESTBENCH_CSS + MACHINE_CSS;
     document.head.appendChild(this.style);
 
     this.root = el('div', 'dt-root');
@@ -365,7 +383,25 @@ export class TestbenchUI {
     );
     parent.appendChild(this.root);
 
+    this.session = new MachineSession(
+      BAUER_DL180,
+      this.machineSetup.toolTable,
+      this.machineSetup.workOffsets,
+      (toolTable, workOffsets) => {
+        this.machineSetup = { toolTable, workOffsets };
+        saveMachineSetup(this.machineSetup);
+      },
+    );
+    this.machineUi = new MachineUI(this.root, this.softkeyBar, this.session, {
+      setSoftkeys: (keys, vertical) => this.setSoftkeys(keys, vertical),
+      renderer: () => this.events.machineRenderer(),
+      setCursor: (cursor) => this.events.setCursor(cursor),
+      leave: () => this.leaveMachine(),
+      refresh: () => this.renderStatus(),
+    });
+
     window.addEventListener('keydown', this.onKeyDown);
+    window.addEventListener('keyup', this.onKeyUp);
     this.renderMachineKeys();
     this.renderPlan();
   }
@@ -377,6 +413,8 @@ export class TestbenchUI {
 
   destroy(): void {
     window.removeEventListener('keydown', this.onKeyDown);
+    window.removeEventListener('keyup', this.onKeyUp);
+    this.machineUi.destroy();
     this.root.remove();
     this.style.remove();
   }
@@ -395,6 +433,7 @@ export class TestbenchUI {
         span.style.left = `${Math.round(l.x)}px`;
         span.style.top = `${Math.round(l.y - 4)}px`;
         span.style.color = l.color;
+        if (l.plain) span.style.background = 'none';
         if (l.align === 'right') span.style.transform = 'translateX(-100%)';
         if (l.align === 'center') span.style.transform = 'translateX(-50%)';
         return span;
@@ -584,11 +623,13 @@ export class TestbenchUI {
             ? 'Programm-Manager'
             : this.mode === 'offset'
               ? 'Parameter · Offset'
-              : 'Programm · Arbeitsplan';
+              : this.mode === 'machine'
+                ? `Maschine · ${this.session.mode}`
+                : 'Programm · Arbeitsplan';
     this.status.replaceChildren(
       el('b', undefined, 'DIALOG-T'),
       document.createTextNode(
-        `  Testbank M2  │  ${area}  │  ${this.program.name}  │  ${part?.name ?? 'Freies Programm'} · Aufspannung ${this.setup}  │  ${material?.name ?? '?'}`,
+        `  Testbank M3  │  ${area}  │  ${this.program.name}  │  ${part?.name ?? 'Freies Programm'} · Aufspannung ${this.setup}  │  ${material?.name ?? '?'}`,
       ),
     );
     this.clipboardMini.hidden = !part || this.mode === 'sim' || this.mode === 'manager' || this.mode === 'offset';
@@ -633,27 +674,42 @@ export class TestbenchUI {
   }
 
   private renderMachineKeys(): void {
+    const machine = this.mode === 'machine';
+    const blocked = this.mode === 'mask' || this.mode === 'offset';
+    // Läuft an der Maschine ein Programm (oder steht ein Crash an), bleibt man davor stehen
+    const held = machine && (this.session.busy || this.session.crash !== null);
     const buttons = [
-      { label: 'JOG', title: 'JOG (noch nicht freigeschaltet)', disabled: true, action: undefined },
+      { label: 'JOG', title: 'JOG: vor die Maschine treten und einrichten', disabled: this.mode === 'mask' || held, action: () => this.enterMachine('JOG') },
       {
         label: '1S',
         title: 'Einzelsatz',
-        disabled: this.mode !== 'sim',
-        action: () => this.events.simCommand('single'),
+        disabled: this.mode !== 'sim' && !machine,
+        action: () => (machine ? this.machineUi.toggleSingle() : this.events.simCommand('single')),
       },
-      { label: 'AUTO', title: 'AUTO (noch nicht freigeschaltet)', disabled: true, action: undefined },
+      { label: 'AUTO', title: 'AUTO: Programm an der Maschine fahren', disabled: this.mode === 'mask' || held, action: () => this.enterMachine('AUTO') },
       {
         label: 'PM',
         title: 'Programm-Manager',
-        disabled: this.mode === 'mask' || this.mode === 'offset',
-        action: () => (this.mode === 'manager' ? this.closeProgramManager() : this.openProgramManager()),
+        disabled: blocked || held,
+        action: () => {
+          if (this.mode === 'manager') {
+            this.closeProgramManager();
+            return;
+          }
+          if (machine) this.closeMachine();
+          if (this.mode === 'sim') this.events.leaveSimulation();
+          this.openProgramManager();
+        },
       },
       {
         label: 'PRG',
         title: 'Programm',
-        disabled: this.mode === 'plan',
+        disabled: this.mode === 'plan' || held,
         action: () => {
-          if (this.mode === 'sim') this.leaveSimulation();
+          // „Programm“ führt immer zum Arbeitsplan, auch aus dem OFS-Fenster an der Maschine
+          if (this.offsetFromMachine) this.closeOffset();
+          if (this.mode === 'machine') this.leaveMachine();
+          else if (this.mode === 'sim') this.leaveSimulation();
           else if (this.mode === 'manager') this.closeProgramManager();
           else if (this.mode === 'offset') this.closeOffset();
           else this.renderPlan();
@@ -662,15 +718,24 @@ export class TestbenchUI {
       {
         label: 'OFS',
         title: 'Offset: Werkzeugliste, Verschleiß, Nullpunkte',
-        disabled: this.mode === 'mask' || this.mode === 'sim',
+        disabled: this.mode === 'mask' || this.mode === 'sim' || held,
         action: () => (this.mode === 'offset' ? this.closeOffset() : this.openOffset()),
       },
     ];
-    const activeLabel = this.mode === 'manager' ? 'PM' : this.mode === 'offset' ? 'OFS' : this.mode === 'sim' ? '' : 'PRG';
+    const single = machine && this.session.mode === 'AUTO' && this.session.single !== 'aus';
+    const activeLabel = machine
+      ? this.session.mode
+      : this.mode === 'manager'
+        ? 'PM'
+        : this.mode === 'offset'
+          ? 'OFS'
+          : this.mode === 'sim'
+            ? ''
+            : 'PRG';
     this.machineKeyBar.replaceChildren(
       ...buttons.map(({ label, title, disabled, action }) => {
         const button = el('button', 'dt-mode-key', label);
-        if (label === activeLabel) button.classList.add('dt-active');
+        if (label === activeLabel || (label === '1S' && single)) button.classList.add('dt-active');
         button.type = 'button';
         button.title = title;
         button.setAttribute('aria-label', title);
@@ -679,6 +744,54 @@ export class TestbenchUI {
         return button;
       }),
     );
+  }
+
+  // ------------------------------------------------------------ Maschine (JOG und AUTO)
+
+  get atMachine(): boolean {
+    return this.mode === 'machine';
+  }
+
+  private enterMachine(mode: MachineMode): void {
+    if (this.mode === 'sim') {
+      this.simStatusBox = null;
+      this.closeResultWindow();
+      this.events.leaveSimulation();
+    }
+    this.offsetWindow?.element.remove();
+    this.offsetWindow = null;
+    this.offsetFromMachine = false;
+    this.managerWindow?.remove();
+    this.managerWindow = null;
+    this.clipboardWindow?.remove();
+    this.clipboardWindow = null;
+    this.markAnchor = null;
+    this.mode = 'machine';
+    this.events.machineView(true);
+    this.setViewLabels([]);
+    this.session.setTables(this.machineSetup.toolTable, this.machineSetup.workOffsets);
+    this.session.loadJob({
+      id: this.activeProgramId,
+      program: this.program,
+      materialId: this.materialId,
+      part: findPart(this.partId),
+      setup: this.setup,
+    });
+    this.machineUi.show(mode);
+    this.machineUi.refreshAll();
+    this.renderStatus();
+  }
+
+  private closeMachine(): void {
+    this.machineUi.hide();
+    this.events.machineView(false);
+    this.setViewLabels([]);
+    this.mode = 'plan';
+  }
+
+  private leaveMachine(): void {
+    this.closeMachine();
+    this.renderPlan();
   }
 
   // ------------------------------------------------------------ Arbeitsplan
@@ -952,6 +1065,8 @@ export class TestbenchUI {
     this.managerWindow?.remove();
     this.managerWindow = null;
     this.markAnchor = null;
+    this.offsetFromMachine = this.mode === 'machine';
+    this.machineUi.closePicker();
     this.mode = 'offset';
     this.offsetWindow = new OffsetWindow(this.windowHost, {
       setup: this.machineSetup,
@@ -960,6 +1075,7 @@ export class TestbenchUI {
       onChange: (setup) => {
         this.machineSetup = setup;
         saveMachineSetup(setup);
+        this.session.setTables(setup.toolTable, setup.workOffsets);
       },
       onClose: () => this.closeOffset(),
     });
@@ -973,6 +1089,13 @@ export class TestbenchUI {
   private closeOffset(): void {
     this.offsetWindow?.element.remove();
     this.offsetWindow = null;
+    if (this.offsetFromMachine) {
+      this.offsetFromMachine = false;
+      this.mode = 'machine';
+      this.machineUi.refreshAll();
+      this.renderStatus();
+      return;
+    }
     this.mode = 'plan';
     this.renderPlan();
   }
@@ -1044,9 +1167,14 @@ export class TestbenchUI {
       const row = el('button', 'dt-manager-file', file.program.name);
       row.type = 'button';
       row.classList.toggle('dt-selected', file.id === this.managerSelectedId);
+      // Das Neuzeichnen verschluckt den Doppelklick des Browsers, darum selbst erkennen
       row.addEventListener('click', () => {
+        const now = performance.now();
+        const isDouble = this.lastFileClick?.id === file.id && now - this.lastFileClick.time < 400;
+        this.lastFileClick = isDouble ? null : { id: file.id, time: now };
         this.managerSelectedId = file.id;
-        this.renderProgramManager();
+        if (isDouble) this.openSelectedProgram();
+        else this.renderProgramManager();
       });
       files.append(row);
     }
@@ -1172,7 +1300,7 @@ export class TestbenchUI {
       const edges = (step ?? defaultStep)?.edges ?? [];
       for (let index = 0; index < this.edgeCount(); index++) {
         const edge = edges[index];
-        this.draft[`edge${index}Mode`] = edge?.mode ?? 'none';
+        this.draft[`edge${index}Mode`] = edge?.mode === 'radius' ? 'radius' : 'chamfer';
         this.draft[`edge${index}Value`] = num(edge?.value ?? 0, 4);
       }
     }
@@ -1196,10 +1324,6 @@ export class TestbenchUI {
     if (this.mask?.context === 'step' && this.mask.kind === 'stechen') {
       if (key === 'B') return this.draft.operation !== 'einstechen';
       return false;
-    }
-    if (key.endsWith('Value')) {
-      const edgeIndex = Number(key.slice(4, key.indexOf('Value')));
-      return this.draft[`edge${edgeIndex}Mode`] === 'none';
     }
     return (key === 'infeed' || key === 'UX' || key === 'UZ') && this.draft.machining === 'schlichten';
   }
@@ -1240,10 +1364,11 @@ export class TestbenchUI {
       const count = this.edgeCount();
       const edges: EdgeTreatment[] = [];
       for (let index = 0; index < count; index++) {
-        const mode = (this.draft[`edge${index}Mode`] ?? 'none') as EdgeMode;
+        const chosen = (this.draft[`edge${index}Mode`] ?? 'chamfer') as EdgeMode;
         const value = parseDecimal(this.draft[`edge${index}Value`] ?? '0');
-        if (value === null && mode !== 'none') bad.push(`edge${index}Value`);
-        edges.push({ mode, value: value ?? 0 });
+        if (value === null) bad.push(`edge${index}Value`);
+        // 0 heißt: scharfe Kante, weder Fase noch Radius
+        edges.push(value ? { mode: chosen, value } : { mode: 'none', value: 0 });
       }
       target.edges = edges;
       const step = target as unknown as ProgramStep;
@@ -1341,7 +1466,7 @@ export class TestbenchUI {
         },
       },
       state.context === 'step' ? { label: 'Werkzeug\nwählen', action: () => this.openToolPicker() } : EMPTY,
-      EMPTY,
+      state.context === 'step' ? { label: 'Fase /\nRadius', action: () => this.toggleFocusedEdge() } : EMPTY,
       EMPTY,
       EMPTY,
       EMPTY,
@@ -1358,39 +1483,22 @@ export class TestbenchUI {
     this.updatePreview();
   }
 
+  /** Je Kante eine Zeile: Der Knopf vorne schaltet zwischen Fase und Radius um, Maß 0 = scharfe Kante. */
   private renderEdgeFields(form: HTMLDivElement): void {
-    const modes: readonly { value: EdgeMode; label: string }[] = [
-      { value: 'none', label: 'Keine' },
-      { value: 'chamfer', label: 'Fase' },
-      { value: 'radius', label: 'Radius' },
-    ];
     for (let index = 0; index < this.edgeCount(); index++) {
-      const modeKey = `edge${index}Mode`;
       const valueKey = `edge${index}Value`;
-      const modeLabel = el('label');
-      modeLabel.append(el('b', undefined, `Kante ${index + 1}`));
-      const select = el('select', 'dt-input');
-      for (const mode of modes) {
-        const option = el('option', undefined, mode.label);
-        option.value = mode.value;
-        select.append(option);
-      }
-      select.value = this.draft[modeKey] ?? 'none';
-      select.addEventListener('change', () => {
-        this.draft[modeKey] = select.value;
-        this.renderMask(modeKey);
-      });
-      this.inputs.set(modeKey, select);
-      form.append(modeLabel, select, el('span', 'dt-unit'));
+      const isRadius = this.draft[`edge${index}Mode`] === 'radius';
+      const toggle = el('button', 'dt-edge-toggle', `${index + 1} ${isRadius ? 'Radius' : 'Fase'}`);
+      toggle.type = 'button';
+      toggle.title = 'Klick wechselt zwischen Fase und Radius';
+      toggle.append(el('span', 'dt-edge-swap', '⇄'));
+      toggle.addEventListener('click', () => this.toggleEdge(index));
 
-      const valueLabel = el('label');
-      valueLabel.append(el('b', undefined, `Maß ${index + 1}`));
       const value = el('input', 'dt-input');
       value.type = 'text';
       value.spellcheck = false;
       value.autocomplete = 'off';
       value.value = this.draft[valueKey] ?? '0';
-      value.disabled = this.isDisabled(valueKey);
       value.addEventListener('input', () => {
         this.draft[valueKey] = value.value;
         this.updatePreview();
@@ -1400,8 +1508,20 @@ export class TestbenchUI {
         this.updatePreview();
       });
       this.inputs.set(valueKey, value);
-      form.append(valueLabel, value, el('span', 'dt-unit', 'mm'));
+      form.append(toggle, value, el('span', 'dt-unit', 'mm (0 = keine)'));
     }
+  }
+
+  private toggleEdge(index: number): void {
+    const key = `edge${index}Mode`;
+    this.draft[key] = this.draft[key] === 'radius' ? 'chamfer' : 'radius';
+    this.renderMask(`edge${index}Value`);
+  }
+
+  /** Softkey „Fase / Radius“: schaltet die Kante um, in deren Feld der Cursor steht. */
+  private toggleFocusedEdge(): void {
+    const index = /^edge(d)/.exec(this.focusField ?? '')?.[1];
+    this.toggleEdge(index === undefined ? 0 : Number(index));
   }
 
   private updatePreview(): void {
@@ -1450,7 +1570,7 @@ export class TestbenchUI {
             : ABSPANEN_HELP[helpKey];
       const edgeNumber = /^edge(\d)/.exec(key)?.[1];
       this.helpText = edgeNumber !== undefined
-        ? `Kante ${Number(edgeNumber) + 1}: Fase oder Radius an der Ecke, die in der Vorschau mit ${Number(edgeNumber) + 1} markiert ist. Das Maß ist die Fasenlänge bzw. der Radius.`
+        ? `Ecke ${Number(edgeNumber) + 1} in der Vorschau. Klick auf „Fase“ oder „Radius“ wechselt zwischen beidem, 0 = scharfe Kante.`
         : help ?? '';
     } else {
       this.helpText = 'Enter übernimmt die Maske, Esc bricht ab.';
@@ -1742,6 +1862,15 @@ export class TestbenchUI {
       if (this.offsetWindow.handleKey(event)) return;
       const editing = this.offsetWindow.editing;
       if (softkey !== null && !event.ctrlKey && !event.altKey && (event.shiftKey || !editing)) {
+        event.preventDefault();
+        this.pressSoftkey(softkey, event.shiftKey);
+      }
+      return;
+    }
+
+    if (this.mode === 'machine') {
+      if (this.machineUi.handleKey(event)) return;
+      if (!typing && softkey !== null && !event.ctrlKey && !event.altKey) {
         event.preventDefault();
         this.pressSoftkey(softkey, event.shiftKey);
       }

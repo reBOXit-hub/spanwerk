@@ -307,8 +307,12 @@ Die fiktive Steuerung DIALOG-T (Arbeitsname) ist an Siemens ShopTurn angelehnt: 
 ### 10.1 Bildschirm und Bedienfeld
 
 - **Bildschirm:** Statuszeile (Betriebsart, Programm, Alarme), Arbeitsbereich (Arbeitsplan, Masken, Simulation), Softkeys unten (horizontal) und rechts (vertikal).
-- **Maschinensteuertafel:** Betriebsarten JOG, MDA, AUTO und REF; NC-Start (grün), NC-Stopp (rot), Reset, Einzelsatz; Drehschalter für Vorschub-Override (0–120 %) und Spindel-Override (50–120 %); Eilgang-Override; Spindel, Kühlmittel, Tür; Not-Aus. JOG, Einzelsatz, AUTO, Programm und Programm-Manager sind separate, kleinere quadratische Tasten.
-- **Handrad:** elektronisch, mit Schrittweiten 0,001 / 0,01 / 0,1 mm.
+- **Maschinenansicht:** JOG und AUTO wechseln von der Steuerung vor die Maschine; man schaut durchs Fenster in den Arbeitsraum. Eine eigene Taste „Zur Maschine“ gibt es nicht.
+- **Maschinensteuertafel:** Achstasten mit Eilgang, Handrad, NC-Start (grün), NC-Stopp (rot), Reset, Tür, Not-Aus und **ein** Drehregler für den Vorschub (0–120 %, wirkt auch auf den Eilgang). Die Drehzahl bestimmt immer das Programm, in JOG die Eingabe unter T, S, M. JOG, Einzelsatz, AUTO, Programm und Programm-Manager sind separate, kleinere quadratische Tasten.
+- **Handrad:** elektronisch, Achse X oder Z wählbar, Schrittweiten 0,001 / 0,01 / 0,1 / 1 mm (X als Durchmesser).
+- **Revolver:** Alle Plätze sind zu sehen, belegte mit ihrem Werkzeug, freie mit Verschlussdeckel (Start: 3 von 8 belegt). Beim Werkzeugwechsel dreht er sich sichtbar.
+- **Revolver schwenken:** Zwei Tasten (Rev. vor und zurück) holen in JOG die Werkzeuge der Reihe nach in Arbeitsstellung, auch bei ausgeklapptem Messtaster.
+- **JOG-Softkeys:** T, S, M · Werkzeug vermessen · Werkstück vermessen. Unter T, S, M wählt man das Werkzeug im selben Fenster wie in den Zyklen, dazu Drehzahl S und Drehrichtung M3 oder M4 (S leer = nur Werkzeugwechsel). Ausgeschaltet wird die Spindel mit Reset. Die Werkzeuge schneiden mit M3; mit M4 bricht die Schneide beim Kontakt.
 - **Bedienbereiche:** Maschine, Parameter (Werkzeugliste, Verschleiß, Nullpunkte), Programm, Programm-Manager, Diagnose.
 - **Programm-Manager:** Über die separate Taste erreichbar; die CNC-Dateien liegen unter `Bauer DL 180 / Tutorials`. T1–T3 lassen sich öffnen, kopieren, ausschneiden, einfügen und löschen. Neue Programme werden vorerst nicht angelegt.
 - **Werkzeugliste:** Platz, Typ, Name, Schneide D, Länge X und Z, Radius, Schneidenlage, Plattenwinkel, Verschleiß ΔX und ΔZ.
@@ -340,7 +344,7 @@ Das Programmende kann „Wiederholen“ auslösen; damit läuft im Stangenbetrie
 
 | Menü | Arbeitsschritt | Wofür | Wichtige Parameter | Ab |
 | --- | --- | --- | --- | --- |
-| Drehen → Abspannen | Planen, Längsdrehen | Planflächen und zylindrische Absätze schruppen oder schlichten; Fasen/Radien an drei Stellen | Bearbeitung, Richtung, X0, Z0, X1, Z1, Zustellung, Aufmaß, drei Fasen-/Radiusstellen | T2 |
+| Drehen → Abspannen | Planen, Längsdrehen | Planflächen und zylindrische Absätze schruppen oder schlichten; Fasen/Radien an drei Stellen (Umschalten durch Klick auf Fase/Radius, 0 = keine) | Bearbeitung, Richtung, X0, Z0, X1, Z1, Zustellung, Aufmaß, drei Fasen-/Radiusstellen | T2 |
 | Drehen → Stechen | Abstechen | Teil abtrennen; X1, X2 und Z0 genügen, Z1 wird nicht eingegeben; zwei Fasen-/Radiusstellen | X1, X2, Z0, Vorschub, Schnittgeschwindigkeit oder Drehzahl | M2 |
 | Drehen → Stechen | Einstechen | Nut mit definierter Breite B; vier Fasen-/Radiusstellen. B darf nicht kleiner als die Schneidenbreite sein. | X1, X2, Z0, B, Vorschub, Schnittgeschwindigkeit oder Drehzahl | M2 |
 | Drehen → Gewinde | Gewinde | Längs-, Kegel- und Plangewinde | Steigung P, Gewindetiefe, Zahl der Schnitte, Zustellart, Leerschnitte | Kapitel 1 |
@@ -403,16 +407,22 @@ Vor jedem neuen Teil richtest du die Maschine ein; ein sauber eingefahrenes und 
 
 ### Einrichtablauf
 
-1. Maschine einschalten, Referenzpunkt anfahren (nur alte Maschinen; neue haben Absolutwertgeber).
+1. JOG drücken: Man steht vor der Maschine (Einschalten und Referenzpunkt kommen mit dem Tutorial T1).
 2. Spannmittel wählen: harte Backen fürs Rohteil, weiche Backen für die zweite Aufspannung (müssen erst ausgedreht werden), Spannzange für kleine Durchmesser. Spanndruck einstellen: Zu niedrig, und das Teil rutscht oder fliegt heraus; zu hoch, und dünne Rohre werden unrund.
-3. Rohteil spannen und die Ausspannlänge per Ziehen festlegen. Faustregel ohne Reitstock: höchstens 3 × Durchmesser.
+3. Rohteil spannen: Tür auf, Futter anklicken und das Material mit einem Schieber bis zur gewünschten Ausspannlänge bewegen. Stangenmaterial liegt in der Spindel und schaut etwas heraus; bei gesägten oder abgestochenen Teilen ist das Futter leer und man sieht den Anschlag. Als Hilfe steht die Länge aus dem Programm dabei (Bearbeitungsmaß ZB plus Planaufmaß ZA). Faustregel ohne Reitstock: höchstens 3 × Durchmesser.
 4. Werkzeuge in den Revolver setzen und in der Werkzeugliste anlegen.
-5. Werkzeuge vermessen: per Handrad ankratzen (Funken und Ton als Rückmeldung) und den gemessenen Durchmesser eintragen; später automatisch mit dem Messarm.
-6. Werkstück-Nullpunkt setzen: Planfläche ankratzen oder andrehen und Z0 übernehmen.
+5. Werkzeuge vermessen: immer mit dem ausklappenden Messtaster; seine Flächen werden mit Achstasten oder Handrad in X und Z angefahren, die Achse hält beim Antasten von selbst. Nach einem Plattenwechsel oder Crash neu vermessen. Ungemessene Werkzeuge liegen zufällig um 0,2 bis 1,5 mm daneben.
+6. Werkstück-Nullpunkt setzen: bei der Stange mit **Auto** (Backenvorderkante plus Bearbeitungsmaß ZB). Bei der zweiten Seite oder einem gesägten Stück **manuell**: Werkzeug und Drehzahl wählen, mit dem Handrad an die Planfläche kratzen und das Aufmaß eingeben (steht noch 0,5 mm, dann 0,5). In der Serie gilt der Nullpunkt weiter, weil das nächste Teil am selben Anschlag sitzt.
 7. Programm wählen und simulieren.
-8. Einfahren: AUTO, Einzelsatz an, Eilgang-Override 25 %, Vorschub-Override reduziert; nach jedem Satz den Restweg prüfen und mit NC-Start weiter.
-9. Erstteil messen und korrigieren.
-10. Serie freigeben.
+8. Einfahren: AUTO, Einzelsatz an, Vorschubregler herunter. Vor dem ersten Schnitt jedes Werkzeugs hält die Maschine am **Prüfpunkt**. Zum Nachmessen: NC-Stopp (hält auch die Spindel an), Tür auf, Lineal mit der Maus ans Teil halten und mit dem Abstand der Steuerung vergleichen; dann Tür zu und NC-Start oder Reset. Halt 1 stoppt nach jedem Satz, Halt 2 nach jedem Zyklus.
+9. Nach dem Abstechen fällt das Teil in die Späne. Tür öffnen, der Zeiger wird zur Hand, Teil herausnehmen, am Messplatz messen und entscheiden (verwenden oder Ausschuss).
+10. Mit dem ersten verwendeten Teil ist das Programm freigegeben. In der Serie läuft es ohne Halt durch; ohne Automation wird jedes Teil von Hand herausgenommen und neu gespannt. Gespannt wird direkt nach dem Herausnehmen, gemessen (freiwillig) auch, während das nächste Teil läuft.
+
+Zwei Welten: Die Simulation kennt nur, was die Steuerung glaubt (Werkzeuglängen, Nullpunkt). An der Maschine zählt, was wirklich stimmt. Darum findet erst das Einfahren falsche Längen und Nullpunkte.
+
+**Späne und Funken:** Späne haben die Farbe des Werkstoffs. Über der Grenze von Schnittgeschwindigkeit, Vorschub, Schnitttiefe oder Spindelleistung werden sie zu Funken, der Verschleiß steigt stark; ab 160 % bricht die Schneide. Jede Überlast nennt Zyklus, Werkzeug, Wert und Grenze; kurze Berührungen an einer Schulter zählen nicht.
+
+**Zeit und Geld:** Beim Überlegen steht die Uhr. Handlungen kosten feste Zeit (Startwerte: spannen 5, Werkzeug vermessen 4, Nullpunkt 1 bis 3, entnehmen 1 min, je Maß 0,5 min), dazu die echte Laufzeit und 10 s je Halt. Geld kosten nur Schäden: Platte 15 €, Halter 100 €, Revolver 350 € und 1 Tag, Futter 700 € und 2–3 Tage; bis 30 % Vorschub eine Stufe milder. In M3 steht das im Rüstprotokoll, ab M4 wird es abgebucht.
 
 ### Messen & Qualität
 
@@ -426,9 +436,10 @@ Vor jedem neuen Teil richtest du die Maschine ein; ein sauber eingefahrenes und 
 | Rauheitsmessgerät | Ra/Rz | Oberflächen | 1.800 € |
 | Koordinatenmessmaschine | 0,001 mm | Prüfprotokolle, Zertifikate | 60.000 € |
 
-- **Messen als Minispiel:** Messmittel ansetzen, Skala ablesen; im Lernmodus mit Nonius-Training, sonst digital.
+- **Messen als Minispiel:** Das Teil liegt am Messplatz; ein Klick auf ein Merkmal setzt den Messschieber an, zeigt das Maß und ob es in der Toleranz liegt. Nonius-Training später.
 - **Messunsicherheit:** Das Messmittel muss deutlich genauer sein als die Toleranz (Faustregel: höchstens ein Zehntel davon). Wer eine h7-Passung mit dem Messschieber prüft, trifft Fehlentscheidungen.
-- **Prüfprotokoll:** Ist-Werte je Prüfmerkmal mit Ampel.
+- **Aufmaß für Seite 2:** Nach Seite 1 ist das Teil um das Aufmaß länger. Das Protokoll weist es eigens aus (Zwischenmaß, Fertigmaß, gemessenes Aufmaß) und Heinz erklärt es; der gemessene Wert erscheint beim Ankratzen von Seite 2.
+- **Prüfprotokoll:** Ist-Werte je gemessenem Merkmal mit Ampel. Man darf auch ungemessen bestätigen; schlechte Teile, die so durchrutschen, führen später zu Qualitätsmeldungen.
 - **Übermaß** lässt sich nacharbeiten (Schlichtschnitt wiederholen), **Untermaß** ist Ausschuss.
 - **Serie:** Prüfplan (jedes n-te Teil), später eine Regelkarte, die den Maßverlauf durch Werkzeugverschleiß zeigt.
 
@@ -794,7 +805,7 @@ Gebaut wird in elf Meilensteinen; nach M5 gibt es eine spielbare Demo mit Tutori
 | M0 Projektstart | Vite, TypeScript und Phaser einrichten, leere Szene, Git, GitHub-Repo, GitHub Pages | das leere Spiel lokal und online startet |
 | M1 CNC-Kern | Programmkopf, Zyklus Abspanen, Werkzeugbahn, 2D-Materialabtrag, Tests | ein Testprogramm das richtige Profil erzeugt und alle Tests grün sind |
 | M2 Zeichnung & Prüfung | Bauteildaten, Programm-Manager für T1–T3, dauerhaftes Klemmbrett mit Zoom/Verschieben, genaues Simulationsprofil, Messung, einfacher Abstich, T2 und T3 mit Umspannen | T2 und T3 spielbar sind und die Messwerte stimmen |
-| M3 Maschine bedienen | Bedienfeld, JOG, Handrad, Werkzeug vermessen, Nullpunkt, Einzelsatz, Overrides, Crash | ein fehlerhaftes Programm crasht und ein richtiges sauber einfährt |
+| M3 Maschine bedienen | Maschinenansicht, JOG, Handrad, Messtaster, Nullpunkt, Einzelsatz, Vorschubregler, Crash, Messplatz mit Prüfprotokoll, Serie von Hand | ein fehlerhaftes Programm crasht und ein richtiges sauber einfährt |
 | M4 Werkstatt | Draufsicht, Spielfigur, Zeit, Aufträge per Fax, Geld, Werkzeugshop | ein Auftrag vom Fax bis zur Lieferung durchläuft |
 | M5 Menüs & Speichern | Startmenü, Pausenmenü, Einstellungen, Speicherplätze, Autosave, Export und Import | Speichern, Neuladen und Import ohne Verlust klappen (Demo-Stand) |
 | M6 Sound & Musik | Synth-Geräusche, Musik-Sequenzer, Lautstärke-Kanäle | jedes Ereignis aus Abschnitt 17 hörbar ist |

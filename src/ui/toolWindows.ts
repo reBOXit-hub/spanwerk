@@ -64,6 +64,8 @@ export interface ToolPickerOptions {
   current: string;
   allowedKinds: readonly ToolKind[];
   cycleName: string;
+  /** Hinweis unten im Fenster (sonst der für Zyklen) */
+  note?: string;
   onPick(id: string): void;
   onCancel(): void;
 }
@@ -73,13 +75,14 @@ export class ToolPicker {
   private selected: string | null;
   private lastClick: { id: string; time: number } | null = null;
   /** Hinweis unten im Fenster, z. B. warum ein Werkzeug nicht wählbar ist */
-  private note = 'Wählbar sind Werkzeuge im Revolver, die zum Zyklus passen. Enter übernimmt, Esc bricht ab.';
+  private note: string;
 
   constructor(
     private readonly host: WindowHost,
     private readonly options: ToolPickerOptions,
   ) {
     this.element = el('div', 'dt-tool-window');
+    this.note = options.note ?? 'Wählbar sind Werkzeuge im Revolver, die zum Zyklus passen. Enter übernimmt, Esc bricht ab.';
     this.selected = this.isSelectable(options.current) ? options.current : (this.selectableIds()[0] ?? null);
     this.render();
   }
@@ -314,7 +317,7 @@ export class OffsetWindow {
     if (!tool) return;
     if (this.apply(loadTool(this.setup.toolTable, tool.id), '')) {
       const slot = slotOf(this.setup.toolTable, tool.id);
-      this.note = `${tool.id} ist auf Platz ${slot} eingebaut. Vor dem ersten Einsatz wird es vermessen (ab M3).`;
+      this.note = `${tool.id} ist auf Platz ${slot} eingebaut. Vermiss es vor dem ersten Einsatz in JOG mit dem Messtaster.`;
       this.rowKey = `P${slot}`;
     }
     this.render();
@@ -513,9 +516,9 @@ export class OffsetWindow {
   }
 
   private defaultNote(): string {
-    if (this.tab === 'liste') return 'Werkzeuge im Revolver sind eingebaut und im Programm wählbar. Länge X und Z misst man ab M3 beim Einrichten.';
-    if (this.tab === 'verschleiss') return 'Verschleiß entsteht beim Bearbeiten an der Maschine (ab M3). ΔX/ΔZ korrigieren das Maß, z. B. ΔX = −0,05 macht den Ø 0,05 mm kleiner.';
-    return 'Nullpunkte werden ab M3 beim Einrichten gesetzt (Planfläche ankratzen, Z übernehmen). Das Programm nutzt ' + this.options.activeOffset + '.';
+    if (this.tab === 'liste') return 'Werkzeuge im Revolver sind eingebaut und im Programm wählbar. Länge X und Z misst du in JOG mit „Werkzeug vermessen“.';
+    if (this.tab === 'verschleiss') return 'Verschleiß entsteht beim Bearbeiten an der Maschine. ΔX/ΔZ korrigieren das Maß, z. B. ΔX = −0,05 macht den Ø 0,05 mm kleiner.';
+    return 'Nullpunkte setzt du in JOG mit „Werkstück vermessen“ (Auto oder Z ankratzen). Das Programm nutzt ' + this.options.activeOffset + '.';
   }
 
   private table(headers: string[], className: string): { table: HTMLTableElement; body: HTMLTableSectionElement } {

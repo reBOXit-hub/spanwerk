@@ -177,7 +177,7 @@ describe('Programmprüfung', () => {
   it('erlaubt Abstechen genau bis ZB, prüft aber den Schneidenüberstand dahinter', () => {
     const width = TOOL_CATALOG.get('ABSTECHER_3')!.cuttingWidth;
     const atLimit = createDefaultStechen(createDefaultHeader());
-    atLimit.Z0 = createDefaultHeader().ZB + width / 2;
+    atLimit.Z0 = createDefaultHeader().ZB + width;
     expect(validateProgram(stechenProgram(atLimit)).filter((issue) => issue.severity === 'fehler')).toEqual([]);
 
     const behindLimit = createDefaultStechen(createDefaultHeader());

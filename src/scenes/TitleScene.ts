@@ -64,7 +64,7 @@ export class TitleScene extends Phaser.Scene {
     this.tweens.add({ targets: prompt, alpha: 0.2, duration: 600, yoyo: true, repeat: -1 });
 
     this.add
-      .text(GAME_WIDTH - 6, GAME_HEIGHT - 6, 'M2 · v0.1.0', {
+      .text(GAME_WIDTH - 6, GAME_HEIGHT - 6, 'M3 · v0.1.0', {
         fontFamily: FONT,
         fontSize: '8px',
         color: PALETTE.woodLight,

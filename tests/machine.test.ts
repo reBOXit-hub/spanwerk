@@ -1,0 +1,527 @@
+import { describe, expect, it } from 'vitest';
+import { createInspection, featureAt, measuredAllowance, measureFeature, plannedAllowance, suggestedCorrection, summarizeLot } from '../src/cnc/inspection';
+import { HOME, MachineSession, PROBE, type MachineJob } from '../src/cnc/machineSession';
+import { StockProfile } from '../src/cnc/stock';
+import { createDefaultToolTable, createDefaultWorkOffsets, findTool } from '../src/cnc/toolTable';
+import { lengthError, trueToolLengths } from '../src/cnc/toolTruth';
+import { clampBlank, extractPart, turnAround } from '../src/cnc/workpiece';
+import { createTutorialT2, createTutorialT3Setup1, createTutorialT3Setup2, EXAMPLE_MATERIAL_ID } from '../src/data/examplePrograms';
+import { BAUER_DL180 } from '../src/data/machines';
+import { findPart } from '../src/data/parts';
+
+const TOOLS = ['SCHRUPPER_80', 'SCHLICHTER_35', 'ABSTECHER_3'];
+
+function jobT2(): MachineJob {
+  return { id: 't2', program: createTutorialT2(), materialId: EXAMPLE_MATERIAL_ID, part: findPart('anschlagbolzen'), setup: 1 };
+}
+
+/** Tür auf, Futter anklicken, passende Ausspannlänge, Tür zu */
+function clampBlankByHand(s: MachineSession, protrusion = s.requiredProtrusion): void {
+  ok(s.toggleDoor());
+  ok(s.clampBlank(s.clampKinds[0]!, protrusion));
+  ok(s.toggleDoor());
+}
+
+function session(job: MachineJob = jobT2()): MachineSession {
+  const s = new MachineSession(BAUER_DL180, createDefaultToolTable(BAUER_DL180.turretSlots, () => 0.37), createDefaultWorkOffsets());
+  s.loadJob(job);
+  clampBlankByHand(s);
+  return s;
+}
+
+function ok(result: { ok: boolean; message?: string }): void {
+  expect(result.ok, result.message).toBe(true);
+}
+
+/** Achse im JOG mit Tastenvorschub fahren, bis sie steht oder die Zeit um ist. */
+function jog(s: MachineSession, axis: 'X' | 'Z', dir: 1 | -1, seconds: number, rapid = false): void {
+  s.jogKey = { axis, dir, rapid };
+  for (let t = 0; t < seconds && s.jogKey; t += 0.02) s.update(0.02);
+  s.jogKey = null;
+}
+
+/** Werkzeug zum Taster fahren und in X und Z antasten, wie es der Spieler macht. */
+function measure(s: MachineSession, id: string): void {
+  s.pos = { x: HOME.x, z: HOME.z };
+  ok(s.applyTsm(id, null, 'M3'));
+  ok(s.startToolMeasure());
+  const truth = trueToolLengths(findTool(s.toolTable, id)!);
+  // über den Taster fahren (Z), dann −X bis es schaltet
+  s.pos.z = (PROBE.zMin + PROBE.zMax) / 2 + truth.Z;
+  jog(s, 'X', -1, 20);
+  expect(s.probeTouched.X, `${id} X`).toBe(true);
+  jog(s, 'X', 1, 0.5);
+  s.pos.z = PROBE.zMax + 20 + truth.Z;
+  s.pos.x = (PROBE.rMin + PROBE.rMax) + truth.X;
+  jog(s, 'Z', -1, 20);
+  expect(s.probeTouched.Z, `${id} Z`).toBe(true);
+  s.endToolMeasure();
+  s.pos = { x: HOME.x, z: HOME.z };
+}
+
+function setUp(s: MachineSession): void {
+  for (const id of TOOLS) measure(s, id);
+  ok(s.setZeroAuto());
+}
+
+/** Läuft bis zum nächsten Halt, Ende oder Crash. */
+function runOn(s: MachineSession, dt = 0.05): string {
+  for (let i = 0; i < 100000 && s.run?.state === 'laeuft'; i++) s.update(dt);
+  return s.run?.state ?? 'kein Lauf';
+}
+
+function runAll(s: MachineSession): string {
+  ok(s.ncStart());
+  let state = runOn(s);
+  for (let i = 0; i < 200 && state === 'halt'; i++) {
+    ok(s.ncStart());
+    state = runOn(s);
+  }
+  return state;
+}
+
+describe('T, S, M', () => {
+  it('startet die Spindel mit M3 oder M4, Reset schaltet sie aus', () => {
+    const s = session();
+    ok(s.applyTsm('SCHRUPPER_80', 1200, 'M4'));
+    expect(s.spindle).toEqual({ on: true, rpm: 1200, dir: 'M4' });
+    // S leer: nur Werkzeugwechsel, die Spindel läuft weiter
+    ok(s.applyTsm('SCHLICHTER_35', null, 'M3'));
+    expect(s.toolId).toBe('SCHLICHTER_35');
+    expect(s.spindle).toEqual({ on: true, rpm: 1200, dir: 'M4' });
+    expect(s.toggleDoor().ok).toBe(false);
+    ok(s.reset());
+    expect(s.spindle.on).toBe(false);
+    ok(s.toggleDoor());
+    expect(s.applyTsm('SCHLICHTER_35', 1000, 'M3').ok).toBe(false);
+    ok(s.applyTsm('SCHRUPPER_80', null, 'M3'));
+    expect(s.applyTsm('SCHRUPPER_80', 0, 'M3').ok).toBe(false);
+  });
+});
+
+describe('Revolver schwenken', () => {
+  it('wechselt im JOG der Reihe nach, auch bei ausgeklapptem Taster', () => {
+    const s = session();
+    // Platz 1 steht am Anfang in Arbeitsstellung
+    expect(s.toolId).toBe('SCHRUPPER_80');
+    ok(s.swivelTurret(1));
+    expect(s.toolId).toBe('SCHLICHTER_35');
+    ok(s.startToolMeasure());
+    ok(s.swivelTurret(1));
+    expect(s.toolId).toBe('ABSTECHER_3');
+    expect(s.probeOut).toBe(true);
+    ok(s.swivelTurret(1)); // leere Plätze werden übersprungen
+    expect(s.toolId).toBe('SCHRUPPER_80');
+    ok(s.swivelTurret(-1));
+    expect(s.toolId).toBe('ABSTECHER_3');
+    // zu nah am Taster schwenkt er nicht
+    s.pos = { x: 2 * PROBE.rMax + 65, z: 130 };
+    s.pos.z = 100 + trueToolLengths(s.tool!).Z;
+    expect(s.swivelTurret(1).ok).toBe(false);
+  });
+});
+
+describe('Werkzeug vermessen', () => {
+  it('kennt die wirkliche Länge erst nach dem Antasten', () => {
+    const s = session();
+    const before = lengthError(findTool(s.toolTable, 'SCHRUPPER_80')!);
+    // ungemessen: zufällig, aber realistisch daneben
+    for (const e of [before.X, before.Z]) {
+      expect(Math.abs(e)).toBeGreaterThanOrEqual(0.19);
+      expect(Math.abs(e)).toBeLessThanOrEqual(1.51);
+    }
+    measure(s, 'SCHRUPPER_80');
+    const tool = findTool(s.toolTable, 'SCHRUPPER_80')!;
+    expect(tool.measured).toBe(true);
+    expect(lengthError(tool).X).toBeCloseTo(0, 3);
+    expect(lengthError(tool).Z).toBeCloseTo(0, 3);
+  });
+
+  it('klappt den Taster nur mit Werkzeug und stehender Spindel aus', () => {
+    const s = session();
+    s.toolId = null;
+    expect(s.startToolMeasure().ok).toBe(false);
+    ok(s.applyTsm('SCHRUPPER_80', 800, 'M3'));
+    expect(s.startToolMeasure().ok).toBe(false);
+    ok(s.reset());
+    expect(s.spindle.on).toBe(false);
+    ok(s.startToolMeasure());
+  });
+
+  it('beschädigt den Taster im Eilgang', () => {
+    const s = session();
+    ok(s.applyTsm('SCHRUPPER_80', null, 'M3'));
+    ok(s.startToolMeasure());
+    s.pos.z = 100 + trueToolLengths(findTool(s.toolTable, 'SCHRUPPER_80')!).Z;
+    jog(s, 'X', -1, 5, true);
+    expect(s.probeOut).toBe(false);
+    expect(s.ledgerTotal.euros).toBeGreaterThan(0);
+    expect(findTool(s.toolTable, 'SCHRUPPER_80')!.measured).toBe(false);
+  });
+});
+
+describe('Werkstück-Nullpunkt', () => {
+  it('rechnet bei der Stange automatisch mit dem Bearbeitungsmaß ZB', () => {
+    const s = session();
+    expect(s.requiredProtrusion).toBe(37);
+    ok(s.setZeroAuto());
+    expect(s.workOffsets.G54.Z).toBe(36);
+    // von Hand eingestellt stimmt die Ausspannlänge auf wenige Zehntel
+    expect(Math.abs(s.clamp!.stock.materialFront()! - 37)).toBeLessThan(0.3);
+  });
+
+  it('verlangt vor dem Einfahren ein Rohteil mit Ausspannlänge', () => {
+    const s = session();
+    s.loadJob({ ...jobT2(), id: 'anderes' });
+    expect(s.clamp).toBeNull();
+    expect(s.checklist()[0]).toMatchObject({ ok: false });
+    expect(s.clampBlank('stange', 37).ok).toBe(false); // Tür zu
+    ok(s.toggleDoor());
+    expect(s.clampBlank('stange', 2).ok).toBe(false);
+    expect(s.clampBlank('gesaegt', 48).ok).toBe(false); // nur 51 mm lang
+    ok(s.clampBlank('stange', 37));
+    // der Auto-Nullpunkt hängt an den Backen und gilt auch bei anderer Länge weiter
+    ok(s.setZeroAuto());
+    ok(s.clampBlank('stange', 40));
+    expect(s.zero!.clampId).toBe(s.clamp!.id);
+    ok(s.clampBlank('gesaegt', 40));
+    expect(s.zero!.clampId).not.toBe(s.clamp!.id);
+  });
+
+  it('erklärt ein zu weit ausgespanntes Rohteil', () => {
+    const s = session();
+    clampBlankByHand(s, 49);
+    setUp(s);
+    ok(s.setMode('AUTO'));
+    s.single = 'aus';
+    ok(s.ncStart());
+    expect(runOn(s)).toBe('crash');
+    expect(s.crash?.explanation).toContain('zu weit ausgespannt');
+  }, 30000);
+
+  it('verlangt bei gesägten Teilen das Ankratzen mit dem Handrad', () => {
+    const s = session();
+    measure(s, 'SCHRUPPER_80');
+    s.clamp = clampBlank(s.job!.program.header, 'gesaegt', 77);
+    expect(s.setZeroAuto().ok).toBe(false);
+    expect(s.setZeroManual(1).ok).toBe(false);
+
+    ok(s.applyTsm('SCHRUPPER_80', 1200, 'M3'));
+    const truth = trueToolLengths(s.tool!);
+    const front = s.clamp.stock.materialFront()!;
+    s.pos = { x: 15 + truth.X, z: front + 0.5 + truth.Z };
+    for (let i = 0; i < 200 && !s.contact; i++) s.handwheel('Z', -1, 0.01);
+    expect(s.contact).not.toBeNull();
+    expect(s.crash).toBeNull();
+    ok(s.setZeroManual(1));
+    // Nullpunkt liegt 1 mm hinter der angekratzten Fläche
+    expect(s.workOffsets.G54.Z).toBeCloseTo(front - 1, 1);
+    expect(s.zero?.source).toBe('manuell');
+  });
+
+  it('bricht die Platte bei stehender Spindel oder zu schnellem Tastenvorschub', () => {
+    const approach = (rpm: number, dir: 'M3' | 'M4' = 'M3') => {
+      const s = session();
+      ok(s.applyTsm('SCHRUPPER_80', rpm > 0 ? rpm : null, dir));
+      const truth = trueToolLengths(s.tool!);
+      s.pos = { x: 15 + truth.X, z: s.clamp!.stock.materialFront()! + 2 + truth.Z };
+      return s;
+    };
+    const still = approach(0);
+    for (let i = 0; i < 400 && !still.crash; i++) still.handwheel('Z', -1, 0.01);
+    expect(still.crash?.kind).toBe('stillstand');
+    expect(still.crash?.level).toBe('platte');
+
+    // M4: Das Werkstück dreht verkehrt herum gegen die Schneide
+    const reversed = approach(1000, 'M4');
+    for (let i = 0; i < 400 && !reversed.crash; i++) reversed.handwheel('Z', -1, 0.01);
+    expect(reversed.crash?.kind).toBe('drehrichtung');
+
+    const fast = approach(1000);
+    jog(fast, 'Z', -1, 2);
+    expect(fast.crash?.kind).toBe('vorschub');
+
+    const slow = approach(1000);
+    slow.override = 0.2;
+    jog(slow, 'Z', -1, 0.6);
+    expect(slow.crash).toBeNull();
+    expect(slow.contact).not.toBeNull();
+  });
+});
+
+describe('Programm einfahren', () => {
+  it('fährt ein richtiges Programm sauber ein, mit Prüfpunkt je Werkzeug', () => {
+    const s = session();
+    setUp(s);
+    ok(s.setMode('AUTO'));
+    ok(s.ncStart());
+    expect(runOn(s)).toBe('halt');
+    expect(s.run!.halt).toBe('pruefpunkt');
+    expect(s.run!.distanceToGo.X).toBeCloseTo(-20, 1);
+    // Steuerung und Wirklichkeit stimmen überein
+    const gap = s.gapCheck()!;
+    expect(gap.ist.X).toBeCloseTo(gap.soll.X, 1);
+    expect(Math.abs(gap.ist.Z - gap.soll.Z)).toBeLessThan(0.3);
+
+    // Lineal: erst NC-Stopp, dann Tür auf
+    expect(s.readRuler('X')).toBeNull();
+    expect(s.toggleDoor().ok).toBe(false);
+    s.ncStop();
+    expect(s.spindle.on).toBe(false);
+    ok(s.toggleDoor());
+    expect(s.readRuler('X')).toBe(12);
+    expect(s.ncStart().ok).toBe(false);
+    ok(s.toggleDoor());
+
+    let checks = 1;
+    let state = 'halt';
+    for (let i = 0; i < 50 && state === 'halt'; i++) {
+      ok(s.ncStart());
+      state = runOn(s);
+      if (state === 'halt' && s.run!.halt === 'pruefpunkt') checks++;
+    }
+    expect(state).toBe('fertig');
+    // kein Fehlalarm, wenn der Schlichter kurz die Schulter berührt
+    expect([...s.run!.overloads.values()]).toEqual([]);
+    // das abgestochene Teil liegt in den Spänen, im Futter steckt der Rest
+    expect(s.fallen).not.toBeNull();
+    expect(s.clamp!.remainder).toBe(true);
+    expect(s.clamp!.stock.materialFront()!).toBeLessThan(5);
+    expect(checks).toBe(3);
+    expect(s.crash).toBeNull();
+
+    ok(s.toggleDoor());
+    ok(s.takePart());
+    const inspection = s.inspection!;
+    expect(inspection.trulyBad).toEqual([]);
+    const part = findPart('anschlagbolzen')!;
+    expect(measureFeature(inspection, part, 'diameter')!.status).toBe('passend');
+    expect(measureFeature(inspection, part, 'length')!.reading).toBeCloseTo(30, 1);
+    expect(s.released).toBe(false);
+    expect(s.decide('verwendet')).toBe(true);
+  }, 30000);
+
+  it('lässt ein fehlerhaftes Programm crashen und nennt den Schritt', () => {
+    const job = jobT2();
+    // Z0 liegt 4 mm im Material: Beim Längsdrehen stellt das Werkzeug dort im Eilgang zu
+    job.program.steps[1]!.Z0 = -4;
+    const s = session(job);
+    setUp(s);
+    ok(s.setMode('AUTO'));
+    s.single = 'aus';
+    expect(s.ncStart().ok).toBe(false); // Warnung: Simulation zeigt den Crash
+    ok(s.ncStart());
+    expect(runOn(s)).toBe('crash');
+    expect(s.crash?.kind).toBe('eilgang');
+    expect(s.crash?.title).toContain('N2');
+    expect(s.crash?.explanation).toContain('Simulation');
+    s.repair();
+    expect(s.clamp).toBeNull();
+    expect(s.ledgerTotal.euros).toBeGreaterThan(100);
+  }, 30000);
+
+  it('crasht mit falscher Werkzeuglänge, der Prüfpunkt zeigt es vorher', () => {
+    const s = session();
+    for (const id of TOOLS) measure(s, id);
+    ok(s.setZeroAuto());
+    // Länge Z um 6 mm zu klein eingetragen: das Werkzeug steht 6 mm zu weit links
+    s.toolTable = {
+      ...s.toolTable,
+      tools: s.toolTable.tools.map((t) => (t.id === 'SCHRUPPER_80' ? { ...t, lengthZ: t.lengthZ - 6 } : t)),
+    };
+    ok(s.setMode('AUTO'));
+    ok(s.ncStart());
+    expect(runOn(s)).toBe('halt');
+    const gap = s.gapCheck()!;
+    expect(Math.abs(gap.ist.Z - gap.soll.Z + 6)).toBeLessThan(0.3);
+    // rechtzeitig abgebrochen: Lernerfolg statt Strafe
+    s.ncStop();
+    s.reset();
+    expect(s.crash).toBeNull();
+    expect(s.events.some((e) => e.type === 'meldung' && e.text.includes('Crash verhindert'))).toBe(true);
+
+    expect(s.ncStart().ok).toBe(true);
+    let state = runOn(s);
+    for (let i = 0; i < 20 && state === 'halt'; i++) {
+      ok(s.ncStart());
+      state = runOn(s);
+    }
+    expect(state).toBe('crash');
+    expect(s.crash?.explanation).toContain('Länge Z');
+    const full = s.crash!.level;
+    ok(s.timeTravel());
+    expect(s.crash).toBeNull();
+    expect(s.timeTravels).toBe(2);
+
+    // mit wenig Vorschub ist der Schaden kleiner
+    s.override = 0.2;
+    expect(runAll(s)).toBe('crash');
+    if (full === 'revolver') expect(s.crash?.level).toBe('halter');
+  }, 60000);
+
+  it('fährt ohne gesetzten Nullpunkt in die Backen', () => {
+    const s = session();
+    for (const id of TOOLS) measure(s, id);
+    ok(s.setMode('AUTO'));
+    expect(s.ncStart().ok).toBe(false);
+    s.single = 'aus';
+    ok(s.ncStart());
+    expect(runOn(s)).toBe('crash');
+    expect(s.crash?.explanation).toContain('Nullpunkt');
+  }, 30000);
+
+  it('startet nicht bei offener Tür und öffnet die Tür nicht im Lauf', () => {
+    const s = session();
+    setUp(s);
+    ok(s.setMode('AUTO'));
+    ok(s.toggleDoor());
+    expect(s.ncStart().ok).toBe(false);
+    ok(s.toggleDoor());
+    ok(s.ncStart());
+    s.update(0.1);
+    expect(s.toggleDoor().ok).toBe(false);
+    s.emergencyStop();
+    expect(s.run!.state).toBe('stopp');
+    expect(s.ncStart().ok).toBe(false);
+  });
+
+  it('meldet Überlast als Funken und lässt die Schneide bei starker Überlast brechen', () => {
+    const tooFast = { ...jobT2(), materialId: 'C45' };
+    for (const step of tooFast.program.steps) if (step.speedMode === 'V') step.speed = 320;
+    const s = session(tooFast);
+    setUp(s);
+    ok(s.setMode('AUTO'));
+    s.single = 'aus';
+    ok(s.ncStart());
+    let sparks = 0;
+    for (let i = 0; i < 3000 && s.run?.state === 'laeuft'; i++) {
+      s.update(0.02);
+      if (s.run?.cut && s.run.cut.load > 1) sparks++;
+    }
+    expect(sparks).toBeGreaterThan(5);
+    const overload = [...s.run!.overloads.values()][0]!;
+    expect(s.describeOverload(overload)).toMatch(/^N1 .*SCHRUPPER_80: Schnittgeschwindigkeit zu hoch \(vc \d+ m\/min, erlaubt 220\)$/);
+
+    const tooMuch = jobT2();
+    tooMuch.program.steps[0]!.F = 0.9;
+    const b = session(tooMuch);
+    setUp(b);
+    ok(b.setMode('AUTO'));
+    b.single = 'aus';
+    ok(b.ncStart());
+    expect(runOn(b)).toBe('crash');
+    expect(b.crash?.kind).toBe('bruch');
+    expect(b.crash?.title).toContain('N1 Abspanen ▽ plan mit SCHRUPPER_80');
+    expect(b.crash?.explanation).toContain('F 0,9 mm/U');
+  }, 60000);
+
+  it('fertigt T3 in zwei Aufspannungen, die zweite von Hand angekratzt', () => {
+    const part = findPart('distanzbolzen')!;
+    const s = session({ id: 's1', program: createTutorialT3Setup1(), materialId: EXAMPLE_MATERIAL_ID, part, setup: 1 });
+    setUp(s);
+    ok(s.setMode('AUTO'));
+    s.single = 'aus';
+    expect(runAll(s)).toBe('fertig');
+    ok(s.toggleDoor());
+    ok(s.takePart());
+    expect(s.inspection!.trulyBad).toEqual([]);
+    // Zwischenmaß: 0,5 mm Aufmaß für Seite 2 steht im Protokoll
+    const lengthRow = measureFeature(s.inspection!, part, 'length')!;
+    expect(plannedAllowance(lengthRow)).toBe(0.5);
+    expect(measuredAllowance(s.inspection!)).toBeCloseTo(0.5, 1);
+    s.decide('verwendet');
+    expect(s.halfPartCount('distanzbolzen')).toBe(1);
+
+    ok(s.setMode('JOG'));
+    s.door = 'zu';
+    s.loadJob({ id: 's2', program: createTutorialT3Setup2(), materialId: EXAMPLE_MATERIAL_ID, part, setup: 2 });
+    expect(s.clamp).toBeNull();
+    clampBlankByHand(s);
+    expect(s.clamp!.kind).toBe('halbfertig');
+    expect(s.clamp!.knownAllowance).toBeCloseTo(0.5, 1);
+    expect(s.setZeroAuto().ok).toBe(false);
+    ok(s.applyTsm('SCHLICHTER_35', 1500, 'M3'));
+    const truth = trueToolLengths(s.tool!);
+    s.pos = { x: 10 + truth.X, z: s.clamp!.stock.materialFront()! + 0.3 + truth.Z };
+    for (let i = 0; i < 100 && !s.contact; i++) s.handwheel('Z', -1, 0.01);
+    ok(s.setZeroManual(0.5));
+    // wegfahren, bevor das Programm startet
+    for (let i = 0; i < 20; i++) s.handwheel('Z', 1, 1);
+    ok(s.setMode('AUTO'));
+    expect(runAll(s)).toBe('fertig');
+    ok(s.toggleDoor());
+    ok(s.takePart());
+    expect(s.inspection!.trulyBad).toEqual([]);
+    expect(measureFeature(s.inspection!, part, 'length')!.reading).toBeCloseTo(40, 1);
+  }, 60000);
+
+  it('läuft nach der Freigabe als Serie ohne neuen Nullpunkt weiter', () => {
+    const s = session();
+    setUp(s);
+    ok(s.setMode('AUTO'));
+    s.single = 'aus';
+    expect(runAll(s)).toBe('fertig');
+    ok(s.toggleDoor());
+    ok(s.takePart());
+    // vor der Freigabe wird erst entschieden
+    ok(s.clampBlank('stange', 37));
+    ok(s.toggleDoor());
+    expect(s.ncStart().ok).toBe(false);
+    ok(s.toggleDoor());
+    s.decide('verwendet');
+    expect(s.clamp!.remainder).toBe(false);
+    ok(s.clampBlank('stange', 37));
+    ok(s.toggleDoor());
+    expect(s.checklist().every((c) => c.ok)).toBe(true);
+    expect(runAll(s)).toBe('fertig');
+    ok(s.toggleDoor());
+    ok(s.takePart());
+    expect(s.inspection!.trulyBad).toEqual([]);
+    // gleich neu spannen und starten, das letzte Teil wird nebenher gemessen
+    ok(s.clampBlank('stange', 37));
+    ok(s.toggleDoor());
+    ok(s.ncStart());
+    s.update(0.1);
+    expect(s.run!.state).toBe('laeuft');
+    expect(s.decide('verwendet')).toBe(true);
+    expect(s.parts).toHaveLength(2);
+  }, 60000);
+});
+
+describe('Werkstück und Prüfprotokoll', () => {
+  it('trennt das abgestochene Teil von der Stange und dreht es um', () => {
+    const stock = new StockProfile(-20, 40, 12.5, 0, 0.1);
+    stock.sweep({ z: 8, r: 0 }, { z: 8, r: 20 }, { noseRadius: 0, cutting: [{ z: -1.5, r: 0 }, { z: 1.5, r: 0 }, { z: 1.5, r: 3 }, { z: -1.5, r: 3 }], body: [], insert: [], cuttingEdgeLength: 3 });
+    const made = extractPart(stock)!;
+    expect(made.separated).toBe(true);
+    expect(made.stock.materialFront()).toBeCloseTo(0, 6);
+    expect(made.stock.materialBack()).toBeCloseTo(-30.5, 1);
+    expect(turnAround(made.stock).materialFront()).toBeCloseTo(0, 6);
+  });
+
+  it('ordnet Klicks am Teil den Merkmalen zu', () => {
+    const part = findPart('distanzbolzen')!;
+    const inspection = createInspection(1, part, 2, StockProfile.fromOutline(part.outline));
+    expect(featureAt(inspection, -20, 8)).toBe('diameter');
+    expect(featureAt(inspection, -0.5, 9.5)).toBe('chamfer-front');
+    expect(featureAt(inspection, -39.5, 9.5)).toBe('chamfer-back');
+    expect(featureAt(inspection, -0.2, 1)).toBe('length');
+  });
+
+  it('merkt ungeprüfte schlechte Teile als spätere Qualitätsmeldung', () => {
+    const part = findPart('anschlagbolzen')!;
+    const good = createInspection(1, part, 1, new StockProfile(-30, 0, 10, 0));
+    const thick = createInspection(2, part, 1, new StockProfile(-30, 0, 10.2, 0));
+    expect(thick.trulyBad).toEqual(['diameter']);
+    good.decision = 'verwendet';
+    thick.decision = 'verwendet';
+    expect(thick.rows.every((row) => row.reading === null)).toBe(true);
+    const lot = summarizeLot([good, thick]);
+    expect(lot).toMatchObject({ used: 2, scrap: 0, unchecked: 2 });
+    expect(lot.complaints).toEqual([{ nr: 2, dimensionIds: ['diameter'] }]);
+
+    const row = measureFeature(thick, part, 'diameter')!;
+    expect(row.status).toBe('uebermass');
+    expect(suggestedCorrection(row)).toBeCloseTo(-0.4, 6);
+  });
+});

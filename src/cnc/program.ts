@@ -190,7 +190,8 @@ export function createDefaultStechen(
     speed: 900,
     X1: header.XA,
     X2: 0,
-    Z0: Math.max(header.ZB, -30),
+    // Platz für die Schneidenbreite (3 mm) vor den Backen lassen
+    Z0: Math.max(header.ZB + 3, -30),
     B: operation === 'einstechen' ? 3 : 0,
     edges: [
       { mode: 'none', value: 0 },
@@ -334,7 +335,8 @@ function validateStechen(s: StechenStep, index: number, h: ProgramHeader, tools:
     add('fehler', 'X2', `${nr}: X1 muss größer als X2 sein; X2 ist der Ziel-Ø (beim Abstechen bis Mitte 0).`);
   }
   if (s.operation === 'abstechen') {
-    const minZ = s.Z0 - (tool?.cuttingWidth ?? 0) / 2;
+    // die Schneide liegt ganz links von Z0 (Z0 ist die fertige Teilseite)
+    const minZ = s.Z0 - (tool?.cuttingWidth ?? 0);
     if (minZ < h.ZB) add('fehler', 'Z0', `${nr}: Die Schneide reicht bis Z ${fmt(minZ)} hinter die Bearbeitungsgrenze ZB = ${fmt(h.ZB)}.`);
   } else {
     if (s.B <= 0) add('fehler', 'B', `${nr}: Die Einstichbreite B muss größer als 0 sein.`);

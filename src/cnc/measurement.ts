@@ -25,7 +25,10 @@ function measureDimension(stock: StockProfile, dimension: PartDimension): number
   }
   if (dimension.z === undefined) return null;
   const z = dimension.z;
-  const inside = (position: number) => Math.min(stock.zEnd - stock.dz / 2, Math.max(stock.zStart + stock.dz / 2, position));
+  const front = stock.materialFront();
+  const back = stock.materialBack();
+  if (front === null || back === null) return null;
+  const inside = (position: number) => Math.min(front - stock.dz / 2, Math.max(back + stock.dz / 2, position));
   const a = stock.diameterAt(inside(z - 0.5));
   const b = stock.diameterAt(inside(z + 0.5));
   if (a === null || b === null) return null;

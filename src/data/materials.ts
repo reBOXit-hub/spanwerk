@@ -145,6 +145,15 @@ export const MATERIALS: readonly MaterialData[] = [
   },
 ];
 
+/** Farbe der Späne je Werkstoff (Konzept Abschnitt 16); nicht genannte sind stahlfarben. */
+export const CHIP_COLORS: Readonly<Record<string, string>> = {
+  'EN-AW-2007': '#eef3f6',
+  'EN-AW-6082': '#eef3f6',
+  CuZn39Pb3: '#d4a73c',
+  'POM-C': '#f4efe6',
+  Ti6Al4V: '#9a86c8',
+};
+
 export function findMaterial(id: string): MaterialData | undefined {
   return MATERIALS.find((m) => m.id === id);
 }

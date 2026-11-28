@@ -1,0 +1,1347 @@
+import { measuredAllowance, plannedAllowance, suggestedCorrection, summarizeLot, type ProtocolRow } from '../cnc/inspection';
+import { SPARK_LOAD } from '../cnc/programRun';
+import {
+  BAR_REST,
+  HANDWHEEL_STEPS,
+  type Axis,
+  type CommandResult,
+  type MachineMode,
+  type MachineSession,
+  type SpindleDirection,
+} from '../cnc/machineSession';
+import { describeStep } from '../cnc/program';
+import { findTool } from '../cnc/toolTable';
+import { BLANK_LABEL, type BlankKind } from '../cnc/workpiece';
+import { spindleSpeed } from '../cnc/formulas';
+import { formatDecimal, parseDecimal } from '../core/decimal';
+import type { MachineRenderer } from '../scenes/machineRenderer';
+import { el, EMPTY, NO_KEYS, type Softkey } from './dom';
+import { InspectionBench, STATUS_TEXT } from './inspectionBench';
+import { toolIcon } from './toolIcons';
+import { ToolPicker } from './toolWindows';
+
+/**
+ * Bedienpult vor der Maschine (JOG und AUTO) als HTML über dem Canvas.
+ * Liest die MachineSession und schickt ihr Befehle; gerechnet wird nur im Kern.
+ */
+
+export interface MachineUIHost {
+  setSoftkeys(keys: Softkey[], vertical?: Softkey[]): void;
+  renderer(): MachineRenderer | null;
+  /** Mauszeiger über dem Fenster (CSS-Cursor) */
+  setCursor(cursor: string): void;
+  /** zurück zum Programm */
+  leave(): void;
+  /** Statuszeile und Bedientasten neu zeichnen */
+  refresh(): void;
+}
+
+type Panel = 'start' | 'tsm' | 'werkzeug' | 'werkstueck';
+
+const OVERRIDES = [0, 2, 5, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120] as const;
+const TEMPOS = [1, 3, 10] as const;
+const NS = 'http://www.w3.org/2000/svg';
+const num = (v: number, digits = 3) => formatDecimal(v, digits);
+const fixed = (v: number, digits = 3) => {
+  const text = Math.abs(v) < 0.5 * 10 ** -digits ? (0).toFixed(digits) : v.toFixed(digits);
+  return text.replace('.', ',').replace('-', '−');
+};
+
+function clock(minutes: number): string {
+  const total = Math.round(minutes);
+  return `${Math.floor(total / 60)} h ${String(total % 60).padStart(2, '0')} min`;
+}
+
+export class MachineUI {
+  private readonly display = el('div', 'mc-display');
+  private readonly head = el('div', 'mc-head');
+  private readonly posX = el('span', 'mc-big');
+  private readonly posZ = el('span', 'mc-big');
+  private readonly restX = el('span', 'mc-rest');
+  private readonly restZ = el('span', 'mc-rest');
+  private readonly lines = el('div');
+  private readonly sub = el('div', 'mc-sub');
+  private readonly panel = el('div', 'mc-panel');
+  private readonly bubble = el('div', 'mc-bubble');
+  private readonly jogButtons = new Map<string, HTMLButtonElement>();
+  private readonly axisButtons = new Map<Axis, HTMLButtonElement>();
+  private readonly stepButtons = new Map<number, HTMLButtonElement>();
+  private doorButton!: HTMLButtonElement;
+  private estopButton!: HTMLButtonElement;
+  private wheelDial!: SVGGElement;
+  private wheelSvg!: SVGSVGElement;
+  private knobPointer!: SVGGElement;
+  private knobText!: HTMLDivElement;
+  private dialog: HTMLDivElement | null = null;
+  private dialogKind: 'crash' | 'protokoll' | 'rohteil' | null = null;
+  private clampDraft: { kind: BlankKind; length: number } = { kind: 'stange', length: BAR_REST };
+  /** Lineal in der Hand (Softkey Lineal, nur bei offener Tür) */
+  private rulerOn = false;
+  /** zuletzt gewählter Halt, den die Taste 1S wieder einschaltet */
+  private lastSingle: 'satz' | 'schritt' = 'schritt';
+  private bench: InspectionBench | null = null;
+  private panelMode: Panel = 'start';
+  private wheelAxis: Axis = 'Z';
+  private wheelStep = 0.01;
+  private wheelAngle = 0;
+  private rapid = false;
+  private message: { text: string; tone: string; until: number } | null = null;
+  private lastSlow = 0;
+  private slowKey = '';
+  private manualValue = '0,5';
+  private tsmDraft: { tool: string; rpm: string; dir: SpindleDirection } = { tool: '', rpm: '', dir: 'M3' };
+  /** Werkzeugauswahl wie in den Zyklen (über T, S, M geöffnet) */
+  private picker: ToolPicker | null = null;
+  private readonly heldKeys = new Set<string>();
+
+  constructor(
+    private readonly root: HTMLElement,
+    private readonly anchor: HTMLElement,
+    private readonly session: MachineSession,
+    private readonly host: MachineUIHost,
+  ) {
+    const pos = el('div', 'mc-pos');
+    pos.append(el('span', undefined, 'X'), this.posX, this.restX, el('span', undefined, 'Z'), this.posZ, this.restZ);
+    this.display.append(this.head, pos, this.lines, this.sub);
+    this.buildPanel();
+    this.bubble.hidden = true;
+    window.addEventListener('blur', this.releaseJog);
+  }
+
+  destroy(): void {
+    window.removeEventListener('blur', this.releaseJog);
+    this.hide();
+  }
+
+  show(mode: MachineMode): void {
+    const result = this.session.setMode(mode);
+    if (!result.ok) this.tell(result.message, 'warnung');
+    this.closePicker();
+    this.panelMode = 'start';
+    this.session.endToolMeasure();
+    if (!this.display.isConnected) {
+      this.root.classList.add('dt-machine-mode');
+      for (const element of [this.display, this.panel, this.bubble]) this.root.insertBefore(element, this.anchor);
+    }
+    this.slowKey = '';
+    this.render();
+  }
+
+  hide(): void {
+    this.releaseJog();
+    this.session.endToolMeasure();
+    this.closePicker();
+    this.closeDialog();
+    this.closeBench();
+    this.dropRuler();
+    this.host.setCursor('default');
+    this.root.classList.remove('dt-machine-mode');
+    for (const element of [this.display, this.panel, this.bubble]) element.remove();
+  }
+
+  private readonly releaseJog = (): void => {
+    this.session.jogKey = null;
+    this.heldKeys.clear();
+    for (const button of this.jogButtons.values()) button.classList.remove('held');
+  };
+
+  private tell(text: string | undefined, tone: 'info' | 'gut' | 'warnung' = 'info', ms = 6000 + (text?.length ?? 0) * 45): void {
+    if (!text) return;
+    this.message = { text, tone, until: performance.now() + ms };
+  }
+
+  private act(result: CommandResult): boolean {
+    this.tell(result.message, result.ok ? 'info' : 'warnung');
+    this.slowKey = '';
+    this.render();
+    return result.ok;
+  }
+
+  // ------------------------------------------------------------ Maschinensteuertafel
+
+  private button(label: string, x: number, y: number, w: number, h: number, action: (() => void) | null, cls = ''): HTMLButtonElement {
+    const b = el('button', cls, label);
+    b.type = 'button';
+    b.tabIndex = -1;
+    b.style.left = `${x}px`;
+    b.style.top = `${y}px`;
+    b.style.width = `${w}px`;
+    b.style.height = `${h}px`;
+    if (action) b.addEventListener('click', action);
+    this.panel.append(b);
+    return b;
+  }
+
+  private caption(text: string, x: number, y: number, w: number): HTMLDivElement {
+    const c = el('div', 'mc-cap', text);
+    c.style.left = `${x}px`;
+    c.style.top = `${y}px`;
+    c.style.width = `${w}px`;
+    this.panel.append(c);
+    return c;
+  }
+
+  private buildPanel(): void {
+    // Achskreuz
+    const jog = (label: string, axis: Axis, dir: 1 | -1, x: number, y: number) => {
+      const b = this.button(label, x, y, 28, 24, null);
+      b.addEventListener('pointerdown', (event) => {
+        event.preventDefault();
+        b.setPointerCapture(event.pointerId);
+        this.startJog(axis, dir, event.shiftKey);
+        b.classList.add('held');
+      });
+      for (const type of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) b.addEventListener(type, this.releaseJog);
+      this.jogButtons.set(label, b);
+    };
+    jog('+X', 'X', 1, 35, 4);
+    jog('−Z', 'Z', -1, 5, 30);
+    jog('+Z', 'Z', 1, 65, 30);
+    jog('−X', 'X', -1, 35, 56);
+    this.button('Rev.\n◂', 5, 56, 28, 24, () => this.act(this.session.swivelTurret(-1)));
+    this.button('Rev.\n▸', 65, 56, 28, 24, () => this.act(this.session.swivelTurret(1)));
+    const rapid = this.button('Eil-\ngang', 35, 30, 28, 24, () => {
+      this.rapid = !this.rapid;
+      rapid.classList.toggle('on', this.rapid);
+    });
+    this.jogButtons.set('rapid', rapid);
+    this.caption('Achsen · Revolver', 5, 83, 88);
+
+    // Handrad
+    const wheel = document.createElementNS(NS, 'svg');
+    wheel.setAttribute('viewBox', '0 0 76 76');
+    wheel.setAttribute('class', 'mc-wheel');
+    Object.assign(wheel.style, { left: '100px', top: '4px', width: '76px', height: '76px' });
+    wheel.innerHTML =
+      '<circle cx="38" cy="38" r="36" fill="#14110f"/><circle cx="38" cy="38" r="33" fill="#3d454c" stroke="#bdb7ae"/>' +
+      '<g class="dial">' +
+      Array.from({ length: 24 }, (_, i) => `<rect x="37.4" y="6" width="1.2" height="${i % 6 === 0 ? 7 : 4}" fill="#f4efe6" transform="rotate(${i * 15} 38 38)"/>`).join('') +
+      '<circle cx="38" cy="17" r="6" fill="#f2c230" stroke="#14110f"/></g><circle cx="38" cy="38" r="9" fill="#8a8580" stroke="#14110f"/>';
+    this.wheelDial = wheel.querySelector('.dial')!;
+    this.wheelSvg = wheel;
+    let last: number | null = null;
+    let rest = 0;
+    const angleOf = (event: PointerEvent) => {
+      const r = wheel.getBoundingClientRect();
+      return (Math.atan2(event.clientY - r.top - r.height / 2, event.clientX - r.left - r.width / 2) * 180) / Math.PI;
+    };
+    wheel.addEventListener('pointerdown', (event) => {
+      wheel.setPointerCapture(event.pointerId);
+      last = angleOf(event);
+      rest = 0;
+    });
+    wheel.addEventListener('pointermove', (event) => {
+      if (last === null) return;
+      const now = angleOf(event);
+      let d = now - last;
+      if (d > 180) d -= 360;
+      if (d < -180) d += 360;
+      last = now;
+      // eine Raste alle 7,5°
+      rest += d / 7.5;
+      const clicks = Math.trunc(rest);
+      if (clicks !== 0) {
+        rest -= clicks;
+        this.turnWheel(clicks);
+      }
+    });
+    const end = () => {
+      last = null;
+    };
+    wheel.addEventListener('pointerup', end);
+    wheel.addEventListener('pointercancel', end);
+    this.panel.append(wheel);
+    this.panel.addEventListener(
+      'wheel',
+      (event) => {
+        event.preventDefault();
+        const target = event.target as Element;
+        if (target.closest('.mc-knob')) this.turnKnob(event.deltaY < 0 ? 1 : -1);
+        else this.turnWheel(event.deltaY < 0 ? 1 : -1);
+      },
+      { passive: false },
+    );
+    this.caption('Handrad (Mausrad)', 92, 83, 92);
+
+    this.caption('Achse', 184, 4, 60);
+    for (const [i, axis] of (['X', 'Z'] as const).entries()) {
+      this.axisButtons.set(axis, this.button(axis, 184 + i * 31, 14, 29, 18, () => {
+        this.wheelAxis = axis;
+        this.markWheel();
+      }));
+    }
+    this.caption('Schritt mm', 184, 38, 60);
+    HANDWHEEL_STEPS.forEach((step, i) => {
+      this.stepButtons.set(step, this.button(num(step), 184 + (i % 2) * 31, 48 + Math.floor(i / 2) * 18, 29, 16, () => {
+        this.wheelStep = step;
+        this.markWheel();
+      }));
+    });
+    this.markWheel();
+
+    // Vorschubregler
+    const knob = document.createElementNS(NS, 'svg');
+    knob.setAttribute('viewBox', '0 0 76 70');
+    knob.setAttribute('class', 'mc-knob');
+    Object.assign(knob.style, { left: '254px', top: '4px', width: '76px', height: '70px' });
+    const ticks = OVERRIDES.filter((v) => v % 20 === 0)
+      .map((v) => {
+        const a = ((this.knobAngle(v) - 90) * Math.PI) / 180;
+        const x = 38 + Math.cos(a) * 31;
+        const y = 38 + Math.sin(a) * 31;
+        return `<text x="${x.toFixed(1)}" y="${(y + 2.5).toFixed(1)}" text-anchor="middle" font-family="monospace" font-size="8" fill="#f4efe6">${v}</text>`;
+      })
+      .join('');
+    knob.innerHTML =
+      `${ticks}<circle cx="38" cy="38" r="21" fill="#14110f"/><circle cx="38" cy="38" r="19" fill="#bdb7ae"/>` +
+      '<g class="pointer"><rect x="36.5" y="19" width="3" height="15" fill="#e0503c"/></g><circle cx="38" cy="38" r="6" fill="#5c6670"/>';
+    this.knobPointer = knob.querySelector('.pointer')!;
+    let dragging = false;
+    const toAngle = (event: PointerEvent) => {
+      const r = knob.getBoundingClientRect();
+      const s = r.width / 76;
+      let a = (Math.atan2(event.clientY - r.top - 38 * s, event.clientX - r.left - 38 * s) * 180) / Math.PI + 90;
+      if (a > 180) a -= 360;
+      return a;
+    };
+    const setByAngle = (event: PointerEvent) => {
+      const a = toAngle(event);
+      let best: number = OVERRIDES[0];
+      for (const v of OVERRIDES) if (Math.abs(this.knobAngle(v) - a) < Math.abs(this.knobAngle(best) - a)) best = v;
+      this.setOverride(best);
+    };
+    knob.addEventListener('pointerdown', (event) => {
+      dragging = true;
+      knob.setPointerCapture(event.pointerId);
+      setByAngle(event);
+    });
+    knob.addEventListener('pointermove', (event) => {
+      if (dragging) setByAngle(event);
+    });
+    for (const type of ['pointerup', 'pointercancel'] as const) {
+      knob.addEventListener(type, () => {
+        dragging = false;
+      });
+    }
+    this.panel.append(knob);
+    this.knobText = this.caption('', 248, 83, 88);
+    this.setOverride(Math.round(this.session.override * 100));
+
+    // Tür und Reset (Reset schaltet auch die Spindel aus)
+    this.doorButton = this.button('Tür', 344, 6, 46, 38, () => this.toggleDoor());
+    this.button('Reset', 344, 48, 46, 38, () => this.act(this.session.reset()));
+
+    this.button('NC-\nStart', 400, 6, 52, 80, () => this.ncStart(), 'mc-start');
+    this.button('NC-\nStopp', 456, 6, 52, 80, () => this.ncStop(), 'mc-stop');
+    this.estopButton = this.button('NOT-\nAUS', 518, 18, 56, 56, () => {
+      this.session.emergencyStop();
+      this.tell('Not-Aus! Alles steht. Reset löst ihn wieder.', 'warnung');
+      this.render();
+    }, 'mc-estop');
+  }
+
+  private knobAngle(value: number): number {
+    return -140 + (value / 120) * 280;
+  }
+
+  private setOverride(percent: number): void {
+    this.session.override = percent / 100;
+    this.knobPointer.setAttribute('transform', `rotate(${this.knobAngle(percent)} 38 38)`);
+    this.knobText.textContent = `Vorschub ${percent} %`;
+  }
+
+  private turnKnob(dir: 1 | -1): void {
+    const now = Math.round(this.session.override * 100);
+    const index = OVERRIDES.findIndex((v) => v === now);
+    this.setOverride(OVERRIDES[Math.min(OVERRIDES.length - 1, Math.max(0, index + dir))]!);
+  }
+
+  private markWheel(): void {
+    for (const [axis, b] of this.axisButtons) b.classList.toggle('on', axis === this.wheelAxis);
+    for (const [step, b] of this.stepButtons) b.classList.toggle('on', step === this.wheelStep);
+  }
+
+  private turnWheel(clicks: number): void {
+    if (this.session.mode !== 'JOG') {
+      this.tell('Das Handrad geht nur in JOG.', 'warnung');
+      return;
+    }
+    this.wheelAngle += clicks * 7.5;
+    this.wheelDial.setAttribute('transform', `rotate(${this.wheelAngle} 38 38)`);
+    this.session.handwheel(this.wheelAxis, clicks, this.wheelStep);
+  }
+
+  private startJog(axis: Axis, dir: 1 | -1, shift: boolean): void {
+    if (this.session.mode !== 'JOG') {
+      this.tell('Die Achstasten gehen nur in JOG.', 'warnung');
+      return;
+    }
+    if (this.session.emergency) {
+      this.tell('Not-Aus ist gedrückt. Löse ihn mit Reset.', 'warnung');
+      return;
+    }
+    this.session.jogKey = { axis, dir, rapid: this.rapid || shift };
+  }
+
+  private ncStart(): void {
+    if (this.session.mode === 'JOG') {
+      if (this.panelMode === 'tsm') this.acceptTsm();
+      else this.tell('Programme starten in AUTO.', 'warnung');
+      return;
+    }
+    this.message = null;
+    this.act(this.session.ncStart());
+  }
+
+  private toggleDoor(): void {
+    const result = this.session.toggleDoor();
+    this.dropRuler();
+    if (this.dialogKind === 'rohteil') this.closeDialog();
+    if (result.ok) this.message = null;
+    this.act(result);
+    this.host.setCursor('default');
+  }
+
+  private ncStop(): void {
+    this.session.ncStop();
+    this.slowKey = '';
+    this.render();
+  }
+
+  // ------------------------------------------------------------ Laufende Anzeige
+
+  /** Jede Bildfolge: Werte und Meldungen nachführen. */
+  update(): void {
+    const s = this.session;
+    for (const event of s.events.splice(0)) {
+      if (event.type === 'meldung') this.tell(event.text, event.tone);
+      if (event.type === 'kontakt') this.tell('Kontakt! Die Schneide kratzt am Werkstück. Z jetzt nicht mehr bewegen.', 'gut', 2500);
+      if (event.type === 'crash') this.releaseJog();
+      this.slowKey = '';
+    }
+    const p = s.displayPosition();
+    this.posX.textContent = fixed(p.X);
+    this.posZ.textContent = fixed(p.Z);
+    const run = s.mode === 'AUTO' && s.busy ? s.run : null;
+    const rest = run?.distanceToGo;
+    this.restX.textContent = rest ? `→ ${fixed(rest.X, 2)}` : 'mm Ø';
+    this.restZ.textContent = rest ? `→ ${fixed(rest.Z, 2)}` : 'mm';
+    this.restX.classList.toggle('on', !!rest);
+    this.restZ.classList.toggle('on', !!rest);
+
+    const now = performance.now();
+    if (now - this.lastSlow > 120) {
+      this.lastSlow = now;
+      this.renderLines();
+      this.renderBubble(now);
+      this.renderLamps();
+      if (s.crash && this.dialogKind !== 'crash') this.showCrash();
+      const key = this.stateKey();
+      if (key !== this.slowKey && !this.picker) {
+        this.slowKey = key;
+        this.renderSub();
+        this.renderSoftkeys();
+        this.host.refresh();
+      }
+    }
+  }
+
+  /** Ändert sich dieser Text, wird der untere Bildschirmteil neu aufgebaut. */
+  private stateKey(): string {
+    const s = this.session;
+    const run = s.run;
+    return [
+      s.mode, this.panelMode, s.toolId, s.spindle.on, s.door, s.clamp?.id, s.clamp?.touched, s.clamp?.finished, s.probeOut,
+      s.probeTouched.X, s.probeTouched.Z, s.zero?.clampId, s.zero?.source, run?.state, run?.halt, run?.stepIndex, run?.toolId, s.released,
+      s.fallen !== null, s.clamp?.remainder, s.ruler.X, s.ruler.Z, this.rulerOn, run?.overloads.size, s.inspection?.nr, s.parts.length, s.emergency, s.single, s.tempo, !!s.crash, !!this.bench, s.contact !== null, s.contact ? s.scratchDepth.toFixed(2) : '',
+    ].join('|');
+  }
+
+  private render(): void {
+    this.slowKey = this.stateKey();
+    this.renderLines();
+    this.renderSub();
+    this.renderSoftkeys();
+    this.renderBubble(performance.now());
+    this.renderLamps();
+    this.host.refresh();
+  }
+
+  private renderLamps(): void {
+    const s = this.session;
+    this.doorButton.textContent = s.door === 'offen' ? 'Tür zu' : 'Tür auf';
+    this.doorButton.classList.toggle('on', s.door === 'offen');
+    this.estopButton.classList.toggle('on', s.emergency);
+    this.wheelSvg.classList.toggle('off', s.mode !== 'JOG');
+  }
+
+  private renderLines(): void {
+    const s = this.session;
+    const run = s.run;
+    const header = s.job?.program.header;
+    const stateText = s.crash
+      ? 'CRASH'
+      : s.emergency
+        ? 'NOT-AUS'
+        : s.mode === 'JOG'
+          ? header?.workOffset ?? ''
+          : run
+            ? { bereit: 'bereit', laeuft: 'läuft', halt: run.halt === 'pruefpunkt' ? 'Prüfpunkt' : 'Halt', stopp: 'Stopp', fertig: 'fertig', crash: 'CRASH' }[run.state]
+            : 'bereit';
+    this.head.replaceChildren(el('span', undefined, `${s.mode}${s.mode === 'AUTO' && s.single !== 'aus' ? ' · 1S' : ''}`), el('span', undefined, stateText));
+    const line = (label: string, value: string, hot = false) => {
+      const row = el('div', 'mc-line');
+      row.append(el('span', undefined, label), el('b', hot ? 'hot' : undefined, value));
+      return row;
+    };
+    const rows = [
+      line('T', s.toolId ?? '–'),
+      line('S', s.spindle.on ? `${Math.round(s.spindle.rpm)} 1/min  ${s.spindle.dir}` : 'Spindel steht'),
+    ];
+    const cut = s.cut;
+    if (cut && cut.load > SPARK_LOAD) rows.push(line(`${Math.round(cut.load * 100)} %`, cut.detail, true));
+    else if (cut && s.mode === 'AUTO') rows.push(line(`vc ${Math.round(cut.vc)}  ap ${num(cut.ap, 1)}  Pc ${num(cut.power, 1)}`, `${Math.round(cut.load * 100)} %`));
+    else if (s.mode === 'AUTO') rows.push(line('Auslastung', '–'));
+    else rows.push(line('Handrad', `${this.wheelAxis}  ${num(this.wheelStep)} mm`));
+    this.lines.replaceChildren(...rows);
+  }
+
+  private renderBubble(now: number): void {
+    if (this.message && now > this.message.until) this.message = null;
+    const text = this.message?.text ?? this.hint();
+    const tone = this.message?.tone ?? '';
+    this.bubble.hidden = !text || !!this.bench;
+    this.bubble.className = `mc-bubble ${tone}${this.session.door === 'offen' ? ' top' : ''}`;
+    this.bubble.replaceChildren(el('b', undefined, 'Heinz:'), el('span', undefined, text));
+  }
+
+  /** Was als Nächstes dran ist (Meister Heinz) */
+  private hint(): string {
+    const s = this.session;
+    if (s.crash || !s.job) return '';
+    if (s.emergency) return 'Not-Aus ist gedrückt. Reset löst ihn.';
+    const missing = s.job.program.steps.map((step) => step.tool).find((id) => !findTool(s.toolTable, id)?.measured);
+    const zeroOk = s.clamp !== null && s.zero?.clampId === s.clamp.id;
+    const load = 'Öffne die Tür und klick aufs Futter, um ein Rohteil zu spannen.';
+    if (this.rulerOn && s.canUseRuler) return 'Halt das Lineal oben auf das Teil (X) und rechts an die Planfläche (Z). Vergleich mit dem Wert der Steuerung.';
+    if (s.fallen && s.door === 'offen') return 'Das Teil liegt in den Spänen. Greif es mit der Hand.';
+    if (s.mode === 'JOG') {
+      if (this.panelMode === 'werkzeug') {
+        if (!s.probeTouched.X && !s.probeTouched.Z) return 'Fahr über den Taster und langsam in −X auf seine rote Oberseite. Danach neben ihn und in −Z auf die rechte Seite.';
+        if (!s.probeTouched.Z) return 'X sitzt. Hebe mit +X ab, fahr mit +Z rechts neben den Taster, tauche mit −X ein und taste in −Z an.';
+        if (!s.probeTouched.X) return 'Z sitzt. Fahr jetzt über den Taster und taste in −X an.';
+        return 'Vermessen! Fahr weg. „Rev. ▸“ holt gleich das nächste Werkzeug, „Fertig“ klappt den Taster ein.';
+      }
+      if (this.panelMode === 'werkstueck') {
+        if (s.autoZeroPossible) return 'Von der Stange reicht „Auto“: Backenkante plus Bearbeitungsmaß. Von Hand geht es auch.';
+        if (s.scratchDepth > 0.1) return `Du hast schon ${fixed(s.scratchDepth, 2)} mm weggenommen. Zieh das vom Aufmaß ab, sonst wird das Teil zu kurz.`;
+        return s.contact ? 'Angekratzt! Trag ein, wie viel Aufmaß hier noch steht, und setze den Nullpunkt.' : 'Spindel an, mit dem Handrad in −Z langsam an die Planfläche, bis Späne fliegen. Dann das Aufmaß eintragen.';
+      }
+      if (this.panelMode === 'tsm') return 'T antippen und Werkzeug wählen, dann „Übernehmen“. Mit S läuft die Spindel los, ohne S wird nur gewechselt. Reset schaltet sie aus.';
+      if (!s.clamp || s.clamp.remainder) return load;
+      if (missing && s.toolId !== missing) return `${missing} ist noch nicht vermessen. Schwenk es mit „Rev.“ oder „T, S, M“ in Arbeitsstellung.`;
+      if (missing) return `Drück „Werkzeug vermessen“, dann klappt der Messtaster für ${missing} aus.`;
+      if (!zeroOk) return 'Alle Werkzeuge sind vermessen. Jetzt „Werkstück vermessen“.';
+      return 'Alles eingerichtet! Drück AUTO und fahr das Programm ein.';
+    }
+    const run = s.run;
+    if (run?.state === 'halt' && run.halt === 'pruefpunkt') return 'Prüfpunkt. Sieht der Abstand richtig aus? Zum Nachmessen: NC-Stopp, Tür auf, Lineal. Sonst weiter mit NC-Start.';
+    if (run?.state === 'halt') return 'Satz fertig. Alles gut? Dann weiter mit NC-Start.';
+    if (run?.state === 'stopp') return s.door === 'offen' ? 'Nimm das Lineal und miss nach. Danach Tür zu und NC-Start, oder Reset, wenn etwas nicht stimmt.' : 'Angehalten. Tür auf zum Messen, NC-Start fährt weiter, Reset bricht ab.';
+    if (run?.state === 'laeuft') return '';
+    if (s.fallen) return 'Das Teil ist in die Späne gefallen. Öffne die Tür und nimm es heraus.';
+    if (!s.clamp || s.clamp.remainder) return s.barInSpindle && s.door === 'offen' ? 'Klick aufs Futter und zieh das Material heraus.' : load;
+    if (s.inspection && !s.released) return 'Miss jetzt das erste Teil: Taste „Messplatz“.';
+    if (s.clamp.finished) return s.door === 'offen' ? 'Klick das Teil im Futter an und nimm es heraus.' : 'Teil ist fertig. Tür auf und herausnehmen.';
+    if (s.released) return s.inspection ? 'NC-Start startet das nächste Teil. Das letzte kannst du nebenher messen.' : 'Das Programm ist freigegeben. NC-Start startet das nächste Teil.';
+    return 'Einfahren: Einzelsatz (1S) an, Vorschub herunterdrehen, dann NC-Start.';
+  }
+
+  // ------------------------------------------------------------ Unterer Bildschirmteil
+
+  private renderSub(): void {
+    const s = this.session;
+    // Am Messplatz braucht das Protokoll den ganzen Bildschirm
+    this.display.classList.toggle('bench', this.bench !== null);
+    if (this.bench && s.inspection) {
+      this.renderProtocol();
+      return;
+    }
+    if (s.mode === 'AUTO') {
+      this.renderAuto();
+      return;
+    }
+    switch (this.panelMode) {
+      case 'tsm':
+        this.renderTsm();
+        break;
+      case 'werkzeug':
+        this.renderToolMeasure();
+        break;
+      case 'werkstueck':
+        this.renderWorkMeasure();
+        break;
+      default:
+        this.renderChecklist();
+    }
+  }
+
+  private checklistNodes(): HTMLElement[] {
+    return this.session.checklist().map((item) => el('div', item.ok ? 'mc-ok' : 'mc-bad', `${item.ok ? '✔' : '✖'} ${item.text}`));
+  }
+
+  private renderChecklist(): void {
+    const s = this.session;
+    const program = s.job?.program;
+    this.sub.replaceChildren(
+      el('div', 'mc-title', 'Einrichten'),
+      ...this.checklistNodes(),
+      ...(program ? [el('div', 'mc-dim', `Ausspannlänge laut Programm: ${num(s.requiredProtrusion, 1)} mm`)] : []),
+    );
+  }
+
+  private renderTsm(): void {
+    const s = this.session;
+    const form = el('div', 'mc-form');
+    const toolButton = el('button', 'dt-input dt-tool-button');
+    toolButton.type = 'button';
+    toolButton.title = 'Werkzeug auswählen';
+    const tool = findTool(s.toolTable, this.tsmDraft.tool);
+    if (tool) toolButton.append(toolIcon(tool));
+    toolButton.append(el('span', undefined, this.tsmDraft.tool || '—'), el('span', 'dt-tool-button-arrow', '▸'));
+    toolButton.addEventListener('click', () => this.openPicker());
+    const rpm = el('input', 'dt-input');
+    rpm.value = this.tsmDraft.rpm;
+    rpm.inputMode = 'numeric';
+    rpm.placeholder = 'leer = nicht starten';
+    rpm.addEventListener('input', () => {
+      this.tsmDraft.rpm = rpm.value;
+    });
+    const m = el('button', 'dt-edge-toggle', this.tsmDraft.dir === 'M3' ? 'M3 rechts' : 'M4 links');
+    m.type = 'button';
+    m.append(el('span', 'dt-edge-swap', '⇄'));
+    m.addEventListener('click', () => {
+      this.tsmDraft.dir = this.tsmDraft.dir === 'M3' ? 'M4' : 'M3';
+      this.renderSub();
+    });
+    form.append(el('span', 'mc-dim', 'T Werkzeug'), toolButton, el('span', 'mc-dim', 'S 1/min'), rpm, el('span', 'mc-dim', 'M'), m);
+    const d = s.job?.program.header.XA ?? 0;
+    const vc = s.material ? (s.material.vcCarbide[0] + s.material.vcCarbide[1]) / 2 : 0;
+    const n = d > 0 ? Math.min(s.machine.maxRpm, Math.round(spindleSpeed(vc, d) / 50) * 50) : 0;
+    const info = el('div', 'mc-dim', n > 0 ? `Richtwert für ${s.material?.name} bei Ø ${num(d, 1)}: vc ${Math.round(vc)} → n ≈ ${n} 1/min` : '');
+    this.sub.replaceChildren(el('div', 'mc-title', 'T, S, M'), form, info);
+  }
+
+  private openTsm(): void {
+    const s = this.session;
+    const wanted = s.job?.program.steps.map((step) => step.tool).find((id) => !findTool(s.toolTable, id)?.measured);
+    this.tsmDraft = {
+      tool: wanted && s.toolTable.slots.includes(wanted) ? wanted : s.toolId ?? s.toolTable.slots.find((id) => id !== null) ?? '',
+      rpm: s.spindle.on ? String(Math.round(s.spindle.rpm)) : '',
+      dir: s.spindle.dir,
+    };
+    this.openPanel('tsm');
+  }
+
+  /** Werkzeugauswahl als Fenster, wie beim Werkzeug in den Zyklen */
+  private openPicker(): void {
+    this.closePicker();
+    this.releaseJog();
+    const done = () => {
+      this.closePicker();
+      this.render();
+    };
+    this.picker = new ToolPicker(
+      { setSoftkeys: (keys, vertical) => this.host.setSoftkeys(keys, vertical) },
+      {
+        table: this.session.toolTable,
+        current: this.tsmDraft.tool,
+        allowedKinds: ['drehen-aussen', 'abstecher', 'bohrer'],
+        cycleName: 'T, S, M',
+        note: 'Wählbar sind alle Werkzeuge im Revolver. Enter übernimmt, Esc bricht ab.',
+        onPick: (id) => {
+          this.tsmDraft.tool = id;
+          done();
+        },
+        onCancel: done,
+      },
+    );
+    this.root.insertBefore(this.picker.element, this.anchor);
+  }
+
+  /** Offene Werkzeugauswahl schließen (auch wenn die Ansicht gewechselt wird). */
+  closePicker(): void {
+    this.picker?.element.remove();
+    this.picker = null;
+  }
+
+  private acceptTsm(): void {
+    const text = this.tsmDraft.rpm.trim();
+    const rpm = text === '' ? null : (parseDecimal(text) ?? Number.NaN);
+    const ok = this.session.applyTsm(this.tsmDraft.tool || null, rpm, this.tsmDraft.dir);
+    if (ok.ok) this.panelMode = 'start';
+    this.act(ok);
+  }
+
+  private renderToolMeasure(): void {
+    const s = this.session;
+    const tool = s.tool;
+    const row = (axis: Axis, length: number) => {
+      const done = s.probeTouched[axis];
+      return el('div', done ? 'mc-ok' : undefined, `${done ? '✔' : '○'} Länge ${axis}   ${fixed(length)} mm`);
+    };
+    this.sub.replaceChildren(
+      el('div', 'mc-title', 'Werkzeug vermessen'),
+      ...(tool
+        ? [
+            el('div', 'mc-dim', `${tool.id}${tool.kind === 'abstecher' ? ` · Breite ${num(tool.cuttingWidth)} mm` : ` · rε ${num(tool.noseRadius)} mm`}`),
+            row('X', tool.lengthX),
+            row('Z', tool.lengthZ),
+            el('div', 'mc-dim', 'Beim Antasten hält die Achse von selbst. Nie mit Eilgang!'),
+          ]
+        : []),
+    );
+  }
+
+  private renderWorkMeasure(): void {
+    const s = this.session;
+    const header = s.job?.program.header;
+    const name = header?.workOffset ?? 'G54';
+    const zeroOk = s.clamp !== null && s.zero?.clampId === s.clamp.id;
+    const form = el('div', 'mc-form');
+    const input = el('input', 'dt-input');
+    input.value = this.manualValue;
+    input.addEventListener('input', () => {
+      this.manualValue = input.value;
+    });
+    form.append(el('span', 'mc-dim', 'Z hier ='), input);
+    this.sub.replaceChildren(
+      el('div', 'mc-title', `Werkstück vermessen · ${name}`),
+      el('div', undefined, s.clamp ? BLANK_LABEL[s.clamp.kind] : 'Futter leer'),
+      el('div', zeroOk ? 'mc-ok' : 'mc-bad', `${zeroOk ? '✔' : '✖'} Z ${fixed(s.workOffsets[name].Z)}${zeroOk ? ` (${s.zero?.source})` : ' (alt)'}`),
+      el('div', 'mc-dim', s.autoZeroPossible ? `Auto: Backen + Bearbeitungsmaß ${num(Math.abs(header?.ZB ?? 0))} mm` : this.allowanceText()),
+      el('div', 'mc-title', 'Manuell (Z ankratzen)'),
+      form,
+      el('div', s.contact ? 'mc-ok' : 'mc-dim', s.contact ? `● angekratzt, ${fixed(s.scratchDepth, 2)} mm tief` : '○ noch kein Kontakt'),
+    );
+  }
+
+  /** Was über das Aufmaß der zweiten Seite bekannt ist */
+  private allowanceText(): string {
+    const s = this.session;
+    const known = s.clamp?.knownAllowance ?? null;
+    if (known !== null) return `Aufmaß an Seite 1 gemessen: ${fixed(known, 2)} mm`;
+    if (s.clamp?.kind === 'halbfertig') return `Aufmaß laut Programm (ZA): ${num(s.job?.program.header.ZA ?? 0)} mm`;
+    return 'Auto nicht möglich: Aufmaß unbekannt';
+  }
+
+  private renderAuto(): void {
+    const s = this.session;
+    const run = s.run;
+    const program = s.job?.program;
+    const nodes: HTMLElement[] = [];
+    const current = run && s.busy ? run.stepIndex : -1;
+    const steps = el('div', 'mc-steps');
+    program?.steps.forEach((step, i) => {
+      const done = run ? run.state === 'fertig' || (current >= 0 && i < current) : false;
+      const over = run?.overloads.has(i) ?? false;
+      steps.append(el('div', `mc-step${i === current ? ' on' : done ? ' done' : ''}${over ? ' over' : ''}`, `${over ? '! ' : ''}N${i + 1} ${describeStep(step).replace('Abspanen ', '')} · ${step.tool}`));
+    });
+    nodes.push(el('div', 'mc-title', program?.name ?? ''), steps);
+    const checking = run && run.halt === 'pruefpunkt' && (run.state === 'halt' || run.state === 'stopp');
+    if (checking) {
+      const gap = s.gapCheck();
+      if (gap) {
+        const box = el('div', 'mc-gap');
+        const measured = (axis: Axis) => {
+          const value = s.ruler[axis];
+          if (value === null) return el('span', 'mc-dim', '–');
+          return el('span', Math.abs(value - gap.soll[axis]) > 0.75 ? 'mc-off' : 'mc-ok', fixed(value, 1));
+        };
+        box.append(
+          el('span', undefined, 'Abstand'), el('span', undefined, 'X'), el('span', undefined, 'Z'),
+          el('span', undefined, 'Steuerung'), el('span', undefined, fixed(gap.soll.X, 1)), el('span', undefined, fixed(gap.soll.Z, 1)),
+          el('span', undefined, 'Lineal'), measured('X'), measured('Z'),
+        );
+        nodes.push(box);
+      }
+    } else if (!s.busy && !s.clamp?.finished) {
+      nodes.push(...this.checklistNodes().filter((n) => n.classList.contains('mc-bad')));
+    }
+    // Überlastete Zyklen: welcher Zyklus, welches Werkzeug, welcher Wert
+    for (const o of [...(run?.overloads.values() ?? [])].slice(0, 3)) {
+      nodes.push(el('div', 'mc-bad', `! N${o.stepIndex + 1} ${o.toolId}: ${o.reason}, ${o.detail}`));
+    }
+    const lot = summarizeLot(s.parts);
+    if (lot.used + lot.scrap > 0) {
+      nodes.push(el('div', 'mc-dim', `Teile: ${lot.used} verwendet, ${lot.scrap} Ausschuss${lot.unchecked > 0 ? `, ${lot.unchecked} nicht ganz geprüft` : ''}`));
+    }
+    nodes.push(el('div', s.released ? 'mc-ok' : 'mc-dim', s.released ? '✔ Programm freigegeben' : 'noch nicht eingefahren'));
+    this.sub.replaceChildren(...nodes);
+  }
+
+  // ------------------------------------------------------------ Softkeys
+
+  private openPanel(panel: Panel): void {
+    this.panelMode = panel;
+    this.render();
+  }
+
+  private backToStart(): void {
+    this.session.endToolMeasure();
+    this.openPanel('start');
+  }
+
+  private zoomKey(): Softkey {
+    const renderer = this.host.renderer();
+    const zoom = renderer?.zoom ?? 'auto';
+    return {
+      label: `Ansicht\n${zoom}`,
+      action: () => {
+        if (renderer) renderer.zoom = zoom === 'auto' ? 'nah' : zoom === 'nah' ? 'weit' : 'auto';
+        this.renderSoftkeys();
+      },
+    };
+  }
+
+  private renderSoftkeys(): void {
+    // solange das Werkzeugfenster offen ist, gehören die Softkeys ihm
+    if (this.picker) return;
+    const s = this.session;
+    if (this.bench) {
+      this.host.setSoftkeys([
+        { label: 'Teil\nverwenden', action: () => this.decide('verwendet') },
+        { label: 'Aus-\nschuss', action: () => this.decide('ausschuss') },
+        EMPTY,
+        EMPTY,
+        EMPTY,
+        { label: 'Zur\nMaschine', action: () => this.leaveBench() },
+        { label: 'Rüst-\nprotokoll', action: () => this.toggleLedger() },
+        EMPTY,
+      ], NO_KEYS);
+      return;
+    }
+    const common: Softkey[] = [
+      this.zoomKey(),
+      { label: 'Lineal', active: this.rulerOn, action: () => this.toggleRuler(), disabled: !s.canUseRuler && !this.rulerOn },
+      { label: s.inspection ? 'Messplatz\n(1 Teil)' : 'Messplatz', action: () => this.openBench(), disabled: !s.inspection },
+      { label: 'Rüst-\nprotokoll', action: () => this.toggleLedger(), active: this.dialogKind === 'protokoll' },
+      { label: 'Programm', action: () => this.host.leave(), disabled: s.busy },
+    ];
+    if (s.mode === 'AUTO') {
+      this.host.setSoftkeys(
+        [
+          { label: 'Halt 1\n(jeder Satz)', active: s.single === 'satz', action: () => this.setSingle(s.single === 'satz' ? 'aus' : 'satz') },
+          { label: 'Halt 2\n(je Zyklus)', active: s.single === 'schritt', action: () => this.setSingle(s.single === 'schritt' ? 'aus' : 'schritt') },
+          { label: `Zeitraffer\n×${s.tempo}`, active: s.tempo > 1, action: () => this.cycleTempo() },
+          ...common,
+        ],
+        NO_KEYS,
+      );
+      return;
+    }
+    const bottom: Softkey[] = [
+      { label: 'T, S, M', active: this.panelMode === 'tsm', action: () => (this.panelMode === 'tsm' ? this.backToStart() : this.leaveMeasureThen(() => this.openTsm())) },
+      { label: 'Werkzeug\nvermessen', active: this.panelMode === 'werkzeug', action: () => this.startToolMeasure() },
+      { label: 'Werkstück\nvermessen', active: this.panelMode === 'werkstueck', action: () => this.leaveMeasureThen(() => this.openPanel('werkstueck')) },
+      ...common,
+    ];
+    const vertical = [...NO_KEYS];
+    const back: Softkey = { label: 'Zurück', action: () => this.backToStart() };
+    if (this.panelMode === 'tsm') {
+      vertical[1] = { label: 'Werkzeug\nwählen', action: () => this.openPicker() };
+      vertical[6] = back;
+      vertical[7] = { label: 'Über-\nnehmen\n(Enter)', action: () => this.acceptTsm() };
+    } else if (this.panelMode === 'werkzeug') {
+      vertical[7] = { label: 'Fertig', action: () => this.backToStart() };
+    } else if (this.panelMode === 'werkstueck') {
+      vertical[0] = { label: 'Auto', action: () => this.setZeroAuto(), disabled: !s.autoZeroPossible };
+      vertical[1] = { label: 'Null-\npunkt\nsetzen', action: () => this.setZeroManual() };
+      vertical[7] = back;
+    }
+    this.host.setSoftkeys(bottom, vertical);
+  }
+
+  private leaveMeasureThen(next: () => void): void {
+    this.session.endToolMeasure();
+    next();
+  }
+
+  private setSingle(value: MachineSession['single']): void {
+    this.session.single = value;
+    if (value !== 'aus') this.lastSingle = value;
+    this.render();
+  }
+
+  /** Taste 1S */
+  toggleSingle(): void {
+    this.setSingle(this.session.single === 'aus' ? this.lastSingle : 'aus');
+  }
+
+  private cycleTempo(): void {
+    const index = TEMPOS.findIndex((t) => t === this.session.tempo);
+    this.session.tempo = TEMPOS[(index + 1) % TEMPOS.length]!;
+    this.render();
+  }
+
+  private toggleRuler(): void {
+    if (this.rulerOn) this.dropRuler();
+    else if (this.session.canUseRuler) {
+      this.rulerOn = true;
+      const renderer = this.host.renderer();
+      if (renderer) renderer.rulerActive = true;
+    }
+    this.render();
+  }
+
+  private dropRuler(): void {
+    this.rulerOn = false;
+    const renderer = this.host.renderer();
+    if (renderer) {
+      renderer.ruler = null;
+      renderer.rulerActive = false;
+      renderer.held = null;
+      renderer.hover = null;
+    }
+  }
+
+  // ------------------------------------------------------------ Hand in der Maschine (offene Tür)
+
+  /** Maus über dem Fenster (interne Pixel) */
+  pointerMove(x: number, y: number): void {
+    const renderer = this.host.renderer();
+    const s = this.session;
+    if (!renderer || this.bench) return;
+    const inside = renderer.insideWindow(x, y) && s.door === 'offen' && !s.crash;
+    if (renderer.held) {
+      renderer.held = { x, y };
+      this.host.setCursor('grabbing');
+      return;
+    }
+    if (this.rulerOn && !s.canUseRuler) this.dropRuler();
+    renderer.ruler = inside && this.rulerOn ? { x, y } : null;
+    renderer.hover = inside && !this.rulerOn && this.dialogKind === null ? renderer.hitTest(s, x, y) : null;
+    this.host.setCursor(!inside ? 'default' : this.rulerOn ? 'none' : renderer.hover ? 'pointer' : 'grab');
+  }
+
+  pointerDown(x: number, y: number): void {
+    const renderer = this.host.renderer();
+    if (!renderer || this.bench || this.rulerOn || this.dialogKind !== null) return;
+    this.pointerMove(x, y);
+    if (renderer.hover === 'futter') {
+      renderer.hover = null;
+      this.openClampDialog();
+    } else if (renderer.hover) {
+      renderer.held = { x, y };
+      renderer.hover = null;
+      this.host.setCursor('grabbing');
+    }
+  }
+
+  /** Loslassen: Das Teil kommt aus der Maschine auf den Messplatz. */
+  pointerUp(): void {
+    const renderer = this.host.renderer();
+    if (!renderer?.held) return;
+    renderer.held = null;
+    this.host.setCursor('default');
+    this.takePart();
+  }
+
+  // ------------------------------------------------------------ Rohteil spannen
+
+  private openClampDialog(): void {
+    const s = this.session;
+    if (!s.job) return;
+    const kinds = s.clampKinds;
+    const last = s.stop;
+    this.clampDraft.kind = last && kinds.includes(last.kind) ? last.kind : kinds[0]!;
+    this.resetClampLength();
+    this.renderClampDialog();
+  }
+
+  /** Startstellung: die Stange schaut nur heraus, beim Anschlag steht noch die letzte Länge */
+  private resetClampLength(): void {
+    const s = this.session;
+    const kind = this.clampDraft.kind;
+    const bar = s.clamp?.kind === 'stange' ? (s.clamp.stock.materialFront() ?? BAR_REST) : BAR_REST;
+    const start = kind === 'stange' ? bar : s.stop?.kind === kind ? s.stop.protrusion : 0;
+    const { min, max } = this.clampRange();
+    this.clampDraft.length = Math.min(max, Math.max(min, min + Math.round((start - min) / 0.5) * 0.5));
+  }
+
+  /** Bereich des Schiebers; die Länge aus dem Programm liegt genau auf einer Raste */
+  private clampRange(): { min: number; max: number } {
+    const s = this.session;
+    const required = s.requiredProtrusion;
+    const length = s.blankLength(this.clampDraft.kind);
+    const min = required - Math.floor(Math.max(0, required - 5) / 0.5) * 0.5;
+    const wanted = length === null ? Math.max(60, required * 1.6) : length - 5;
+    return { min, max: min + Math.max(1, Math.floor((wanted - min) / 0.5)) * 0.5 };
+  }
+
+  private renderClampDialog(): void {
+    const s = this.session;
+    const job = s.job;
+    if (!job) return;
+    this.closeDialog();
+    const h = job.program.header;
+    const draft = this.clampDraft;
+    const half = draft.kind === 'halbfertig';
+    const box = el('div', 'mc-dialog mc-clamp');
+    const kind = el('button', 'dt-edge-toggle', BLANK_LABEL[draft.kind]);
+    kind.type = 'button';
+    const kinds = s.clampKinds;
+    kind.disabled = kinds.length < 2;
+    if (kinds.length > 1) kind.append(el('span', 'dt-edge-swap', '⇄'));
+    kind.addEventListener('click', () => {
+      draft.kind = kinds[(kinds.indexOf(draft.kind) + 1) % kinds.length]!;
+      this.resetClampLength();
+      this.renderClampDialog();
+    });
+    const value = el('div', 'mc-length');
+    const slider = el('input', 'mc-slider');
+    slider.type = 'range';
+    const { min, max } = this.clampRange();
+    slider.min = String(min);
+    slider.max = String(max);
+    slider.step = '0.5';
+    slider.value = String(draft.length);
+    const show = () => {
+      value.textContent = `${fixed(draft.length, 1)} mm`;
+      this.updateGhost();
+    };
+    slider.addEventListener('input', () => {
+      draft.length = Number(slider.value);
+      show();
+    });
+    slider.addEventListener(
+      'wheel',
+      (event) => {
+        event.preventDefault();
+        slider.value = String(Number(slider.value) + (event.deltaY < 0 ? 0.5 : -0.5));
+        draft.length = Number(slider.value);
+        show();
+      },
+      { passive: false },
+    );
+    const buttons = el('div', 'mc-buttons');
+    buttons.append(
+      this.dialogButton('Spannen (Enter)', () => this.acceptClamp()),
+      this.dialogButton('Abbrechen (Esc)', () => this.closeClampDialog()),
+    );
+    const help = el('div', 'mc-help', `Programm: ZB ${num(Math.abs(h.ZB))} + ZA ${num(h.ZA)} = ${num(s.requiredProtrusion, 2)} mm ausspannen`);
+    const owned = half && job.part ? s.halfPartCount(job.part.id) : 0;
+    const row = el('div', 'mc-clamp-row');
+    row.append(kind, value);
+    const note = half
+      ? owned > 0 ? `${owned} eigene Teile von Seite 1 liegen bereit.` : 'Noch kein eigenes Teil von Seite 1: Heinz leiht dir ein Musterteil.'
+      : draft.kind === 'stange' ? 'Zieh die Stange mit dem Schieber heraus.' : 'Schieb das Stück bis zur gewünschten Länge.';
+    box.append(
+      el('div', 'mc-dialog-title', `Rohteil spannen · Ø ${num(h.XA)} · ${s.material?.name ?? ''}`),
+      row,
+      slider,
+      help,
+      el('div', 'mc-dim', note),
+      buttons,
+    );
+    this.dialog = box;
+    this.dialogKind = 'rohteil';
+    this.root.insertBefore(box, this.anchor);
+    show();
+    slider.focus();
+  }
+
+  private updateGhost(): void {
+    const renderer = this.host.renderer();
+    const header = this.session.job?.program.header;
+    if (!renderer || !header) return;
+    renderer.ghost = {
+      front: this.clampDraft.length,
+      length: this.session.blankLength(this.clampDraft.kind),
+      required: this.session.requiredProtrusion,
+      radius: header.XA / 2,
+    };
+  }
+
+  private closeClampDialog(): void {
+    this.closeDialog();
+    this.render();
+  }
+
+  private acceptClamp(): void {
+    if (this.act(this.session.clampBlank(this.clampDraft.kind, this.clampDraft.length))) this.closeClampDialog();
+  }
+
+  private startToolMeasure(): void {
+    if (this.panelMode === 'werkzeug') {
+      this.backToStart();
+      return;
+    }
+    const result = this.session.startToolMeasure();
+    if (result.ok) {
+      this.panelMode = 'werkzeug';
+      this.wheelStep = 0.1;
+      this.markWheel();
+      this.message = null;
+      this.render();
+    } else {
+      this.act(result);
+    }
+  }
+
+  private setZeroAuto(): void {
+    if (this.act(this.session.setZeroAuto())) this.openPanel('start');
+  }
+
+  private setZeroManual(): void {
+    const value = parseDecimal(this.manualValue) ?? Number.NaN;
+    if (this.act(this.session.setZeroManual(value))) this.openPanel('start');
+  }
+
+  // ------------------------------------------------------------ Teil entnehmen, messen, entscheiden
+
+  private takePart(): void {
+    const result = this.session.takePart();
+    if (result.ok && this.session.inspection) {
+      result.message = `${result.message ?? ''} Du kannst gleich das nächste Material spannen oder zuerst messen.`.trim();
+    }
+    this.act(result);
+  }
+
+  /** Liegt noch ein Teil auf dem Messplatz? Dann zeigen. */
+  private openBench(): void {
+    const s = this.session;
+    const part = s.job?.part;
+    if (!s.inspection || !part) return;
+    this.closeBench();
+    this.bench = new InspectionBench(s.inspection, part, (row, first) => {
+      if (first) s.bookMeasurement(row.dimension.label);
+      this.renderSub();
+    });
+    this.root.insertBefore(this.bench.element, this.anchor);
+    this.render();
+  }
+
+  /** Zurück an die Maschine, ohne schon über das Teil zu entscheiden */
+  private leaveBench(): void {
+    this.closeBench();
+    this.render();
+  }
+
+  private closeBench(): void {
+    this.bench?.element.remove();
+    this.bench = null;
+  }
+
+  private renderProtocol(): void {
+    const s = this.session;
+    const inspection = s.inspection;
+    if (!inspection) return;
+    const table = el('table', 'mc-protocol');
+    const head = el('tr');
+    for (const text of ['Merkmal', 'Soll', 'Ist', '']) head.append(el('th', undefined, text));
+    table.append(head);
+    for (const row of inspection.rows) {
+      const tr = el('tr');
+      if (this.bench?.selected === row) tr.classList.add('on');
+      const good = row.status === 'passend';
+      const d = row.dimension;
+      const tolerance = -d.lowerDeviation === d.upperDeviation ? `±${num(d.upperDeviation, 2)}` : `+${num(d.upperDeviation, 2)}/${num(d.lowerDeviation, 2)}`;
+      tr.append(
+        el('td', undefined, d.kind === 'diameter' ? 'Ø' : d.kind === 'length' ? 'Länge' : d.id.includes('back') ? 'Fase hi.' : 'Fase vo.'),
+        el('td', undefined, `${num(d.nominal, 2)} ${tolerance}`),
+        el('td', undefined, row.reading === null ? '–' : fixed(row.reading, 2)),
+        el('td', row.status === null ? 'mc-dim' : good ? 'mc-ok' : 'mc-bad', row.status === null ? 'offen' : STATUS_TEXT[row.status]),
+      );
+      table.append(tr);
+      // Zwischenmaß: Aufmaß für die zweite Seite eigens ausweisen
+      const planned = plannedAllowance(row);
+      if (planned !== null) {
+        const extra = el('tr', 'mc-allowance');
+        const actual = measuredAllowance(inspection);
+        extra.append(
+          el('td', undefined, 'Aufmaß S2'),
+          el('td', undefined, `${num(d.nominal, 2)} − ${num(d.finishedNominal ?? 0, 2)} = ${num(planned, 2)}`),
+          el('td', undefined, actual === null ? '–' : fixed(actual, 2)),
+          el('td', undefined, ''),
+        );
+        table.append(extra);
+      }
+    }
+    const open = inspection.rows.filter((row) => row.status === null).length;
+    const notes: HTMLElement[] = [];
+    const lengthRow = inspection.rows.find((row) => plannedAllowance(row) !== null);
+    if (lengthRow) {
+      const actual = measuredAllowance(inspection);
+      notes.push(
+        el('div', 'mc-note', `Heinz: Nach Seite 1 ist das Teil noch ${num(plannedAllowance(lengthRow) ?? 0, 2)} mm länger als das Fertigmaß ${num(lengthRow.dimension.finishedNominal ?? 0, 2)}. Dieses Aufmaß plant Seite 2 weg.`
+          + (actual !== null ? ` Gib dort beim Ankratzen ${fixed(actual, 2)} ein.` : ' Miss die Länge, dann weißt du, was du dort eingibst.')),
+      );
+    }
+    const worst = inspection.rows.find((row: ProtocolRow) => row.status !== null && row.status !== 'passend');
+    const correction = worst ? suggestedCorrection(worst) : null;
+    if (worst && correction !== null) {
+      notes.push(el('div', 'mc-bad', `Korrektur unter OFS → Verschleiß: ΔX um ${fixed(correction, 2)} ändern.`));
+      if (worst.status === 'uebermass') notes.push(el('div', 'mc-dim', 'Übermaß könnte man nacharbeiten, Untermaß ist Ausschuss.'));
+    } else if (worst) {
+      notes.push(el('div', 'mc-bad', 'Maß liegt außerhalb der Toleranz.'));
+    } else if (open === 0) {
+      notes.push(el('div', 'mc-ok', 'Alle Maße in der Toleranz.'));
+    } else {
+      notes.push(el('div', 'mc-dim', `${open} Maße offen. Ungeprüft verwenden geht, aber Fehler merkt dann erst der Kunde.`));
+    }
+    this.sub.replaceChildren(el('div', 'mc-title', `Prüfprotokoll · Teil ${inspection.nr}`), table, ...notes);
+  }
+
+  private decide(decision: 'verwendet' | 'ausschuss'): void {
+    const s = this.session;
+    const first = !s.released;
+    s.decide(decision);
+    this.closeBench();
+    if (decision === 'verwendet' && first && s.released) {
+      s.single = 'aus';
+      this.tell('Programm freigegeben! Ab jetzt läuft es ohne Halt durch. Nach jedem Teil: herausnehmen, neu spannen, NC-Start.', 'gut');
+    } else if (decision === 'verwendet') {
+      this.tell('Teil verwendet.', 'gut');
+    } else {
+      this.tell('Ausschuss. Korrigiere erst die Ursache, dann fertige das nächste Teil.', 'warnung');
+    }
+    this.render();
+  }
+
+  // ------------------------------------------------------------ Fenster: Crash und Rüstprotokoll
+
+  private closeDialog(): void {
+    const renderer = this.host.renderer();
+    if (renderer) renderer.ghost = null;
+    this.dialog?.remove();
+    this.dialog = null;
+    this.dialogKind = null;
+  }
+
+  private dialogButton(label: string, action: () => void, disabled = false): HTMLButtonElement {
+    const b = el('button', 'mc-button', label);
+    b.type = 'button';
+    b.disabled = disabled;
+    b.addEventListener('click', action);
+    return b;
+  }
+
+  private showCrash(): void {
+    const s = this.session;
+    const crash = s.crash;
+    if (!crash) return;
+    this.closeDialog();
+    const box = el('div', 'mc-dialog');
+    const buttons = el('div', 'mc-buttons');
+    buttons.append(
+      this.dialogButton(`Zeitreise\n(noch ${s.timeTravels})`, () => {
+        this.closeDialog();
+        this.act(s.timeTravel());
+      }, !s.canTimeTravel),
+      this.dialogButton(`Reparieren\n(${fixed(crash.euros, 2)} €)`, () => {
+        this.closeDialog();
+        s.repair();
+        this.render();
+      }),
+    );
+    box.append(
+      el('div', 'mc-dialog-title', `CRASH · ${crash.title}`),
+      el('div', undefined, `Heinz: ${crash.explanation}`),
+      el('div', 'mc-cost', `Schaden: ${fixed(crash.euros, 2)} € und ${clock(crash.minutes)} Ausfall (Lernmodus: halbe Kosten).`),
+      buttons,
+    );
+    this.dialog = box;
+    this.dialogKind = 'crash';
+    this.root.insertBefore(box, this.anchor);
+  }
+
+  private toggleLedger(): void {
+    if (this.dialogKind === 'protokoll') {
+      this.closeDialog();
+      this.renderSoftkeys();
+      return;
+    }
+    if (this.dialogKind === 'crash') return;
+    this.closeDialog();
+    const s = this.session;
+    const box = el('div', 'mc-dialog mc-ledger');
+    const table = el('table');
+    const row = (label: string, minutes: number, euros: number) => {
+      const tr = el('tr');
+      tr.append(el('td', undefined, label), el('td', undefined, `${num(minutes, 1)} min`), el('td', undefined, euros > 0 ? `${fixed(euros, 2)} €` : ''));
+      return tr;
+    };
+    for (const entry of s.ledger) table.append(row(entry.label, entry.minutes, entry.euros));
+    const total = s.ledgerTotal;
+    table.append(row('Summe', total.minutes, total.euros));
+    box.append(
+      el('div', 'mc-dialog-title', 'Rüstprotokoll'),
+      s.ledger.length === 0 ? el('div', 'mc-dim', 'Noch nichts gebucht.') : table,
+      el('div', 'mc-dim', 'Zeit und Geld werden ab M4 in der Werkstatt abgebucht.'),
+    );
+    this.dialog = box;
+    this.dialogKind = 'protokoll';
+    this.root.insertBefore(box, this.anchor);
+    this.renderSoftkeys();
+  }
+
+  // ------------------------------------------------------------ Tastatur
+
+  /** true, wenn die Taste hier verarbeitet wurde */
+  handleKey(event: KeyboardEvent): boolean {
+    // Im Werkzeugfenster gelten nur seine Tasten und die rechten Softkeys (Umschalt + Ziffer)
+    if (this.picker) return this.picker.handleKey(event) || !event.shiftKey;
+    const target = event.target as HTMLElement | null;
+    const typing = target instanceof HTMLInputElement || target instanceof HTMLSelectElement;
+    if (event.key === 'Escape') {
+      if (this.dialogKind === 'protokoll') this.toggleLedger();
+      else if (this.dialogKind === 'rohteil') this.closeClampDialog();
+      else if (this.rulerOn) this.toggleRuler();
+      else if (this.bench) this.leaveBench();
+      else if (this.panelMode !== 'start') this.backToStart();
+      else if (!this.session.busy && !this.bench && !this.session.crash) this.host.leave();
+      return true;
+    }
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      if (this.dialogKind === 'rohteil') this.acceptClamp();
+      else if (this.panelMode === 'tsm') this.acceptTsm();
+      else if (this.panelMode === 'werkstueck' && typing) this.setZeroManual();
+      else if (!event.repeat) this.ncStart();
+      return true;
+    }
+    if (typing) return false;
+    const arrows: Record<string, [Axis, 1 | -1]> = { ArrowLeft: ['Z', -1], ArrowRight: ['Z', 1], ArrowUp: ['X', 1], ArrowDown: ['X', -1] };
+    const arrow = arrows[event.key];
+    if (arrow) {
+      event.preventDefault();
+      if (!this.heldKeys.has(event.key)) {
+        this.heldKeys.add(event.key);
+        this.startJog(arrow[0], arrow[1], event.shiftKey);
+      }
+      return true;
+    }
+    if (event.key === '+' || event.key === '-') {
+      event.preventDefault();
+      this.turnWheel(event.key === '+' ? 1 : -1);
+      return true;
+    }
+    if (event.key === ' ') {
+      event.preventDefault();
+      this.ncStop();
+      return true;
+    }
+    return false;
+  }
+
+  handleKeyUp(event: KeyboardEvent): void {
+    if (this.heldKeys.delete(event.key)) this.session.jogKey = null;
+  }
+
+  /** Nach OFS: Werkzeuge oder Nullpunkte können sich geändert haben. */
+  refreshAll(): void {
+    this.slowKey = '';
+    this.render();
+  }
+}

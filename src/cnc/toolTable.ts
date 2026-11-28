@@ -3,8 +3,8 @@ import { TOOLS, type ToolCatalog, type ToolData, type ToolKind } from '../data/t
 /**
  * Werkzeugtabelle der Maschine (Konzept 10.1 „Werkzeugliste“ und 11 „Einrichten“):
  * Revolverplätze, virtuelles Magazin, Korrekturwerte und Verschleiß.
- * Wird ein Werkzeug in einen Platz geladen, ist es eingebaut. Vermessen
- * (Länge X und Z ermitteln) kommt mit M3.
+ * Wird ein Werkzeug in einen Platz geladen, ist es eingebaut. Vermessen wird
+ * mit dem Messtaster der Maschine (machineSession.ts).
  */
 export interface ToolEntry extends ToolData {
   /** Werkzeuglänge in X (Durchmessermaß wie an der Steuerung) in mm */
@@ -18,6 +18,12 @@ export interface ToolEntry extends ToolData {
   wear: number;
   /** gesamte Schnittzeit der Schneide in min */
   cuttingMinutes: number;
+  /** true, wenn Länge X und Z mit dem Messtaster vermessen sind */
+  measured: boolean;
+  /** Nummer der eingesetzten Platte; jede neue Platte sitzt ein paar Hundertstel anders */
+  plateNo: number;
+  /** Zufallszahl 0 … 1 der Einbaulage: so weit liegen die Schätzwerte daneben, bis vermessen wird */
+  mountSeed: number;
 }
 
 export interface ToolTable {
@@ -33,25 +39,25 @@ export type WorkOffsets = Record<WorkOffsetName, { X: number; Z: number }>;
 
 export type ToolResult = { ok: true; table: ToolTable } | { ok: false; message: string };
 
-/** Startlängen (Spielwerte, bis zum Vermessen in M3) */
-const DEFAULT_LENGTHS: Record<ToolKind, { X: number; Z: number }> = {
+/** Startlängen: grobe Schätzwerte, bis das Werkzeug vermessen ist */
+export const DEFAULT_LENGTHS: Record<ToolKind, { X: number; Z: number }> = {
   'drehen-aussen': { X: 60, Z: 30 },
   abstecher: { X: 70, Z: 25 },
   bohrer: { X: 0, Z: 110 },
 };
 
-export function toEntry(tool: ToolData, lengths = DEFAULT_LENGTHS[tool.kind]): ToolEntry {
-  return { ...tool, lengthX: lengths.X, lengthZ: lengths.Z, wearX: 0, wearZ: 0, wear: 0, cuttingMinutes: 0 };
+export function toEntry(tool: ToolData, lengths = DEFAULT_LENGTHS[tool.kind], mountSeed = Math.random()): ToolEntry {
+  return { ...tool, lengthX: lengths.X, lengthZ: lengths.Z, wearX: 0, wearZ: 0, wear: 0, cuttingMinutes: 0, measured: false, plateNo: 0, mountSeed };
 }
 
 /** Start der Testbank: Schrupper, Schlichter, Abstecher im Revolver, Bohrer im Magazin. */
-export function createDefaultToolTable(slotCount: number): ToolTable {
+export function createDefaultToolTable(slotCount: number, random: () => number = Math.random): ToolTable {
   const slots: (string | null)[] = Array.from({ length: slotCount }, () => null);
   const loaded = ['SCHRUPPER_80', 'SCHLICHTER_35', 'ABSTECHER_3'];
   loaded.forEach((id, index) => {
     if (index < slotCount) slots[index] = id;
   });
-  return { slots, tools: TOOLS.map((tool) => toEntry(tool)) };
+  return { slots, tools: TOOLS.map((tool) => toEntry(tool, undefined, random())) };
 }
 
 export function findTool(table: ToolTable, id: string): ToolEntry | undefined {
@@ -138,7 +144,7 @@ export function buildTool(input: {
   lengthZ: number;
 }): ToolEntry {
   const id = input.id.trim().toUpperCase();
-  const base = { lengthX: input.lengthX, lengthZ: input.lengthZ, wearX: 0, wearZ: 0, wear: 0, cuttingMinutes: 0 };
+  const base = { lengthX: input.lengthX, lengthZ: input.lengthZ, wearX: 0, wearZ: 0, wear: 0, cuttingMinutes: 0, measured: false, plateNo: 0, mountSeed: Math.random() };
   if (input.kind === 'abstecher') {
     const width = input.cuttingWidth ?? 3;
     return {
@@ -224,11 +230,11 @@ export function removeTool(table: ToolTable, id: string): ToolResult {
   return { ok: true, table: { ...table, tools: table.tools.filter((tool) => tool.id !== id) } };
 }
 
-/** Neue Schneidecke bzw. neue Platte: Verschleiß und Korrekturen zurück auf null. */
+/** Neue Schneidecke bzw. neue Platte: Verschleiß und Korrekturen zurück auf null, neu vermessen. */
 export function replaceCuttingEdge(table: ToolTable, id: string): ToolResult {
   const tool = findTool(table, id);
   if (!tool) return { ok: false, message: `Werkzeug „${id}“ gibt es nicht.` };
-  return updateTool(table, { ...tool, wear: 0, cuttingMinutes: 0, wearX: 0, wearZ: 0 });
+  return updateTool(table, { ...tool, wear: 0, cuttingMinutes: 0, wearX: 0, wearZ: 0, measured: false, plateNo: tool.plateNo + 1 });
 }
 
 export function createDefaultWorkOffsets(): WorkOffsets {
@@ -255,6 +261,10 @@ export function normalizeToolTable(value: unknown, slotCount: number): ToolTable
     if (tools.some((tool) => tool.id === raw.id)) continue;
     tools.push({
       ...(raw as unknown as ToolEntry),
+      // ältere Stände kennen die Einbaulage nicht: neu würfeln und neu vermessen lassen
+      measured: raw.measured === true && isNumber(raw.mountSeed),
+      mountSeed: isNumber(raw.mountSeed) ? raw.mountSeed : Math.random(),
+      plateNo: isNumber(raw.plateNo) ? raw.plateNo : 0,
       insertAngle: isNumber(raw.insertAngle) ? raw.insertAngle : null,
       diameter: isNumber(raw.diameter) ? raw.diameter : null,
       cuttingMaterial: raw.cuttingMaterial === 'HSS' ? 'HSS' : 'HM',

@@ -84,6 +84,10 @@ select.dt-input { padding:0; height:11px; }
 .dt-input:focus { background:${P.warnYellow}; border-color:${P.warnYellow}; }
 .dt-input:disabled { background:${P.machineGrey}; color:${P.concrete}; }
 .dt-input.dt-bad { background:${P.alarm}; color:${P.white}; }
+.dt-edge-toggle { display:flex; justify-content:space-between; height:11px; padding:0 3px; font:inherit; font-weight:bold;
+  line-height:8px; text-align:left; color:${P.night}; background:${P.concreteLight}; border:1px solid ${P.white}; cursor:pointer; }
+.dt-edge-toggle:hover { background:${P.warnYellow}; }
+.dt-edge-swap { color:${P.woodDark}; }
 .dt-issues { margin-top:4px; }
 .dt-issue { padding-left:9px; text-indent:-9px; margin-bottom:1px; }
 .dt-issue.fehler { color:${P.alarm}; }

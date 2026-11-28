@@ -120,6 +120,32 @@ export class StockProfile {
     return copy;
   }
 
+  /** Dasselbe Profil, um dz in Z verschoben. */
+  shifted(dz: number): StockProfile {
+    return StockProfile.fromSlices(this.zStart + dz, this.dz, this.segs.map((s) => [...s]));
+  }
+
+  /** Teilstück der Scheiben first … last (einschließlich). */
+  section(first: number, last: number): StockProfile {
+    return StockProfile.fromSlices(this.zStart + first * this.dz, this.dz, this.segs.slice(first, last + 1).map((s) => [...s]));
+  }
+
+  /** Umgespanntes Teil: an Z0 gespiegelt, hinten wird vorne. */
+  mirrored(): StockProfile {
+    return StockProfile.fromSlices(-this.zEnd, this.dz, this.segs.map((s) => [...s]).reverse());
+  }
+
+  /** Alles ab Scheibe `first` entfernen (das abgestochene Teil fällt weg). */
+  dropFrom(first: number): void {
+    for (let i = Math.max(0, first); i < this.count; i++) this.segs[i] = [];
+  }
+
+  private static fromSlices(zStart: number, dz: number, segs: Intervals[]): StockProfile {
+    const copy = new StockProfile(zStart, zStart + segs.length * dz, 0, 0, dz);
+    copy.segs = segs;
+    return copy;
+  }
+
   /** Z-Mitte der Scheibe i */
   zAt(i: number): number {
     return this.zStart + (i + 0.5) * this.dz;

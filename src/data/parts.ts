@@ -16,6 +16,8 @@ export interface PartDimension {
   zFrom?: number;
   zTo?: number;
   recommendedInstrument: string;
+  /** Zwischenmaß: Darin steckt noch Aufmaß für die zweite Seite; fertig wird es dieses Maß. */
+  finishedNominal?: number;
 }
 
 export interface PartDefinition {
@@ -28,6 +30,8 @@ export interface PartDefinition {
   outline: readonly PartOutlinePoint[];
   setup2StockOutline?: readonly PartOutlinePoint[];
   dimensions: readonly PartDimension[];
+  /** Zwischenmaße nach der ersten Aufspannung (fehlt, wenn das Teil danach fertig ist) */
+  setup1Dimensions?: readonly PartDimension[];
   tutorialHint: string;
 }
 
@@ -77,7 +81,7 @@ export const TUTORIAL_PARTS: readonly PartDefinition[] = [
       { z: -40, diameter: 18 },
     ],
     setup2StockOutline: [
-      { z: 0, diameter: 20 },
+      { z: 0.5, diameter: 20 },
       { z: -39, diameter: 20 },
       { z: -40, diameter: 18 },
     ],
@@ -87,7 +91,12 @@ export const TUTORIAL_PARTS: readonly PartDefinition[] = [
       { id: 'chamfer-front', label: '1 × 45°', kind: 'chamfer', nominal: 1, lowerDeviation: -0.2, upperDeviation: 0.2, z: -0.5, recommendedInstrument: 'Fasenlehre' },
       { id: 'chamfer-back', label: '1 × 45°', kind: 'chamfer', nominal: 1, lowerDeviation: -0.2, upperDeviation: 0.2, z: -39.5, recommendedInstrument: 'Fasenlehre' },
     ],
-    tutorialHint: 'Die Zeichnung zeigt beide Fasen. Nach dem Abstechen wird das Teil von Hand umgespannt und die zweite Seite geplant.',
+    setup1Dimensions: [
+      { id: 'diameter', label: 'Ø 20', kind: 'diameter', nominal: 20, lowerDeviation: -0.2, upperDeviation: 0.2, z: -20, recommendedInstrument: 'Messschieber' },
+      { id: 'length', label: '40,5 (Zwischenmaß)', kind: 'length', nominal: 40.5, lowerDeviation: -0.3, upperDeviation: 0.3, zFrom: 0, zTo: -40.5, finishedNominal: 40, recommendedInstrument: 'Messschieber' },
+      { id: 'chamfer-front', label: '1 × 45°', kind: 'chamfer', nominal: 1, lowerDeviation: -0.2, upperDeviation: 0.2, z: -0.5, recommendedInstrument: 'Messschieber' },
+    ],
+    tutorialHint: 'Die Zeichnung zeigt beide Fasen. Nach dem Abstechen bleiben 0,5 mm Aufmaß, das Teil wird umgespannt und die zweite Seite auf 40 mm geplant.',
   },
 ];
 

@@ -119,7 +119,7 @@ export function createTutorialT1(): Program {
 export function createTutorialT2(): Program {
   const program: Program = createAnschlagbolzen();
   program.name = 'T2_ANSCHLAGBOLZEN';
-  program.header = { ...program.header, ZI: -40, ZB: -32 };
+  program.header = { ...program.header, ZI: -50, ZB: -36 };
   program.steps.push({
     kind: 'stechen',
     operation: 'abstechen',
@@ -141,14 +141,14 @@ export function createTutorialT3Setup1(): Program {
   const base = createAnschlagbolzen();
   const program: Program = base;
   program.name = 'T3_DISTANZBOLZEN_S1';
-  program.header = { ...program.header, XA: 25, ZA: 1, ZI: -45, ZB: -42 };
+  program.header = { ...program.header, XA: 25, ZA: 1, ZI: -60, ZB: -46 };
   program.steps = [
-    { ...base.steps[0]!, X0: 27 },
+    { ...base.steps[0]!, X0: 27, UZ: 0 },
     {
       ...base.steps[1]!,
       X0: 25,
       X1: 20,
-      Z1: -40,
+      Z1: -41,
       UX: 0.2,
       UZ: 0.1,
       edges: noEdges(3) as [EdgeTreatment, EdgeTreatment, EdgeTreatment],
@@ -157,7 +157,7 @@ export function createTutorialT3Setup1(): Program {
       ...base.steps[3]!,
       X0: 25,
       X1: 20,
-      Z1: -40,
+      Z1: -41,
       edges: noEdges(3) as [EdgeTreatment, EdgeTreatment, EdgeTreatment],
     },
     {
@@ -183,7 +183,8 @@ export function createTutorialT3Setup1(): Program {
       speed: 900,
       X1: 25,
       X2: 0,
-      Z0: -40,
+      // 0,5 mm Aufmaß zum Planen der zweiten Seite
+      Z0: -40.5,
       B: 0,
       edges: noEdges(4) as [EdgeTreatment, EdgeTreatment, EdgeTreatment, EdgeTreatment],
     },
@@ -194,7 +195,7 @@ export function createTutorialT3Setup1(): Program {
 export function createTutorialT3Setup2(): Program {
   const program: Program = createAnschlagbolzen();
   program.name = 'T3_DISTANZBOLZEN_S2';
-  program.header = { ...program.header, XA: 20, ZA: 0, ZI: -40, ZB: -37, XRA: 25, ZRA: 5 };
+  program.header = { ...program.header, XA: 20, ZA: 0.5, ZI: -40, ZB: -25, XRA: 25, ZRA: 5 };
   program.steps = [
     {
       kind: 'abspanen',
@@ -206,7 +207,7 @@ export function createTutorialT3Setup2(): Program {
       machining: 'schlichten',
       direction: 'plan',
       X0: 22,
-      Z0: 0.2,
+      Z0: 0.5,
       X1: -0.8,
       Z1: 0,
       infeed: 0,

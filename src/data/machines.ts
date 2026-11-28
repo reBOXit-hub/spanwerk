@@ -31,4 +31,7 @@ export const BAUER_DL180: MachineData = {
   toolChangeSeconds: 4,
 };
 
+/** Spannbacken des Handspannfutters (Spielwerte): Länge in Z und radiale Höhe in mm */
+export const JAWS = { length: 12, height: 4 } as const;
+
 export const MACHINES: readonly MachineData[] = [BAUER_DL180];

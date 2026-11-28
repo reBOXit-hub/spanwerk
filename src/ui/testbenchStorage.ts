@@ -151,6 +151,38 @@ function normalizeManagedProgram(value: unknown): ManagedProgram | null {
   };
 }
 
+/**
+ * Gespeicherte Tutorial-Programme aus M2 waren zu kurz ausgespannt: Seit M3 gibt es echte
+ * Spannbacken, und der Abstecher wäre hineingefahren. Nur unveränderte alte Köpfe anpassen.
+ */
+function makeRoomForJaws(file: ManagedProgram): void {
+  const h = file.program.header;
+  if (file.id === 't2-anschlagbolzen' && h.ZB === -32 && h.ZI === -40) Object.assign(h, { ZB: -36, ZI: -50 });
+  if (file.id === 't3-distanzbolzen-s1' && h.ZB === -42 && h.ZI === -45) Object.assign(h, { ZB: -46, ZI: -60 });
+  if (file.id === 't3-distanzbolzen-s2' && h.ZB === -37 && h.ZI === -40) Object.assign(h, { ZB: -25 });
+  addAllowance(file);
+}
+
+/** T3 bekam in M3 0,5 mm Aufmaß für die zweite Seite: unveränderte alte Zyklen nachziehen. */
+function addAllowance(file: ManagedProgram): void {
+  const { header, steps } = file.program;
+  if (file.id === 't3-distanzbolzen-s1') {
+    const cutoff = steps.find((step) => step.kind === 'stechen' && step.operation === 'abstechen');
+    if (cutoff?.kind !== 'stechen' || cutoff.Z0 !== -40) return;
+    cutoff.Z0 = -40.5;
+    steps.forEach((step, index) => {
+      if (step.kind !== 'abspanen') return;
+      if (step.Z1 === -40) step.Z1 = -41;
+      if (index === 0 && step.direction === 'plan' && step.UZ === 0.1) step.UZ = 0;
+    });
+  }
+  const face = steps[0];
+  if (file.id === 't3-distanzbolzen-s2' && header.ZA === 0 && face?.kind === 'abspanen' && face.Z0 === 0.2) {
+    header.ZA = 0.5;
+    face.Z0 = 0.5;
+  }
+}
+
 export function createTutorialPrograms(): ManagedProgram[] {
   return [
     { id: 't1-probestueck', program: createTutorialT1(), materialId: EXAMPLE_MATERIAL_ID, partId: 'probestueck', setup: 1, tutorial: true },
@@ -203,6 +235,7 @@ function migrateLegacy(data: Record<string, unknown>): TestbenchState | null {
   } else {
     managerPrograms.push(file);
   }
+  makeRoomForJaws(file);
   return stateFromProgram(file, managerPrograms);
 }
 
@@ -216,6 +249,7 @@ export function loadTestbench(): TestbenchState | null {
     if (!Array.isArray(data.managerPrograms)) return migrateLegacy(data);
     const managerPrograms = data.managerPrograms.map(normalizeManagedProgram).filter((file): file is ManagedProgram => file !== null);
     const activeId = typeof data.activeProgramId === 'string' ? data.activeProgramId : '';
+    managerPrograms.forEach(makeRoomForJaws);
     const active = managerPrograms.find((file) => file.id === activeId) ?? managerPrograms[0];
     if (active) return stateFromProgram(active, managerPrograms);
 

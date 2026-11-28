@@ -10,7 +10,7 @@ export const HEADER_HELP: Readonly<Record<string, string>> = {
   XI: 'Innendurchmesser des Rohrs (nur bei Rohr).',
   ZA: 'Rohteilbeginn: So weit steht das Rohteil über Z0 hinaus, z. B. 1 mm Planaufmaß.',
   ZI: 'Rohteilende (absolut, negativ). Rohteillänge = ZA − ZI.',
-  ZB: 'Bearbeitungsgrenze vor dem Futter. Weiter nach links darf kein Werkzeug fahren.',
+  ZB: 'Bearbeitungsgrenze: Hier beginnen die Spannbacken. ZB legt fest, wie weit das Rohteil ausgespannt ist; weiter nach links darf kein Werkzeug fahren.',
   retract: 'Rückzug „einfach“: Nach jedem Schritt fährt das Werkzeug auf XRA und ZRA.',
   XRA: 'Rückzugsebene X (Ø). Muss größer als das Rohteil sein.',
   ZRA: 'Rückzugsebene Z. Muss vor dem Rohteil liegen.',

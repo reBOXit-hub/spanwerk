@@ -21,10 +21,8 @@ import { clipLine, clipPolygon, ViewTransform, type Rect } from '../ui/viewTrans
  * Die Szene zeichnet nur; Prüfung und Simulation macht der CNC-Kern.
  */
 
-/** Spannbacken (Spielwerte bis zum Einrichten in M3) */
+/** Spannbacken: Vorderkante liegt bei ZB, die Länge ist ein Spielwert */
 const CHUCK = {
-  /** so weit fassen die Backen das Rohteil vom Rohteilende ZI aus, in mm */
-  clampLength: 2,
   jawLength: 12,
   /** radiale Höhe der Backen in mm */
   jawHeight: 4,
@@ -205,7 +203,7 @@ export class TestbenchScene extends Phaser.Scene {
     const z0s = program.steps.map((s) => s.Z0).filter(Number.isFinite);
     const zMax = Math.max(h.ZA, ...z0s) + 6;
     // links noch ein Stück Spindelrohr hinter den Backen zeigen
-    const zMin = h.ZI + CHUCK.clampLength - CHUCK.jawLength - 6;
+    const zMin = (Number.isFinite(h.ZB) ? h.ZB : h.ZI) - CHUCK.jawLength - 6;
     return new ViewTransform(this.viewRect, zMin, zMax, h.XA / 2 + 5);
   }
 
@@ -300,21 +298,22 @@ export class TestbenchScene extends Phaser.Scene {
     }
     if (Number.isFinite(h.ZB)) {
       const xb = Math.round(v.x(h.ZB)) + 0.5;
+      // ZB ist die Vorderkante der Backen: nur beschriften, keine eigene Linie
       if (xb > rect.x && xb < rect.x + rect.width) {
-        this.dashed(xb, rect.y, xb, rect.y + rect.height, C.alarm);
-        labels.push({ x: xb - 2, y: rect.y + rect.height - 6, text: 'ZB', color: PALETTE.alarm, align: 'right' });
+        labels.push({ x: xb + 2, y: rect.y + rect.height - 6, text: 'ZB', color: PALETTE.screenDim, align: 'left' });
       }
     }
   }
 
   /**
-   * Spannmittel: nur zwei glatte Backen ohne Absatz oder Anlage. Hinter den Backen
-   * ist das Spindelrohr hohl, ein langes Rohteil darf also hineinragen.
+   * Spannmittel: nur zwei glatte Backen ohne Absatz oder Anlage. Ihre Vorderkante
+   * liegt bei der Bearbeitungsgrenze ZB, ZB gibt also die Ausspannlänge an. Hinter den
+   * Backen ist das Spindelrohr hohl, ein langes Rohteil darf hineinragen.
    */
   private drawChuck(h: ProgramHeader): void {
-    if (!Number.isFinite(h.XA) || !Number.isFinite(h.ZI) || h.XA <= 0) return;
+    if (!Number.isFinite(h.XA) || !Number.isFinite(h.ZB) || h.XA <= 0) return;
     const radius = h.XA / 2;
-    const front = h.ZI + CHUCK.clampLength;
+    const front = h.ZB;
     const rear = front - CHUCK.jawLength;
     const toPoints = (corners: { z: number; r: number }[]) =>
       clipPolygon(corners.map((c) => ({ x: this.view.x(c.z), y: this.view.y(c.r) })), this.viewRect).map(

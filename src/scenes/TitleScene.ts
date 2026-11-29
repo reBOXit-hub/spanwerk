@@ -2,15 +2,16 @@ import * as Phaser from 'phaser';
 import { PALETTE, toColorNumber } from '../art/palette';
 import { TURNING_TOOL } from '../art/sprites';
 import { GAME_HEIGHT, GAME_WIDTH } from '../core/scaling';
+import { DISPLAY } from '../ui/theme';
 import { loadSave, startGame } from '../ui/gameStorage';
-
-const FONT = 'monospace';
 
 /**
  * Platzhalter-Titelbild: Schriftzug, ein Pixel-Drehmeißel und
  * „Klicken zum Starten“ (Browser erlauben Ton erst nach dem ersten Klick).
  * Gibt es einen Spielstand, kann man fortsetzen oder neu anfangen.
  */
+const FONT = 'monospace';
+
 export class TitleScene extends Phaser.Scene {
   constructor() {
     super('Title');
@@ -30,7 +31,7 @@ export class TitleScene extends Phaser.Scene {
 
     this.add
       .text(centerX, 110, 'SPANWERK', {
-        fontFamily: FONT,
+        fontFamily: DISPLAY,
         fontSize: '40px',
         fontStyle: 'bold',
         color: PALETTE.warnYellow,

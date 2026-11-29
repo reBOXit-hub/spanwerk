@@ -16,6 +16,8 @@ export const ACTION_MINUTES = {
   nullpunktManuell: 3,
   /** Teil entnehmen */
   entnehmen: 1,
+  /** Teil von der Stange sägen */
+  absaegen: 10,
   /** neue Platte einsetzen */
   platteWechseln: 5,
   /** ein Merkmal mit dem Messschieber messen */

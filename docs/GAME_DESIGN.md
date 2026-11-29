@@ -316,6 +316,7 @@ Die fiktive Steuerung DIALOG-T (Arbeitsname) ist an Siemens ShopTurn angelehnt: 
 - **Tür:** Bei offener Tür bewegt sich nichts: keine Achse, kein Handrad, kein Revolver; der Messtaster klappt ein und fährt nicht aus.
 - **Revolver:** Alle Plätze sind zu sehen, belegte mit ihrem Werkzeug, freie mit Verschlussdeckel (Start: 3 von 8 belegt). Beim Werkzeugwechsel dreht er sich sichtbar.
 - **Revolver schwenken:** Zwei Tasten (Rev. vor und zurück) holen in JOG die Werkzeuge der Reihe nach in Arbeitsstellung, auch bei ausgeklapptem Messtaster.
+- **Ausspannung:** Unter OFS stellt man ein, wie weit ein Werkzeug aus dem Halter steht; danach wird neu vermessen. Zu kurz stößt der Halter an Werkstück oder Backen (die Simulation zeigt es), zu lang schwingt es: rauere Fläche, mehr Verschleiß, Bruchgefahr. Ruhig laufen Drehmeißel bis 30 mm, Stechklingen bis zum 10-Fachen ihrer Breite.
 - **JOG-Softkeys:** T, S, M · Werkzeug vermessen · Werkstück vermessen. Unter T, S, M wählt man das Werkzeug im selben Fenster wie in den Zyklen, dazu Drehzahl S und Drehrichtung M3 oder M4 (S leer = nur Werkzeugwechsel). Ausgeschaltet wird die Spindel mit Reset. Die Werkzeuge schneiden mit M3; mit M4 bricht die Schneide beim Kontakt.
 - **Bedienbereiche:** Maschine, Parameter (Werkzeugliste, Verschleiß, Nullpunkte), Programm, Programm-Manager, Diagnose.
 - **Programm-Manager:** Über die separate Taste erreichbar. „Neu“ legt ein Programm an (zu einer Zeichnung oder frei, einfach zum Ausprobieren). Ordner und Unterordner (bis 4 Ebenen) sortieren die Programme, etwa nach Kunden; alles lässt sich öffnen, umbenennen, kopieren, verschieben und löschen. Die Tutorials T1–T3 liegen im Ordner `Tutorials`.
@@ -356,7 +357,7 @@ Das Programmende kann „Wiederholen“ auslösen; damit läuft im Stangenbetrie
 | Konturdrehen | Konturzyklen | Schräge Konturen und komplexe Übergänge; einfache Fasen/Radien bleiben Teil des Abspanzyklus | Startpunkt, Elemente, Übergänge | T5 |
 | Bohren | Zentrieren, Bohren mittig, Tieflochbohren, Reiben, Gewinde mittig | Bohrungen in der Drehachse | Durchmesser, Tiefe, Spanbruch, Steigung | T4 bis Kapitel 2 |
 | Fräsen | Tasche, Zapfen, Mehrkant, Nut, Gravur, Konturfräsen | Fräsen mit angetriebenen Werkzeugen | Lage, Maße, Zustellung, Gleich- oder Gegenlauf | Kapitel 4 |
-| Simulation | Programm prüfen | Werkzeugbahn und Spannmittel vor dem Fertigen kontrollieren | Aufspannung, Werkzeug, Schnittdaten | T2 |
+| Simulation | Programm prüfen (auch vor der Maschine erreichbar) | Werkzeugbahn und Spannmittel vor dem Fertigen kontrollieren | Aufspannung, Werkzeug, Schnittdaten | T2 |
 | Diverses | Unterprogramm, Wiederholen, Gegenspindel, Stangenvorschub | Ablauf und Automation | je Funktion | Kapitel 3 und 4 |
 
 Die noch nicht freigeschalteten Haupt- und Untergruppen sind deaktiviert dargestellt. Eine Bearbeitung, die hinter die im Programmkopf gesetzte Z-Bearbeitungsgrenze ZB reicht, wird als Fehler gemeldet.
@@ -421,7 +422,7 @@ Vor jedem neuen Teil richtest du die Maschine ein; ein sauber eingefahrenes und 
 6. Werkstück-Nullpunkt setzen: bei der Stange mit **Auto** (Backenvorderkante plus Bearbeitungsmaß ZB). Bei der zweiten Seite oder einem gesägten Stück **manuell**: Werkzeug und Drehzahl wählen, mit dem Handrad an die Planfläche kratzen und das Aufmaß eingeben (steht noch 0,5 mm, dann 0,5). In der Serie gilt der Nullpunkt weiter, weil das nächste Teil am selben Anschlag sitzt.
 7. Programm wählen und simulieren.
 8. Einfahren: AUTO, Einzelsatz an, Vorschubregler herunter. Vor dem ersten Schnitt jedes Werkzeugs hält die Maschine am **Prüfpunkt**. Zum Nachmessen: NC-Stopp (hält auch die Spindel an), Tür auf, Lineal mit der Maus ans Teil halten; Soll (Steuerung) und Ist (Lineal) stehen nebeneinander; dann Tür zu und NC-Start oder Reset. Halt 1 stoppt nach jedem Satz, Halt 2 nach jedem Zyklus.
-9. Nach dem Abstechen fällt das Teil in die Späne. Tür öffnen, der Zeiger wird zur Hand, Teil herausnehmen, am Messplatz messen und entscheiden (verwenden oder Ausschuss).
+9. Nach dem Abstechen fällt das Teil in die Späne; ein hauchdünner Butzen bricht dabei ab. Die Kontur am Stangenende bleibt erhalten und ist beim nächsten Teil wieder zu sehen. Ein nicht abgestochenes Teil lässt sich nur herausziehen, wenn dahinter höchstens 6 mm oder der halbe Durchmesser Stange steckt. Sonst ergänzt man den Abstich und lässt das Programm noch einmal laufen, oder man sägt es ab (10 min). Tür öffnen, der Zeiger wird zur Hand, Teil herausnehmen, am Messplatz messen und entscheiden (verwenden oder Ausschuss).
 10. Mit dem ersten verwendeten Teil ist das Programm freigegeben. In der Serie läuft es ohne Halt durch; ohne Automation wird jedes Teil von Hand herausgenommen und neu gespannt. Gespannt wird direkt nach dem Herausnehmen, gemessen (freiwillig) auch, während das nächste Teil läuft.
 
 Zwei Welten: Die Simulation kennt nur, was die Steuerung glaubt (Werkzeuglängen, Nullpunkt). An der Maschine zählt, was wirklich stimmt. Darum findet erst das Einfahren falsche Längen und Nullpunkte.
@@ -441,10 +442,11 @@ Zwei Welten: Die Simulation kennt nur, was die Steuerung glaubt (Werkzeuglängen
 | Gewindelehrdorn, Gewindelehrring | Gut/Ausschuss | Gewinde | 80 € |
 | Koordinatenmessmaschine | 0,001 mm | Prüfprotokolle, Zertifikate | 60.000 € |
 
-- **Messen als Minispiel:** Das Teil liegt am Messplatz; ein Klick auf ein Merkmal setzt den Messschieber an, zeigt das Maß und ob es in der Toleranz liegt. Nonius-Training später.
+- **Messen als Minispiel:** Das Teil liegt am Messplatz. Jedes Merkmal hat eine Nummer; ein Klick auf Nummer, Merkmal oder Protokollzeile oder „Nächstes Maß“ setzt den Messschieber an und zeigt, ob das Maß in der Toleranz liegt. Nonius-Training später.
 - **Messunsicherheit:** Das Messmittel muss deutlich genauer sein als die Toleranz (Faustregel: höchstens ein Zehntel davon). Wer eine h7-Passung mit dem Messschieber prüft, trifft Fehlentscheidungen.
 - **Oberflächen** (Mantel- und Planflächen) erfasst der Messplatz automatisch, ohne eigene Messung; sie stehen mit Soll und Ist im Protokoll. Ob ein Teil gut ist, hängt nur an Maßen und Oberflächen, nicht daran, wie es entstanden ist.
 - **Absätze und Einstiche:** Ein Klick auf eine Schulter misst die Absatzlänge, ein Klick in den Einstich Breite oder Grund-Ø. Seite 2 wird in der Lage der Zeichnung gemessen.
+- **Eine oder zwei Aufspannungen** legt der Spieler je Programm selbst fest (im Programm-Manager). Danach richtet sich, ob das Teil als fertig oder als Zwischenstand geprüft wird.
 - **Aufmaß für Seite 2:** Nach Seite 1 ist das Teil um das Aufmaß länger. Das Protokoll weist es eigens aus (Zwischenmaß, Fertigmaß, gemessenes Aufmaß) und Heinz erklärt es; der gemessene Wert erscheint beim Ankratzen von Seite 2.
 - **Prüfprotokoll:** Ist-Werte je gemessenem Merkmal mit Ampel. Man darf auch ungemessen bestätigen; schlechte Teile, die so durchrutschen, führen später zu Qualitätsmeldungen.
 - **Übermaß** lässt sich nacharbeiten (Schlichtschnitt wiederholen), **Untermaß** ist Ausschuss.
@@ -529,7 +531,7 @@ Die Werkstatt baust du auf einem Kachelraster aus; kurze Wege und eine kluge Ano
 - **Qualität:** Messtisch, später klimatisierter Messraum mit Koordinatenmessmaschine.
 - **Personal:** Büro mit PC, Pausenraum, Kaffeemaschine, Umkleide.
 - **Technik:** Kompressor, Stromverteiler, Kühlschmierstoff-Station.
-- **Deko:** Pflanzen, Poster, Radio (spielt die Spielmusik), eine Werkstattkatze.
+- **Deko:** Pflanzen, Poster, Kaffeemaschine, Radio (spielt die Spielmusik), Span, die Werkstattkatze (streunt herum und lässt sich streicheln).
 
 ### Bau-Modus
 
@@ -650,7 +652,7 @@ Das Spiel sieht aus wie ein warmes Pixel-Art-Indiegame, und jede Grafik entsteht
 - Animationen: Laufzyklen (4 Richtungen × 4 Bilder), Bewegungsunschärfe der Spindel, blinkende Signalleuchten.
 - Licht, Partikel (Späne, Funken, Kühlmittel, Rauch) und Bildschirmwackeln beim Crash entstehen per Code.
 - Simulation und Zeichnung sind Vektorgrafik, berechnet aus den Bauteildaten.
-- Lesbarkeit geht vor Stil: Zahlen und Maße sind nie kleiner als 8 Pixel Schrifthöhe (intern).
+- Lesbarkeit geht vor Stil: Zahlen und Maße sind nie kleiner als 8 Pixel Schrifthöhe (intern). Beschriftungen nutzen eine technische Normschrift vom Rechner (DIN-Art, mit Ersatzschriften), Zahlen eine Festbreitenschrift; Tasten sehen aus wie echte Tastenkappen.
 
 ## 17. Sound & Musik
 

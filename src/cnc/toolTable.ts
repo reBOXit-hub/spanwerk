@@ -1,3 +1,4 @@
+import { defaultOverhang, OVERHANG_RANGE } from './toolOverhang';
 import { TOOLS, type ToolCatalog, type ToolData, type ToolKind } from '../data/tools';
 
 /**
@@ -24,6 +25,8 @@ export interface ToolEntry extends ToolData {
   plateNo: number;
   /** Zufallszahl 0 … 1 der Einbaulage: so weit liegen die Schätzwerte daneben, bis vermessen wird */
   mountSeed: number;
+  /** Ausspannung in mm: so weit steht das Werkzeug aus der Aufnahme */
+  overhang: number;
   /** Schneide gebrochen: erst eine neue Platte einsetzen */
   broken?: boolean;
 }
@@ -49,7 +52,7 @@ export const DEFAULT_LENGTHS: Record<ToolKind, { X: number; Z: number }> = {
 };
 
 export function toEntry(tool: ToolData, lengths = DEFAULT_LENGTHS[tool.kind], mountSeed = Math.random()): ToolEntry {
-  return { ...tool, lengthX: lengths.X, lengthZ: lengths.Z, wearX: 0, wearZ: 0, wear: 0, cuttingMinutes: 0, measured: false, plateNo: 0, mountSeed };
+  return { ...tool, lengthX: lengths.X, lengthZ: lengths.Z, wearX: 0, wearZ: 0, wear: 0, cuttingMinutes: 0, measured: false, plateNo: 0, mountSeed, overhang: defaultOverhang(tool) };
 }
 
 /** Start der Testbank: Schrupper, Schlichter, Abstecher im Revolver, Bohrer im Magazin. */
@@ -120,6 +123,9 @@ export function validateToolEntry(tool: ToolEntry): string[] {
   if (Math.abs(tool.wearX) > 1 || Math.abs(tool.wearZ) > 1) {
     problems.push('Verschleißkorrekturen über ±1 mm sind unrealistisch. Prüfe Maß und Werkzeug.');
   }
+  if (tool.kind !== 'bohrer' && !(tool.overhang >= OVERHANG_RANGE.min && tool.overhang <= OVERHANG_RANGE.max)) {
+    problems.push(`Ausspannung: ${OVERHANG_RANGE.min} bis ${OVERHANG_RANGE.max} mm.`);
+  }
   if (tool.kind === 'drehen-aussen') {
     if (tool.insertAngle === null || ![35, 55, 80].includes(tool.insertAngle)) problems.push('Plattenwinkel: 35°, 55° oder 80°.');
     if (!(tool.noseRadius >= 0.2 && tool.noseRadius <= 1.6)) problems.push('Eckenradius rε: 0,2 bis 1,6 mm.');
@@ -147,9 +153,10 @@ export function buildTool(input: {
 }): ToolEntry {
   const id = input.id.trim().toUpperCase();
   const base = { lengthX: input.lengthX, lengthZ: input.lengthZ, wearX: 0, wearZ: 0, wear: 0, cuttingMinutes: 0, measured: false, plateNo: 0, mountSeed: Math.random() };
+  const withOverhang = (tool: Omit<ToolEntry, 'overhang'>): ToolEntry => ({ ...tool, overhang: defaultOverhang(tool) });
   if (input.kind === 'abstecher') {
     const width = input.cuttingWidth ?? 3;
-    return {
+    return withOverhang({
       ...base,
       id,
       label: `Abstechwerkzeug ${width} mm`,
@@ -163,11 +170,11 @@ export function buildTool(input: {
       maxDepth: 10,
       cuttingEdgeLength: width,
       feedRange: [0.03, 0.05 * width],
-    };
+    });
   }
   if (input.kind === 'bohrer') {
     const d = input.diameter ?? 8;
-    return {
+    return withOverhang({
       ...base,
       id,
       label: `HSS-Spiralbohrer Ø ${String(d).replace('.', ',')}`,
@@ -181,14 +188,14 @@ export function buildTool(input: {
       maxDepth: d / 2,
       cuttingEdgeLength: d / 2,
       feedRange: [0.05, 0.25],
-    };
+    });
   }
   const angle = input.insertAngle ?? 80;
   const rho = input.noseRadius ?? 0.8;
   // spitzere Platten vertragen weniger Schnitttiefe (Spielwerte)
   const limits: Record<number, { depth: number; edge: number }> = { 80: { depth: 4, edge: 8 }, 55: { depth: 3, edge: 7 }, 35: { depth: 1.5, edge: 6 } };
   const limit = limits[angle] ?? { depth: 2, edge: 6 };
-  return {
+  return withOverhang({
     ...base,
     id,
     label: `Drehmeißel außen, WSP ${angle}°, rε ${String(rho).replace('.', ',')}`,
@@ -202,7 +209,7 @@ export function buildTool(input: {
     maxDepth: limit.depth,
     cuttingEdgeLength: limit.edge,
     feedRange: [Math.round(rho * 0.12 * 100) / 100, Math.round(rho * 0.6 * 100) / 100],
-  };
+  });
 }
 
 /** Neues Werkzeug ins Magazin legen. */
@@ -230,6 +237,15 @@ export function removeTool(table: ToolTable, id: string): ToolResult {
   if (slot !== null) return { ok: false, message: `${id} steckt auf Platz ${slot}. Entlade es zuerst.` };
   if (!findTool(table, id)) return { ok: false, message: `Werkzeug „${id}“ gibt es nicht.` };
   return { ok: true, table: { ...table, tools: table.tools.filter((tool) => tool.id !== id) } };
+}
+
+/** Werkzeug anders ausspannen: Es muss danach neu vermessen werden. */
+export function setOverhang(table: ToolTable, id: string, overhang: number): ToolResult {
+  const tool = findTool(table, id);
+  if (!tool) return { ok: false, message: `Werkzeug „${id}“ gibt es nicht.` };
+  if (tool.kind === 'bohrer') return { ok: false, message: 'Bohrer haben eine feste Länge.' };
+  if (tool.overhang === overhang) return { ok: true, table };
+  return updateTool(table, { ...tool, overhang, measured: false });
 }
 
 /** Neue Schneidecke bzw. neue Platte: Verschleiß und Korrekturen zurück auf null, neu vermessen. */
@@ -266,6 +282,7 @@ export function normalizeToolTable(value: unknown, slotCount: number): ToolTable
       // ältere Stände kennen die Einbaulage nicht: neu würfeln und neu vermessen lassen
       measured: raw.measured === true && isNumber(raw.mountSeed),
       mountSeed: isNumber(raw.mountSeed) ? raw.mountSeed : Math.random(),
+      overhang: isNumber(raw.overhang) ? raw.overhang : defaultOverhang({ kind: raw.kind, cuttingWidth: raw.cuttingWidth as number }),
       plateNo: isNumber(raw.plateNo) ? raw.plateNo : 0,
       insertAngle: isNumber(raw.insertAngle) ? raw.insertAngle : null,
       diameter: isNumber(raw.diameter) ? raw.diameter : null,

@@ -7,6 +7,8 @@ import {
   EXAMPLE_MATERIAL_ID,
 } from '../data/examplePrograms';
 
+import { usualSetups } from '../cnc/workpiece';
+import { findPart } from '../data/parts';
 import { DEFAULT_FOLDERS, normalizeFolders, TUTORIAL_FOLDER } from '../cnc/programLibrary';
 
 /**
@@ -22,6 +24,8 @@ export interface ManagedProgram {
   partId: string;
   setup: 1 | 2;
   tutorial: boolean;
+  /** In so vielen Aufspannungen soll das Teil fertig werden */
+  setups: 1 | 2;
   /** Ordner im Programm-Manager (Pfad) */
   folder: string;
 }
@@ -31,6 +35,7 @@ export interface TestbenchState {
   materialId: string;
   partId: string;
   setup: 1 | 2;
+  setups: 1 | 2;
   tutorial: boolean;
   activeProgramId: string;
   managerPrograms: ManagedProgram[];
@@ -153,6 +158,7 @@ function normalizeManagedProgram(value: unknown): ManagedProgram | null {
     partId: value.partId,
     setup: value.setup,
     tutorial: value.tutorial,
+    setups: value.setup === 2 || value.setups === 2 ? 2 : value.setups === 1 ? 1 : usualSetups(findPart(value.partId)),
     folder: typeof value.folder === 'string' && value.folder !== '' ? value.folder : TUTORIAL_FOLDER,
   };
 }
@@ -191,10 +197,10 @@ function addAllowance(file: ManagedProgram): void {
 
 export function createTutorialPrograms(): ManagedProgram[] {
   return [
-    { id: 't1-probestueck', program: createTutorialT1(), materialId: EXAMPLE_MATERIAL_ID, partId: 'probestueck', setup: 1, tutorial: true, folder: TUTORIAL_FOLDER },
-    { id: 't2-anschlagbolzen', program: createTutorialT2(), materialId: EXAMPLE_MATERIAL_ID, partId: 'anschlagbolzen', setup: 1, tutorial: true, folder: TUTORIAL_FOLDER },
-    { id: 't3-distanzbolzen-s1', program: createTutorialT3Setup1(), materialId: EXAMPLE_MATERIAL_ID, partId: 'distanzbolzen', setup: 1, tutorial: true, folder: TUTORIAL_FOLDER },
-    { id: 't3-distanzbolzen-s2', program: createTutorialT3Setup2(), materialId: EXAMPLE_MATERIAL_ID, partId: 'distanzbolzen', setup: 2, tutorial: true, folder: TUTORIAL_FOLDER },
+    { id: 't1-probestueck', program: createTutorialT1(), materialId: EXAMPLE_MATERIAL_ID, partId: 'probestueck', setup: 1, setups: 1, tutorial: true, folder: TUTORIAL_FOLDER },
+    { id: 't2-anschlagbolzen', program: createTutorialT2(), materialId: EXAMPLE_MATERIAL_ID, partId: 'anschlagbolzen', setup: 1, setups: 1, tutorial: true, folder: TUTORIAL_FOLDER },
+    { id: 't3-distanzbolzen-s1', program: createTutorialT3Setup1(), materialId: EXAMPLE_MATERIAL_ID, partId: 'distanzbolzen', setup: 1, setups: 2, tutorial: true, folder: TUTORIAL_FOLDER },
+    { id: 't3-distanzbolzen-s2', program: createTutorialT3Setup2(), materialId: EXAMPLE_MATERIAL_ID, partId: 'distanzbolzen', setup: 2, setups: 2, tutorial: true, folder: TUTORIAL_FOLDER },
   ];
 }
 
@@ -211,6 +217,7 @@ function stateFromProgram(file: ManagedProgram, managerPrograms: ManagedProgram[
     materialId: file.materialId,
     partId: file.partId,
     setup: file.setup,
+    setups: file.setups,
     tutorial: file.tutorial,
     activeProgramId: file.id,
     managerPrograms,
@@ -235,6 +242,7 @@ function migrateLegacy(data: Record<string, unknown>): TestbenchState | null {
         partId,
         setup,
         tutorial,
+        setups: setup === 2 ? 2 : usualSetups(findPart(partId)),
         folder: TUTORIAL_FOLDER,
       };
   if (matching) {
@@ -277,6 +285,7 @@ export function loadTestbench(): TestbenchState | null {
         materialId: data.materialId,
         partId: data.partId,
         setup: data.setup,
+        setups: data.setup === 2 ? 2 : 1,
         tutorial: data.tutorial,
         activeProgramId: '',
         managerPrograms: [],

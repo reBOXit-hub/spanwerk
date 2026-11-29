@@ -11,7 +11,7 @@ import { JAWS } from '../data/machines';
 import { formatDecimal } from '../core/decimal';
 import { MACHINE_LAYOUT } from '../ui/machineStyles';
 import type { ViewLabel } from '../ui/TestbenchUI';
-import { clipPolygon, type Rect, type XY } from '../ui/viewTransform';
+import { clipLine, clipPolygon, type Rect, type XY } from '../ui/viewTransform';
 
 /**
  * Blick durch das Fenster in den Arbeitsraum: Futter, Werkstück, Revolver, Messtaster,
@@ -57,7 +57,7 @@ const FAR_CENTER = { z: 92, r: 38 };
  * Revolvertrommel (mm): Radius, Breite, Lage der linken Stirnseite vor dem Bezugspunkt, Abstand der
  * unteren Kante unter dem Bezugspunkt, Schrägansicht (Versatz in z je mm Tiefe)
  */
-const DRUM = { radius: 36, width: 42, left: 32, drop: 4, oblique: 0.5 } as const;
+const DRUM = { radius: 36, width: 46, left: 24, drop: 0, oblique: 0.5 } as const;
 /** Boden der Spänewanne (r in mm) und Fallbeschleunigung des Teils in mm/s² */
 const TRAY_FLOOR = -36;
 const FALL_G = 700;
@@ -263,7 +263,7 @@ export class MachineRenderer {
   }
 
   /** Werkstück von außen: schattierter Zylinder, gleiche Durchmesser zusammengefasst */
-  private drawStock(stock: StockProfile, spinning: boolean, dz = 0, dr = 0, zMin = Number.NEGATIVE_INFINITY): void {
+  private drawStock(stock: StockProfile, dz = 0, dr = 0, zMin = Number.NEGATIVE_INFINITY): void {
     const x0 = Math.max(INNER.x, Math.floor(this.x(Math.max(zMin, stock.zStart + dz))));
     const x1 = Math.min(INNER.x + INNER.width, Math.ceil(this.x(stock.zEnd + dz)));
     let runStart = x0;
@@ -289,15 +289,6 @@ export class MachineRenderer {
     if (front !== null) {
       const r = stock.outerRadiusAt(front - stock.dz / 2) ?? 0;
       this.pxRect(this.x(front + dz) - 1, this.y(dr + r), 1, r * 2 * this.scale, COLOR.steelLight);
-      if (spinning) {
-        // Glanzstreifen laufen um
-        for (let i = 0; i < 2; i++) {
-          const s = Math.sin(this.phase * Math.PI * 2 + i * 2.4);
-          const length = Math.min(front, 60);
-          const at = stock.outerRadiusAt(front - 1) ?? 0;
-          this.box(front - length, front, at * s * 0.8, at * s * 0.8 + 0.4, COLOR.white, 0.35);
-        }
-      }
     }
   }
 
@@ -375,17 +366,26 @@ export class MachineRenderer {
       const map = (points: readonly Pt[]) => points.map((pt) => at(tip.z + pt.z, rhoTip - pt.r, theta));
       const top = shape.body.reduce((m, pt) => Math.max(m, pt.r), 0);
       const left = shape.body.reduce((m, pt) => Math.min(m, pt.z), 99);
-      const right = shape.body.reduce((m, pt) => Math.max(m, pt.z), -99);
       if (tool.kind === 'abstecher') {
-        quad(tip.z + left - 2, tip.z + right + 12, flat - 1, rhoTip - top + 4, holder);
-        this.poly(map(shape.body), behind ? COLOR.greyDark : COLOR.grey);
+        this.poly(map(shape.body), behind ? COLOR.greyDark : COLOR.grey, 1, COLOR.night);
       } else {
-        quad(tip.z + left, tip.z + right - 3, flat - 1, rhoTip - top + 1, holder);
         this.poly(map(shape.body), holder);
-        if (!behind) quad(tip.z + left, tip.z + left + 1.2, flat, rhoTip - top + 12, COLOR.greyLight);
+        if (!behind) quad(tip.z + left, tip.z + left + 1.2, rhoTip - top, rhoTip - top + 10, COLOR.greyLight);
       }
       // Klemmblock auf der Trommelfläche
-      quad(tip.z + left - 3, tip.z + left + 22, flat - 2, flat + 4, behind ? COLOR.night : COLOR.greyDark);
+      const block = shape.block;
+      if (block) {
+        const z0 = tip.z + block[0]!.z;
+        const z1 = tip.z + block[1]!.z;
+        const rho = rhoTip - block[0]!.r;
+        quad(z0, z1, flat - 2, rho, behind ? COLOR.greyDark : holder);
+        // Klemmschrauben und Kühlmitteldüse
+        if (!behind) {
+          for (const z of [z0 + 5, z0 + 13, z0 + 21]) quad(z - 1.2, z + 1.2, Math.max(flat, rho - 6), Math.max(flat + 2, rho - 3), COLOR.night);
+          const nozzle = this.nozzle(tool, tip);
+          quad(nozzle.z - 1.6, nozzle.z + 1.6, rho - 3, rhoTip - (nozzle.r - tip.r), COLOR.coolant);
+        }
+      }
       this.poly(map(shape.insert), behind ? c('#8f7433') : COLOR.brass);
       if (shape.noseRadius > 0 && Math.abs(theta) < 0.02) this.disc(tip, shape.noseRadius, COLOR.brass);
     };
@@ -435,7 +435,7 @@ export class MachineRenderer {
   }
 
   private toolShape(tool: ToolEntry): ToolShape {
-    const key = `${tool.id}:${tool.insertAngle}:${tool.noseRadius}:${tool.cuttingWidth}`;
+    const key = `${tool.id}:${tool.insertAngle}:${tool.noseRadius}:${tool.cuttingWidth}:${tool.overhang}`;
     let shape = this.shapes.get(key);
     if (!shape) {
       shape = buildToolShape(tool);
@@ -453,12 +453,35 @@ export class MachineRenderer {
 
   // ------------------------------------------------------------ Späne, Funken, Kühlung
 
+  /** Kühlmitteldüse am Klemmhalter: beim Abstecher neben der Klinge, sonst über der Platte */
+  private nozzle(tool: ToolEntry, tip: PathPoint): PathPoint {
+    const block = this.toolShape(tool).block;
+    const r = tip.r + (block?.[0]?.r ?? 25) - 4;
+    return tool.kind === 'abstecher' ? { z: tip.z + tool.cuttingWidth / 2 + 3.4, r } : { z: tip.z + (block?.[0]?.z ?? 4) + 3, r };
+  }
+
+  /** Strahl von der Düse zur Schneide; beim Abstecher läuft er an der Klinge entlang in die Nut */
+  private drawCoolant(tool: ToolEntry, tip: PathPoint): void {
+    const from = this.nozzle(tool, tip);
+    const to = { z: tip.z + (tool.kind === 'abstecher' ? tool.cuttingWidth / 2 - 0.3 : 0.4), r: tip.r + 0.4 };
+    const g = this.g;
+    for (let i = 0; i < 3; i++) {
+      const wobble = (Math.random() - 0.5) * 0.9;
+      const a = { x: this.x(from.z + (i - 1) * 0.5), y: this.y(from.r) };
+      const b = { x: this.x(to.z + wobble), y: this.y(to.r) };
+      const line = clipLine(a.x, a.y, b.x, b.y, INNER);
+      if (!line) continue;
+      g.lineStyle(this.scale > 3 ? 2 : 1, i === 1 ? COLOR.white : COLOR.coolant, i === 1 ? 0.5 : 0.75).lineBetween(line[0], line[1], line[2], line[3]);
+    }
+  }
+
   private drawParticles(session: MachineSession, dt: number): void {
     const cut = session.cut;
     const running = session.run?.state === 'laeuft';
     if (cut) {
       const tool = session.tool;
       const rho = tool?.noseRadius ?? 0;
+      if (running && tool) this.drawCoolant(tool, cut.point);
       const x = this.x(cut.point.z - rho * 0.7);
       const y = this.y(cut.point.r - rho);
       const chip = this.chipColor(session);
@@ -483,15 +506,16 @@ export class MachineRenderer {
       if (cut.load > 1.15 && Math.random() < dt * 14) {
         this.particles.push({ x, y, vx: (Math.random() - 0.5) * 14, vy: -22, life: 1.2, color: COLOR.greyLight, kind: 'rauch' });
       }
-      if (running && this.particles.length < MAX_PARTICLES && Math.random() < dt * 50) {
-        this.particles.push({ x: x + 34, y: y - 60, vx: -34 * 3.2, vy: 60 * 3.2, life: 0.3, color: COLOR.coolant, kind: 'kuehlung' });
+      // Spritzer, wo der Strahl auftrifft
+      if (running && this.particles.length < MAX_PARTICLES && Math.random() < dt * 60) {
+        this.particles.push({ x, y, vx: (Math.random() - 0.5) * 90, vy: -20 - Math.random() * 40, life: 0.35, color: COLOR.coolant, kind: 'kuehlung' });
       }
     }
     const g = this.g;
     this.particles = this.particles.filter((p) => {
       p.life -= dt;
       if (p.life <= 0) return false;
-      if (p.kind !== 'rauch' && p.kind !== 'kuehlung') p.vy += dt * (p.kind === 'funke' ? 260 : 330);
+      if (p.kind !== 'rauch') p.vy += dt * (p.kind === 'funke' ? 260 : 330);
       p.x += p.vx * dt;
       p.y += p.vy * dt;
       if (p.x < INNER.x + 1 || p.x > INNER.x + INNER.width - 3 || p.y < INNER.y + 1 || p.y > INNER.y + INNER.height - 3) return false;
@@ -651,7 +675,7 @@ export class MachineRenderer {
     this.fallTime += dt;
     if (this.held) return;
     const at = this.fallenPose(fallen);
-    this.drawStock(fallen.stock, false, at.z, at.r);
+    this.drawStock(fallen.stock, at.z, at.r);
   }
 
   /** Teil in der Hand, hängt am Mauszeiger */
@@ -660,11 +684,11 @@ export class MachineRenderer {
     const stock = session.fallen?.stock;
     const z = this.z(this.held.x);
     const r = this.r(this.held.y);
-    if (stock) this.drawStock(stock, false, z - (stock.materialBack() ?? stock.zStart) / 2, r);
+    if (stock) this.drawStock(stock, z - (stock.materialBack() ?? stock.zStart) / 2, r);
     else if (session.clamp) {
       const front = session.clamp.stock.materialFront() ?? 0;
       const back = session.clamp.stock.materialBack() ?? 0;
-      this.drawStock(session.clamp.stock, false, z - (front + back) / 2, r);
+      this.drawStock(session.clamp.stock, z - (front + back) / 2, r);
     }
   }
 
@@ -689,7 +713,7 @@ export class MachineRenderer {
     } else if (this.hover === 'teil' && session.clamp) {
       const R = session.clamp.stock.maxRadius() + 1;
       at = frame(0, (session.clamp.stock.materialFront() ?? 0) + 1, -R, R);
-      text = 'Teil herausnehmen';
+      text = session.canSawOff ? 'Hängt noch an der Stange' : 'Teil herausnehmen';
     } else if (this.hover === 'futter') {
       at = frame(-JAWS.length - 26, 0, -42, 42);
       text = session.clamp && !session.clamp.remainder ? 'Neu spannen' : session.barInSpindle ? 'Material herausziehen' : 'Teil einlegen';
@@ -712,10 +736,10 @@ export class MachineRenderer {
     }
     const heldFromChuck = this.held !== null && !session.fallen;
     if (session.clamp && !heldFromChuck) {
-      this.drawStock(session.clamp.stock, session.spindle.on, 0, 0, face);
+      this.drawStock(session.clamp.stock, 0, 0, face);
       return;
     }
-    if (session.barInSpindle) this.cylinder(face, BAR_REST, (session.job?.program.header.XA ?? 20) / 2);
+    if (session.barInSpindle) this.cylinder(face, BAR_REST, (session.blankDiameter || 20) / 2);
     else this.drawStop(session.stop?.back ?? face + 2);
   }
 

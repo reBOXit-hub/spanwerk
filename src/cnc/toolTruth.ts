@@ -1,4 +1,5 @@
 import type { ToolKind } from '../data/tools';
+import { defaultOverhang } from './toolOverhang';
 import { DEFAULT_LENGTHS, type ToolEntry } from './toolTable';
 
 /**
@@ -39,13 +40,14 @@ export interface ToolLengths {
   Z: number;
 }
 
-export function trueToolLengths(tool: Pick<ToolEntry, 'id' | 'plateNo' | 'mountSeed'> & { kind: ToolKind }): ToolLengths {
+export function trueToolLengths(tool: Pick<ToolEntry, 'id' | 'plateNo' | 'mountSeed' | 'cuttingWidth'> & { overhang?: number } & { kind: ToolKind }): ToolLengths {
   const base = DEFAULT_LENGTHS[tool.kind];
   // Eine neue Platte sitzt bis zu ±0,05 mm anders
   const plateX = tool.plateNo > 0 ? (hash01(`${tool.id}:X:${tool.plateNo}`) - 0.5) * 0.1 : 0;
   const plateZ = tool.plateNo > 0 ? (hash01(`${tool.id}:Z:${tool.plateNo}`) - 0.5) * 0.1 : 0;
   return {
-    X: tool.kind === 'bohrer' ? 0 : round3(base.X + estimateError(`${tool.id}:X:${tool.mountSeed}`) + plateX),
+    // weiter ausgespannt = länger (X ist ein Durchmessermaß)
+    X: tool.kind === 'bohrer' ? 0 : round3(base.X + 2 * ((tool.overhang ?? defaultOverhang(tool)) - defaultOverhang(tool)) + estimateError(`${tool.id}:X:${tool.mountSeed}`) + plateX),
     Z: round3(base.Z + estimateError(`${tool.id}:Z:${tool.mountSeed}`) + plateZ),
   };
 }

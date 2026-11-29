@@ -30,6 +30,8 @@ export interface SurfaceInput {
   wear?: number;
   /** Ausspannlänge geteilt durch Durchmesser */
   overhang?: number;
+  /** Faktor für zu weit ausgespannte Werkzeuge (1 = in Ordnung) */
+  toolOverhang?: number;
   /** 1 = gute Kühlung, größer = rauer */
   coolant?: number;
 }
@@ -56,6 +58,7 @@ export function roughnessRa(s: SurfaceInput): number {
     buildUpFactor(s.material, s.tool.cuttingMaterial, s.vc) *
     (1 + 0.8 * Math.min(1, Math.max(0, s.wear ?? 0))) *
     chatterFactor(s.overhang ?? 0) *
+    (1 + 1.5 * (Math.max(1, s.toolOverhang ?? 1) - 1)) *
     (s.coolant ?? 1);
   return Math.max(MIN_RA, (rt / 4) * factor);
 }
@@ -103,6 +106,8 @@ export function measureSurfaces(surfaces: readonly PartSurface[], stock: StockPr
 }
 
 /** Oberflächen, die in dieser Aufspannung geprüft werden */
-export function surfacesForSetup(part: PartDefinition, setup: 1 | 2): readonly PartSurface[] {
-  return (setup === 1 && part.setup1Surfaces ? part.setup1Surfaces : part.surfaces) ?? [];
+export function surfacesForSetup(part: PartDefinition, setup: 1 | 2, setups: 1 | 2 = part.setup2StockOutline ? 2 : 1): readonly PartSurface[] {
+  const all = part.surfaces ?? [];
+  if (setup === 2 || setups === 1) return all;
+  return part.setup1Surfaces ?? all.filter((s) => s.kind !== 'stirn-hinten');
 }

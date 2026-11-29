@@ -2,9 +2,14 @@ import { describe, expect, it } from 'vitest';
 import { createInspection, featureAt, measuredAllowance, measureFeature, plannedAllowance, suggestedCorrection, summarizeLot } from '../src/cnc/inspection';
 import { HOME, MachineSession, PROBE, type MachineJob } from '../src/cnc/machineSession';
 import { StockProfile } from '../src/cnc/stock';
-import { createDefaultToolTable, createDefaultWorkOffsets, findTool } from '../src/cnc/toolTable';
+import { createDefaultToolTable, createDefaultWorkOffsets, findTool, setOverhang, toolCatalog } from '../src/cnc/toolTable';
+import { cutLoad } from '../src/cnc/programRun';
+import { simulateProgram } from '../src/cnc/simulator';
+import { roughnessRa } from '../src/cnc/surface';
+import { overhangFactor } from '../src/cnc/toolOverhang';
+import { findMaterial } from '../src/data/materials';
 import { lengthError, trueToolLengths } from '../src/cnc/toolTruth';
-import { clampBlank, extractPart, turnAround } from '../src/cnc/workpiece';
+import { clampBlank, dimensionsForSetup, extractPart, setup2Outline, turnAround } from '../src/cnc/workpiece';
 import { createTutorialT2, createTutorialT3Setup1, createTutorialT3Setup2, EXAMPLE_MATERIAL_ID } from '../src/data/examplePrograms';
 import { BAUER_DL180 } from '../src/data/machines';
 import { findPart } from '../src/data/parts';
@@ -195,7 +200,10 @@ describe('Werkstück-Nullpunkt', () => {
 
   it('verlangt vor dem Einfahren ein Rohteil mit Ausspannlänge', () => {
     const s = session();
-    s.loadJob({ ...jobT2(), id: 'anderes' });
+    // anderes Programm zum selben Teil: das Rohteil bleibt gespannt; ein anderes Teil braucht ein neues
+    s.loadJob({ ...jobT2(), id: 'kopie' });
+    expect(s.clamp).not.toBeNull();
+    s.loadJob({ ...jobT2(), id: 'anderes', part: undefined });
     expect(s.clamp).toBeNull();
     expect(s.checklist()[0]).toMatchObject({ ok: false });
     expect(s.clampBlank('stange', 37).ok).toBe(false); // Tür zu
@@ -509,6 +517,181 @@ describe('Programm einfahren', () => {
     expect(s.decide('verwendet')).toBe(true);
     expect(s.parts).toHaveLength(2);
   }, 60000);
+});
+
+describe('Stange und Abtrennen', () => {
+  function ready(change: (job: MachineJob) => void = () => {}, protrusion?: number): MachineSession {
+    const job = jobT2();
+    change(job);
+    const s = session(job);
+    if (protrusion !== undefined) clampBlankByHand(s, protrusion);
+    setUp(s);
+    ok(s.setMode('AUTO'));
+    s.single = 'aus';
+    return s;
+  }
+
+  it('behält die Kontur am Stangenende für das nächste Teil', () => {
+    const s = ready();
+    expect(runAll(s)).toBe('fertig');
+    ok(s.toggleDoor());
+    ok(s.takePart());
+    const rest = s.clamp!.stock;
+    const front = rest.materialFront()!;
+    // hinter dem Abstich ist die Stange schon ein Stück auf Ø 20 gedreht
+    const stub = rest.diameterAt(front - 0.2)!;
+    const behind = s.clamp!.behind;
+    ok(s.clampBlank('stange', 37));
+    const now = s.clamp!.stock;
+    expect(now.diameterAt(now.materialFront()! - 0.2)).toBeCloseTo(stub, 2);
+    expect(now.diameterAt(5)).toBeCloseTo(25, 2);
+    // die Stange ist um das abgestochene Teil kürzer geworden
+    expect(s.clamp!.behind).toBeCloseTo(behind + front - now.materialFront()!, 1);
+  }, 30000);
+
+  it('lässt etwas zu weit ausgespanntes Material nicht in der Luft schweben', () => {
+    const s = ready(() => {}, 38.4);
+    expect(runAll(s)).toBe('fertig');
+    // genau ein Teil liegt in den Spänen, im Futter steckt ein einziges Stück
+    expect(s.fallen).not.toBeNull();
+    expect(s.clamp!.stock.pieces()).toHaveLength(1);
+    expect(s.clamp!.remainder).toBe(true);
+    ok(s.toggleDoor());
+    ok(s.takePart());
+    expect(s.inspection!.trulyBad).toEqual([]);
+  }, 30000);
+
+  it('hinterlässt bei jeder Ausspannlänge genau ein Teil oder einen Crash', () => {
+    for (const p of [36, 37.5, 38, 39, 40, 41.5]) {
+      const s = ready(() => {}, p);
+      s.ncStart();
+      if (s.run?.state !== 'laeuft') s.ncStart();
+      const end = runOn(s);
+      if (end === 'crash') continue;
+      expect(end, `${p} mm`).toBe('fertig');
+      expect(s.fallen, `${p} mm`).not.toBeNull();
+      expect(s.clamp!.stock.pieces(), `${p} mm`).toHaveLength(1);
+      ok(s.toggleDoor());
+      ok(s.takePart());
+    }
+  }, 90000);
+
+  it('bricht den Faden in der Mitte, auch wenn der Abstecher verschlissen ist', () => {
+    const s = ready();
+    s.toolTable = { ...s.toolTable, tools: s.toolTable.tools.map((t) => (t.id === 'ABSTECHER_3' ? { ...t, wear: 0.6 } : t)) };
+    s.tempo = 10;
+    expect(runAll(s)).toBe('fertig');
+    expect(s.fallen).not.toBeNull();
+    expect(s.clamp!.stock.pieces()).toHaveLength(1);
+    ok(s.toggleDoor());
+    ok(s.takePart());
+  }, 30000);
+
+  it('gibt ein nicht abgestochenes Teil nicht her: noch einmal laufen lassen oder absägen', () => {
+    const s = ready((job) => job.program.steps.pop());
+    expect(runAll(s)).toBe('fertig');
+    expect(s.events.some((e) => e.type === 'meldung' && e.text.includes('hängt noch an der Stange'))).toBe(true);
+    ok(s.toggleDoor());
+    expect(s.takePart().ok).toBe(false);
+    expect(s.canSawOff).toBe(true);
+
+    // Abstich ergänzen und noch einmal starten: das Werkstück bleibt gespannt
+    s.loadJob(jobT2());
+    expect(s.clamp!.touched).toBe(true);
+    ok(s.toggleDoor());
+    s.ncStart();
+    s.ncStart();
+    expect(runOn(s)).toBe('fertig');
+    expect(s.fallen).not.toBeNull();
+    ok(s.toggleDoor());
+    ok(s.takePart());
+    expect(s.inspection!.trulyBad).toEqual([]);
+  }, 60000);
+
+  it('sägt das Teil dicht vor den Backen ab', () => {
+    const s = ready((job) => job.program.steps.pop());
+    expect(runAll(s)).toBe('fertig');
+    ok(s.toggleDoor());
+    const front = s.clamp!.stock.materialFront()!;
+    ok(s.sawOff());
+    expect(s.clamp!.remainder).toBe(true);
+    expect(s.inspection!.stock.materialBack()).toBeCloseTo(-(front - 4), 1);
+    expect(s.inspection!.trulyBad).toContain('length');
+    expect(s.clamp!.stock.materialFront()).toBeCloseTo(2, 1);
+  }, 30000);
+
+  it('nimmt Material aus dem Auftrag und legt die Reste zurück', () => {
+    const s = session();
+    const supply = { materialId: EXAMPLE_MATERIAL_ID, diameter: 25, pieces: [{ length: 100, count: 1 }] };
+    s.setSupply(supply);
+    s.loadJob(jobT2());
+    expect(s.clamp).toBeNull();
+    ok(s.toggleDoor());
+    ok(s.clampBlank('stange', 37));
+    expect(supply.pieces).toEqual([]);
+    expect(s.clamp!.behind + s.clamp!.stock.materialFront()!).toBeCloseTo(100, 6);
+    // länger als die Stange geht nicht
+    expect(s.clampBlank('stange', 98).ok).toBe(false);
+    s.releaseMaterial();
+    expect(supply.pieces).toEqual([{ length: 100, count: 1 }]);
+    expect(s.clamp).toBeNull();
+  });
+});
+
+describe('Ausspannung der Werkzeuge', () => {
+  const withOverhang = (id: string, overhang: number) => {
+    const table = createDefaultToolTable(BAUER_DL180.turretSlots, () => 0.37);
+    return setOverhang(table, id, overhang);
+  };
+
+  it('ändert die Werkzeuglänge und verlangt neues Vermessen', () => {
+    const result = withOverhang('SCHRUPPER_80', 35);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const before = findTool(createDefaultToolTable(8, () => 0.37), 'SCHRUPPER_80')!;
+    const after = findTool(result.table, 'SCHRUPPER_80')!;
+    expect(after.measured).toBe(false);
+    expect(trueToolLengths(after).X - trueToolLengths(before).X).toBeCloseTo(20, 6);
+    expect(withOverhang('SCHRUPPER_80', 5).ok).toBe(false);
+    expect(withOverhang('SCHRUPPER_80', 200).ok).toBe(false);
+  });
+
+  it('zu kurz: der Halter stößt an, die Simulation zeigt es vorher', () => {
+    const result = withOverhang('ABSTECHER_3', 12);
+    if (!result.ok) throw new Error(result.message);
+    const sim = simulateProgram(jobT2().program, { materialId: EXAMPLE_MATERIAL_ID, tools: toolCatalog(result.table) });
+    expect(sim.crash?.message).toContain('halter');
+    expect(sim.crash?.explanation).toContain('12 mm ausgespannt');
+    const fine = simulateProgram(jobT2().program, { materialId: EXAMPLE_MATERIAL_ID, tools: toolCatalog(createDefaultToolTable(8, () => 0.37)) });
+    expect(fine.crash).toBeNull();
+  });
+
+  it('zu lang: rauer und stärker belastet', () => {
+    const result = withOverhang('SCHLICHTER_35', 45);
+    if (!result.ok) throw new Error(result.message);
+    const tool = findTool(result.table, 'SCHLICHTER_35')!;
+    expect(overhangFactor(tool)).toBe(1.5);
+    const material = findMaterial(EXAMPLE_MATERIAL_ID)!;
+    const load = (t: typeof tool) => cutLoad(t, material, BAUER_DL180, { ap: 1, feed: 0.1, vc: 200, power: 0.5 });
+    const normal = { ...tool, overhang: 25 };
+    expect(load(tool).mechanical).toBeCloseTo(load(normal).mechanical * 1.5, 5);
+    const base = { feed: 0.1, tool, material, vc: 250 };
+    expect(roughnessRa({ ...base, toolOverhang: 1.5 })).toBeCloseTo(roughnessRa(base) * 1.75, 5);
+  });
+});
+
+describe('Aufspannungen frei wählen', () => {
+  it('prüft dasselbe Teil je nach Wahl als fertig oder als Zwischenstand', () => {
+    const part = findPart('distanzbolzen')!;
+    expect(dimensionsForSetup(part, 1, 1).map((d) => d.id)).toContain('chamfer-back');
+    expect(dimensionsForSetup(part, 1, 2).map((d) => d.id)).not.toContain('chamfer-back');
+    const simple = findPart('anschlagbolzen')!;
+    const raw = dimensionsForSetup(simple, 1, 2).find((d) => d.id === 'length')!;
+    expect(raw).toMatchObject({ nominal: 30.5, finishedNominal: 30 });
+    expect(setup2Outline(simple)[0]).toEqual({ z: 0.5, diameter: 20 });
+    const s = session({ ...jobT2(), setups: 2 });
+    expect(s.setups).toBe(2);
+  });
 });
 
 describe('Werkstück und Prüfprotokoll', () => {

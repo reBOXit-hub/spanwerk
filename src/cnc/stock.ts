@@ -27,6 +27,13 @@ export interface SweepResult {
   touchedWidth: number;
   /** größte Überdeckung von Plattenrest/Halter mit Material in mm (0 = keine Kollision) */
   bodyContact: number;
+  /** Überdeckung der Werkzeugaufnahme (Klemmhalter) mit Material in mm */
+  blockContact: number;
+}
+
+/** Stößt der Weg irgendwo an: Schneide, Plattenrest/Schaft oder Aufnahme? */
+export function collides(hit: SweepResult, depth: number): boolean {
+  return hit.maxDepth > depth || hit.bodyContact > depth || hit.blockContact > depth;
 }
 
 /** Abtrag unter dieser Länge (mm) zählt nicht als Berührung. */
@@ -78,6 +85,9 @@ function hullInterval(hull: Hull | null, z: number): [number, number] | null {
 /** Rauheit von unbearbeitetem Material (Ra in µm) und von fertig vorgegebenen Konturen */
 const RAW_SURFACE = 12.5;
 const MACHINED_SURFACE = 1.6;
+
+/** Gespeichertes Profil von vorne nach hinten: je Lauf Anzahl Scheiben, Außenradius, Ra */
+export type SavedProfile = number[];
 
 export class StockProfile {
   readonly zStart: number;
@@ -172,6 +182,92 @@ export class StockProfile {
     return copy;
   }
 
+  /** Zusammenhängende Materialstücke von hinten (Futter) nach vorne */
+  pieces(): { first: number; last: number }[] {
+    const list: { first: number; last: number }[] = [];
+    for (let i = 0; i < this.count; i++) {
+      if (this.segs[i]!.length === 0) continue;
+      const current = list.at(-1);
+      if (current && current.last === i - 1) current.last = i;
+      else list.push({ first: i, last: i });
+    }
+    return list;
+  }
+
+  /**
+   * Hauchdünne Verbindungen brechen ab (Butzen beim Abstechen): Scheiben bis zu diesem Radius,
+   * hinter denen nach vorne noch dickeres Material hängt, verschwinden.
+   */
+  breakNecks(radius: number): void {
+    let thicker = false;
+    for (let i = this.count - 1; i >= 0; i--) {
+      const r = this.segs[i]!.at(-1);
+      if (r === undefined) continue;
+      if (r > radius) thicker = true;
+      else if (thicker) this.segs[i] = [];
+    }
+  }
+
+  /** Vorderes Ende eines anderen Profils übernehmen (Planfläche an Planfläche). */
+  copyEnd(other: StockProfile): this {
+    let to = this.frontIndex();
+    let from = other.frontIndex();
+    this.frontRa = other.faceRa('vorne') ?? RAW_SURFACE;
+    for (; to >= 0 && from >= 0 && other.segs[from]!.length > 0; to--, from--) {
+      this.segs[to] = [...other.segs[from]!];
+      this.ra[to] = other.ra[from]!;
+    }
+    return this;
+  }
+
+  private frontIndex(): number {
+    let i = this.count - 1;
+    while (i >= 0 && this.segs[i]!.length === 0) i--;
+    return i;
+  }
+
+  /** Bearbeitetes vorderes Ende zum Speichern; null, wenn es noch roh ist (nur Vollmaterial) */
+  saveEnd(): SavedProfile | null {
+    const front = this.frontIndex();
+    if (front < 0) return null;
+    const maxR = this.maxRadius();
+    // bis zur letzten Scheibe, die nicht mehr roh ist
+    let back = front;
+    let last = -1;
+    for (; back >= 0 && this.segs[back]!.length > 0; back--) {
+      const r = this.segs[back]!.at(-1)!;
+      if (r < maxR - 1e-3 || this.ra[back]! < RAW_SURFACE - 1e-3) last = back;
+    }
+    const face = this.faceRa('vorne') ?? RAW_SURFACE;
+    if (last < 0 && face >= RAW_SURFACE - 1e-3) return null;
+    const runs: SavedProfile = [Math.round(face * 100) / 100];
+    for (let i = front; i >= Math.max(0, last); i--) {
+      const r = Math.round(this.segs[i]!.at(-1)! * 1000) / 1000;
+      const ra = Math.round(this.ra[i]! * 100) / 100;
+      const n = runs.length;
+      if (n > 3 && runs[n - 2] === r && runs[n - 1] === ra) runs[n - 3]!++;
+      else runs.push(1, r, ra);
+    }
+    return runs;
+  }
+
+  /** Gegenstück zu saveEnd: vorderes Ende als eigenes Profil mit Planfläche bei z = 0 */
+  static loadEnd(saved: SavedProfile, dz = 0.01): StockProfile | null {
+    const count = saved.slice(1).reduce((sum, v, i) => (i % 3 === 0 ? sum + v : sum), 0);
+    if (count < 1) return null;
+    const segs: Intervals[] = [];
+    const ra: number[] = [];
+    for (let k = 1; k + 2 < saved.length + 0; k += 3) {
+      for (let n = 0; n < saved[k]!; n++) {
+        segs.push([0, saved[k + 1]!]);
+        ra.push(saved[k + 2]!);
+      }
+    }
+    segs.reverse();
+    ra.reverse();
+    return StockProfile.fromSlices(-segs.length * dz, dz, segs).withSurface(Float32Array.from(ra), saved[0]!, RAW_SURFACE);
+  }
+
   /** Ra der Außenfläche bei z in µm */
   raAt(z: number): number {
     const i = this.indexAt(z);
@@ -187,6 +283,13 @@ export class StockProfile {
     const next = i - step;
     if (next < 0 || next >= this.count) return side === 'vorne' ? this.frontRa : this.backRa;
     return this.ra[next]!;
+  }
+
+  /** Stirnfläche vorne wurde abgesägt: Ra der Nachbarscheibe zurücksetzen */
+  markSawnFront(): void {
+    const front = this.frontIndex();
+    if (front + 1 < this.count) this.ra[front + 1] = RAW_SURFACE;
+    this.frontRa = RAW_SURFACE;
   }
 
   /** Stirnfläche hinten wurde abgesägt */
@@ -256,9 +359,10 @@ export class StockProfile {
     const rho = shape.noseRadius;
     const cutHull = sweepPolygon(shape.cutting, from, to);
     const bodyHull = sweepPolygon(shape.body, from, to);
+    const blockHull = sweepPolygon(shape.block ?? [], from, to);
     let zMin = Math.min(from.z, to.z) - rho;
     let zMax = Math.max(from.z, to.z) + rho;
-    for (const hull of [cutHull, bodyHull]) {
+    for (const hull of [cutHull, bodyHull, blockHull]) {
       if (!hull) continue;
       zMin = Math.min(zMin, hull.zMin);
       zMax = Math.max(zMax, hull.zMax);
@@ -269,6 +373,7 @@ export class StockProfile {
     let maxDepth = 0;
     let removedArea = 0;
     let bodyContact = 0;
+    let blockContact = 0;
     let firstTouched = -1;
     let lastTouched = -1;
 
@@ -296,6 +401,8 @@ export class StockProfile {
       if (body && after.length > 0) {
         bodyContact = Math.max(bodyContact, overlap(after, body[0], body[1]));
       }
+      const block = hullInterval(blockHull, z);
+      if (block && after.length > 0) blockContact = Math.max(blockContact, overlap(after, block[0], block[1]));
       if (apply) {
         this.segs[i] = after;
         if (ra !== null && removed > SURFACE_TOLERANCE) this.ra[i] = ra;
@@ -303,7 +410,7 @@ export class StockProfile {
     }
 
     const touchedWidth = firstTouched < 0 ? 0 : (lastTouched - firstTouched + 1) * this.dz;
-    return { maxDepth, removedArea, touchedWidth, bodyContact };
+    return { maxDepth, removedArea, touchedWidth, bodyContact, blockContact };
   }
 }
 

@@ -13,6 +13,7 @@ import {
 } from '../cnc/programLibrary';
 import { BAUER_DL180 } from '../data/machines';
 import { findMaterial, MATERIALS } from '../data/materials';
+import { usualSetups } from '../cnc/workpiece';
 import { generatedPartId } from '../cnc/partGenerator';
 import { ORDER_PARTS } from '../data/orderParts';
 import { findPart, TUTORIAL_PARTS } from '../data/parts';
@@ -38,8 +39,24 @@ export interface ProgramManagerHost {
   activeId(): string;
 }
 
+/** fertig = nach einer Aufspannung fertig, sonst Seite 1 oder 2 von zweien */
+type SetupMode = 'fertig' | 'seite1' | 'seite2';
+const SETUP_MODES: readonly (readonly [SetupMode, string])[] = [
+  ['fertig', 'eine, danach fertig'],
+  ['seite1', 'Seite 1 von 2'],
+  ['seite2', 'Seite 2 von 2'],
+];
+
+function modeOf(file: { setup: 1 | 2; setups: 1 | 2 }): SetupMode {
+  return file.setup === 2 ? 'seite2' : file.setups === 2 ? 'seite1' : 'fertig';
+}
+
+function setupsOf(mode: SetupMode): { setup: 1 | 2; setups: 1 | 2 } {
+  return { setup: mode === 'seite2' ? 2 : 1, setups: mode === 'fertig' ? 1 : 2 };
+}
+
 type Form =
-  | { type: 'programm'; name: string; materialId: string; partId: string; setup: 1 | 2 }
+  | { type: 'programm'; name: string; materialId: string; partId: string; mode: SetupMode }
   | { type: 'ordner'; name: string }
   | { type: 'umbenennen'; name: string };
 
@@ -162,7 +179,7 @@ export class ProgramManager {
       program: emptyProgram(name),
       materialId: part?.material ?? form.materialId,
       partId: part?.id ?? '',
-      setup: part?.setup2StockOutline ? form.setup : 1,
+      ...setupsOf(part ? form.mode : 'fertig'),
       tutorial: false,
       folder: this.folder,
     };
@@ -281,7 +298,8 @@ export class ProgramManager {
     row.type = 'button';
     const part = findPart(file.partId);
     const steps = file.program.steps.length;
-    row.append(el('span', 'dt-manager-info', `${part ? `${part.drawingNumber} ${part.name}` : 'frei'} · ${findMaterial(file.materialId)?.name ?? '?'} · ${steps} ${steps === 1 ? 'Schritt' : 'Schritte'}`));
+    const side = !part ? '' : modeOf(file) === 'fertig' ? ' · 1 Aufsp.' : modeOf(file) === 'seite1' ? ' · Seite 1/2' : ' · Seite 2/2';
+    row.append(el('span', 'dt-manager-info', `${part ? `${part.drawingNumber} ${part.name}` : 'frei'}${side} · ${findMaterial(file.materialId)?.name ?? '?'} · ${steps} ${steps === 1 ? 'Schritt' : 'Schritte'}`));
     row.classList.toggle('dt-selected', file.id === this.selectedId);
     row.classList.toggle('dt-cut', this.clipboard?.action === 'cut' && this.clipboard.file.id === file.id);
     // Das Neuzeichnen verschluckt den Doppelklick des Browsers, darum selbst erkennen
@@ -344,7 +362,9 @@ export class ProgramManager {
           ...(form.partId.startsWith('gen:') && part ? [[form.partId, `${part.drawingNumber} ${part.name}`] as const] : []),
         ], form.partId, (v) => {
           // ein Zufallsteil bekommt gleich seine feste Kennung
+          const before = form.partId;
           form.partId = v.startsWith('neu:') ? generatedPartId(Number(v.slice(4)), Math.floor(Math.random() * 1e6)) : v;
+          if (before !== form.partId) form.mode = usualSetups(findPart(form.partId)) === 2 ? 'seite1' : 'fertig';
         }),
         el('span', 'dt-unit', ''),
         label('Werkstoff'),
@@ -353,13 +373,13 @@ export class ProgramManager {
         }, part !== undefined),
         el('span', 'dt-unit', part ? 'laut Zeichnung' : ''),
       );
-      if (part?.setup2StockOutline) {
+      if (part) {
         grid.append(
           label('Aufspannung'),
-          select([['1', 'Seite 1'], ['2', 'Seite 2']], String(form.setup), (v) => {
-            form.setup = v === '2' ? 2 : 1;
+          select(SETUP_MODES, form.mode, (v) => {
+            form.mode = v as SetupMode;
           }),
-          el('span', 'dt-unit', ''),
+          el('span', 'dt-unit', usualSetups(part) === 2 ? 'meist zwei Seiten' : 'meist in einer'),
         );
       }
     }
@@ -379,7 +399,7 @@ export class ProgramManager {
     const file = this.selected;
     this.host.setSoftkeys([
       { label: 'Öffnen', action: () => this.openSelected(), disabled: !file },
-      { label: 'Neu', action: () => this.openForm({ type: 'programm', name: '', materialId: '11SMnPb30', partId: '', setup: 1 }) },
+      { label: 'Neu', action: () => this.openForm({ type: 'programm', name: '', materialId: '11SMnPb30', partId: '', mode: 'fertig' }) },
       { label: 'Neuer\nOrdner', action: () => this.openForm({ type: 'ordner', name: '' }), disabled: folderDepth(this.folder) >= MAX_DEPTH },
       { label: 'Kopieren', action: () => this.copy(), disabled: !file },
       { label: 'Aus-\nschneiden', action: () => this.cut(), disabled: !file },
@@ -389,8 +409,18 @@ export class ProgramManager {
     ], [
       { label: 'Um-\nbenennen', action: () => this.rename() },
       { label: 'Ordner in\noberster\nEbene', action: () => this.newTopFolder() },
-      EMPTY, EMPTY, EMPTY, EMPTY, EMPTY, EMPTY,
+      { label: 'Auf-\nspannung\nwechseln', action: () => this.cycleSetup(), disabled: !file || !findPart(file.partId) }, EMPTY, EMPTY, EMPTY, EMPTY, EMPTY,
     ]);
+  }
+
+  /** eine Aufspannung → Seite 1 von 2 → Seite 2 von 2 */
+  private cycleSetup(): void {
+    const file = this.selected;
+    if (!file) return;
+    const modes = SETUP_MODES.map(([m]) => m);
+    const next = modes[(modes.indexOf(modeOf(file)) + 1) % modes.length]!;
+    this.programs = this.programs.map((p) => (p.id === file.id ? { ...p, ...setupsOf(next) } : p));
+    this.commit(`${file.program.name}: Aufspannung ${SETUP_MODES.find(([m]) => m === next)![1]}.`);
   }
 
   private newTopFolder(): void {

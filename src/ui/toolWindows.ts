@@ -2,6 +2,7 @@ import {
   findTool,
   loadTool,
   magazineTools,
+  setOverhang,
   slotOf,
   unloadTool,
   updateTool,
@@ -11,6 +12,7 @@ import {
   type ToolTable,
   type WorkOffsetName,
 } from '../cnc/toolTable';
+import { overhangLimit } from '../cnc/toolOverhang';
 import { taylorConstants, taylorToolLife, wearState } from '../cnc/wear';
 import { formatDecimal, parseDecimal } from '../core/decimal';
 import { findMaterial } from '../data/materials';
@@ -356,6 +358,7 @@ export class OffsetWindow {
           noseRadius: num(tool.noseRadius),
           cuttingWidth: num(tool.cuttingWidth),
           diameter: num(tool.diameter ?? 8),
+          overhang: num(tool.overhang),
           lengthX: num(tool.lengthX),
           lengthZ: num(tool.lengthZ),
         },
@@ -403,6 +406,7 @@ export class OffsetWindow {
     } else {
       fields.push({ key: 'diameter', label: 'Bohrer-Ø', readOnly: true, unit: 'mm' });
     }
+    if (kind !== 'bohrer') fields.push({ key: 'overhang', label: 'Ausspannung', unit: `mm (ruhig bis ${num(overhangLimit({ kind, cuttingWidth: parseDecimal(form.draft.cuttingWidth ?? '3') ?? 3 }))})` });
     fields.push({ key: 'lengthX', label: 'Länge X', unit: 'mm' }, { key: 'lengthZ', label: 'Länge Z', unit: 'mm' });
     return fields;
   }
@@ -441,7 +445,19 @@ export class OffsetWindow {
     const old = findTool(table, form.draft.id ?? '');
     if (!old) return;
     const changed: ToolEntry = { ...old, lengthX: numberOf('lengthX')!, lengthZ: numberOf('lengthZ')! };
-    if (this.apply(updateTool(table, changed), `${old.id} geändert.`)) this.form = null;
+    const overhang = old.kind === 'bohrer' ? old.overhang : numberOf('overhang')!;
+    const moved = overhang !== old.overhang;
+    const clamped = moved ? setOverhang(table, old.id, overhang) : { ok: true as const, table };
+    if (!clamped.ok) {
+      this.apply(clamped, '');
+      this.render();
+      return;
+    }
+    const result = updateTool(clamped.table, { ...changed, overhang, measured: moved ? false : old.measured });
+    const note = !moved
+      ? `${old.id} geändert.`
+      : `${old.id} ist jetzt ${num(overhang)} mm ausgespannt. Vermiss es neu.${overhang > overhangLimit(old) ? ' Achtung: zu weit, es schwingt. Das gibt raue Flächen und kann die Schneide kosten.' : ''}`;
+    if (this.apply(result, note)) this.form = null;
     this.render();
   }
 
@@ -511,20 +527,20 @@ export class OffsetWindow {
   }
 
   private toolList(): HTMLElement {
-    const { table, body } = this.table(['Platz', 'Typ', 'Name', 'D', 'Länge X', 'Länge Z', 'rε', 'SL', 'Winkel', 'B / Ø'], 'dt-tool-list');
+    const { table, body } = this.table(['Platz', 'Typ', 'Name', 'D', 'Ausspann.', 'Länge X', 'Länge Z', 'rε', 'SL', 'Winkel', 'B / Ø'], 'dt-tool-list');
     let magazine = false;
     for (const row of this.rows()) {
       if (row.slot === null && !magazine) {
         magazine = true;
         const tr = el('tr', 'dt-tool-section-row');
         const td = el('td', undefined, 'Magazin (virtuell)');
-        td.colSpan = 10;
+        td.colSpan = 11;
         tr.append(td);
         body.append(tr);
       }
       const t = row.tool;
       if (!t) {
-        body.append(this.toolRowElement(row, [placeText(row), '', '— frei —', '', '', '', '', '', '', '']));
+        body.append(this.toolRowElement(row, [placeText(row), '', '— frei —', '', '', '', '', '', '', '', '']));
         continue;
       }
       body.append(
@@ -533,6 +549,7 @@ export class OffsetWindow {
           toolIcon(t),
           t.id,
           '1',
+          t.kind === 'bohrer' ? '—' : `${num(t.overhang)}${t.overhang > overhangLimit(t) ? ' !' : ''}`,
           num(t.lengthX),
           num(t.lengthZ),
           t.kind === 'drehen-aussen' ? num(t.noseRadius) : '—',
@@ -588,7 +605,7 @@ export class OffsetWindow {
     const form = this.form!;
     const box = el('div', 'dt-offset-form');
     const titles: Record<FormState['type'], string> = {
-      aendern: 'Werkzeuglängen ändern',
+      aendern: 'Ausspannung und Längen ändern',
       verschleiss: 'Verschleißkorrektur',
       nullpunkt: 'Nullpunkt ändern',
     };
@@ -662,7 +679,7 @@ export class OffsetWindow {
     let vertical: Softkey[];
     if (this.tab === 'liste') {
       vertical = [
-        { label: 'Längen\nändern', action: () => this.openForm('aendern'), disabled: !tool },
+        { label: 'Aus-\nspannung\nLängen', action: () => this.openForm('aendern'), disabled: !tool },
         { label: 'Laden', action: () => this.loadSelected(), disabled: !tool || row?.slot !== null },
         { label: 'Entladen', action: () => this.unloadSelected(), disabled: !tool || row?.slot === null },
         EMPTY,

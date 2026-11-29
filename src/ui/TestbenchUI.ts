@@ -28,6 +28,7 @@ import {
   type TestbenchState,
 } from './testbenchStorage';
 import { TESTBENCH_CSS } from './testbenchStyles';
+import { THEME_CSS } from './theme';
 import { renderPartDrawing } from './partDrawing';
 import { el, EMPTY, NO_KEYS, type Softkey } from './dom';
 import { toolIcon } from './toolIcons';
@@ -305,6 +306,7 @@ export class TestbenchUI {
   private materialId: string;
   private partId: string;
   private setup: 1 | 2;
+  private setups: 1 | 2;
   private tutorial: boolean;
   private activeProgramId: string;
   private managerPrograms: ManagedProgram[];
@@ -342,13 +344,14 @@ export class TestbenchUI {
     this.materialId = findMaterial(initial.materialId) ? initial.materialId : EXAMPLE_MATERIAL_ID;
     this.partId = initial.partId;
     this.setup = initial.setup === 2 ? 2 : 1;
+    this.setups = initial.setups === 2 || this.setup === 2 ? 2 : 1;
     this.tutorial = initial.tutorial ?? true;
     this.activeProgramId = initial.activeProgramId;
     this.managerPrograms = initial.managerPrograms;
     this.folders = initial.folders;
 
     this.style = el('style');
-    this.style.textContent = TESTBENCH_CSS + MACHINE_CSS;
+    this.style.textContent = TESTBENCH_CSS + MACHINE_CSS + THEME_CSS;
     document.head.appendChild(this.style);
 
     this.root = el('div', 'dt-root');
@@ -388,6 +391,10 @@ export class TestbenchUI {
       renderer: () => this.events.machineRenderer(),
       setCursor: (cursor) => this.events.setCursor(cursor),
       leave: () => this.leaveMachine(),
+      simulate: () => {
+        this.leaveMachine();
+        this.startSimulation();
+      },
       refresh: () => this.renderStatus(),
     });
 
@@ -583,9 +590,9 @@ export class TestbenchUI {
       // Seite 2 liegt umgedreht in der Maschine; verglichen wird in der Lage der Zeichnung
       const raw = extractPart(this.lastPreview.stock)?.stock ?? this.lastPreview.stock;
       const stock = this.setup === 2 ? turnAround(raw) : raw;
-      const shown = { ...part, dimensions: dimensionsForSetup(part, this.setup) };
+      const shown = { ...part, dimensions: dimensionsForSetup(part, this.setup, this.setups) };
       const results = measurePart(shown, stock);
-      for (const s of measureSurfaces(surfacesForSetup(part, this.setup), stock)) {
+      for (const s of measureSurfaces(surfacesForSetup(part, this.setup, this.setups), stock)) {
         const row = el('div', 'dt-measurement-row');
         row.append(el('span', undefined, s.surface.label), el('span', undefined, `Ra ${s.ra === null ? '—' : num(s.ra, 1)} · höchstens ${num(s.surface.ra, 1)} µm`), el('b', s.ok ? 'dt-measure-passend' : 'dt-measure-uebermass', s.ok ? 'OK' : 'zu rau'));
         surfaceRows.push(row);
@@ -660,7 +667,7 @@ export class TestbenchUI {
     this.status.replaceChildren(
       el('b', undefined, 'DIALOG-T'),
       document.createTextNode(
-        `  │  ${area}  │  ${this.program.name}  │  ${part?.name ?? 'Freies Programm'} · Aufspannung ${this.setup}  │  ${material?.name ?? '?'}`,
+        `  │  ${area}  │  ${this.program.name}  │  ${part?.name ?? 'Freies Programm'} · ${this.setups === 1 ? 'eine Aufspannung' : `Seite ${this.setup} von 2`}  │  ${material?.name ?? '?'}`,
       ),
     );
     const leave = el('button', 'dt-leave', '◂ Werkstatt');
@@ -826,6 +833,7 @@ export class TestbenchUI {
       materialId: this.materialId,
       part: findPart(this.partId),
       setup: this.setup,
+      setups: this.setups,
     });
     this.machineUi.show(mode);
     this.machineUi.refreshAll();
@@ -855,6 +863,7 @@ export class TestbenchUI {
         materialId: this.materialId,
         partId: this.partId,
         setup: this.setup,
+        setups: this.setups,
         tutorial: this.tutorial,
         folder: this.managerPrograms[current]!.folder,
       };
@@ -864,6 +873,7 @@ export class TestbenchUI {
       materialId: this.materialId,
       partId: this.partId,
       setup: this.setup,
+      setups: this.setups,
       tutorial: this.tutorial,
       activeProgramId: this.activeProgramId,
       managerPrograms: this.managerPrograms,
@@ -977,10 +987,8 @@ export class TestbenchUI {
       this.cycleMenu === 'main'
         ? { label: 'Fräsen', disabled: true }
         : { label: 'Freistich', disabled: true },
-      this.cycleMenu === 'main'
-        ? { label: 'Simulation', action: () => this.startSimulation(), disabled: marking || this.program.steps.length === 0 }
-        : { label: 'Zurück', action: () => this.closeCycleGroup() },
-      this.cycleMenu === 'main' ? { label: 'Diverses', disabled: true } : EMPTY,
+      { label: 'Simu-\nlation', action: () => this.startSimulation(), disabled: marking || this.program.steps.length === 0 },
+      this.cycleMenu === 'main' ? { label: 'Diverses', disabled: true } : { label: 'Zurück', action: () => this.closeCycleGroup() },
       { label: 'Ändern', action: () => this.editSelected(), disabled: marking || this.selected >= this.program.steps.length },
       { label: 'Schritt\nlöschen', action: () => this.deleteTargets(), disabled: marking ? !hasTargets : !onStep },
     ], vertical);
@@ -1198,7 +1206,11 @@ export class TestbenchUI {
           this.managerPrograms = library.programs;
           this.folders = library.folders;
           const active = this.managerPrograms.find((file) => file.id === this.activeProgramId);
-          if (active) this.program.name = active.program.name;
+          if (active) {
+            this.program.name = active.program.name;
+            this.setup = active.setup;
+            this.setups = active.setups;
+          }
           this.changed();
           this.renderStatus();
         },
@@ -1219,6 +1231,7 @@ export class TestbenchUI {
     this.materialId = file.materialId;
     this.partId = file.partId;
     this.setup = file.setup;
+    this.setups = file.setups;
     this.tutorial = file.tutorial;
     this.selected = -1;
     this.markAnchor = null;

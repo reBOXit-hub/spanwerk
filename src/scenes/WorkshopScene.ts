@@ -1,7 +1,9 @@
 import * as Phaser from 'phaser';
 import { PALETTE, toColorNumber } from '../art/palette';
-import { LATHE_LAMP, LATHE_WINDOW, playerKey, WALK_FRAMES, type Facing } from '../art/workshopSprites';
+import { catKey, playerKey, WALK_FRAMES, type Facing } from '../art/characterSprites';
+import { LATHE_LAMP, LATHE_WINDOW, PC_SCREEN } from '../art/workshopSprites';
 import { LIMITS } from '../cnc/machineSession';
+import { Cat } from '../core/cat';
 import type { Game } from '../core/game';
 import { TILE, TileMap, type Point } from '../core/grid';
 import { machineStatus, type MachineStatus } from '../core/machineStatus';
@@ -9,7 +11,7 @@ import { describeStock } from '../core/materialStore';
 import { GAME_HEIGHT, GAME_WIDTH } from '../core/scaling';
 import { CHIP_COLORS } from '../data/materials';
 import { SHIFT_END, SHIFT_START } from '../data/shift';
-import { DECOR_TILES, GARAGE, PLACE_TEXTS, PLAYER_START, REACH, WALK_SPEED, WORKSHOP_OBJECTS, type WorkshopObject } from '../data/workshop';
+import { CAT_START, COFFEE_TEXTS, DECOR, DECOR_TILES, GARAGE, PLACE_TEXTS, PLAYER_START, REACH, WALK_SPEED, WORKSHOP_OBJECTS, type WorkshopObject } from '../data/workshop';
 import { el } from '../ui/dom';
 import { saveGame } from '../ui/gameStorage';
 import { materialView, toolView } from '../ui/warehouseViews';
@@ -40,6 +42,16 @@ interface Chip {
   color: number;
 }
 
+interface Mote {
+  kind: 'dampf' | 'staub' | 'note' | 'herz';
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  age: number;
+  life: number;
+}
+
 export class WorkshopScene extends Phaser.Scene {
   private state!: Game;
   private ui: WorkshopUI | null = null;
@@ -58,6 +70,13 @@ export class WorkshopScene extends Phaser.Scene {
   private light!: Phaser.GameObjects.Graphics;
   private wallClock!: Phaser.GameObjects.Graphics;
   private readonly images = new Map<string, Phaser.GameObjects.Image>();
+  private cat!: Cat;
+  private catImage!: Phaser.GameObjects.Image;
+  private catTime = 0;
+  /** Dampf, Staub, Noten und Herzen */
+  private motes: Mote[] = [];
+  private ambient!: Phaser.GameObjects.Graphics;
+  private moteSpawn = 0;
   private chips: Chip[] = [];
   private spindlePhase = 0;
   private lastFrame = performance.now();
@@ -126,7 +145,23 @@ export class WorkshopScene extends Phaser.Scene {
     place('ws-window', 64, -WALL_H + 2, -179);
     place('ws-rug', 0, 80, -178);
     place('ws-gate', 56, ROOM_H, -178);
-    for (const t of DECOR_TILES) place('ws-plant', t.x * TILE, (t.y + 1) * TILE - 26, (t.y + 1) * TILE);
+    // Wand: Poster, Feuerlöscher, Lampen
+    place('ws-poster', 49, -28, -177);
+    place('ws-loescher', 116, -18, -177);
+    for (const x of [18, 88, 134]) this.add.image(x, -WALL_H - 1, 'ws-lampe').setOrigin(0.5, 0).setDepth(905);
+    // Boden: Markierung vor der Maschine, Flecken, Späne
+    for (let x = 44; x < 116; x += 16) this.add.image(x, 50, 'ws-warnstreifen').setOrigin(0, 0).setDepth(-176).setAlpha(0.8).setCrop(0, 0, Math.min(16, 116 - x), 4);
+    place('ws-bodenspaene', 82, 33, -175);
+    place('ws-bodenspaene', 52, 36, -175).setFlipX(true);
+    place('ws-fleck', 118, 60, -176);
+    place('ws-fleck', 60, 98, -176).setFlipX(true);
+    place('ws-fleck', 4, 66, -176);
+    place('ws-bodenspaene', 2, 64, -175).setScale(0.8);
+    for (const d of DECOR) {
+      const bottom = (d.tiles.y + d.tiles.height) * TILE;
+      this.add.image((d.tiles.x + d.tiles.width / 2) * TILE, bottom, d.sprite).setOrigin(0.5, 1).setDepth(bottom - 0.5);
+    }
+    place('ws-radio', 146, -13, 16.5);
     for (const object of WORKSHOP_OBJECTS) {
       const t = object.tiles;
       const bottom = (t.y + t.height) * TILE;
@@ -135,6 +170,9 @@ export class WorkshopScene extends Phaser.Scene {
     }
     this.latheImage = this.images.get('drehmaschine')!;
     this.fx = this.add.graphics().setDepth(this.latheImage.depth + 0.5);
+    this.cat = new Cat(this.map, CAT_START);
+    this.catImage = this.add.image(this.cat.x, this.cat.y, catKey('sit')).setOrigin(0.5, 1);
+    this.ambient = this.add.graphics().setDepth(902);
     this.player = this.add.image(this.pos.x, this.pos.y, playerKey('down', 0)).setOrigin(0.5, 1);
     this.light = this.add.graphics().setDepth(900);
     this.marker = this.add.graphics().setDepth(1000);
@@ -165,6 +203,7 @@ export class WorkshopScene extends Phaser.Scene {
       event.preventDefault();
       const target = this.map.nearest(this.pos, REACH);
       if (target) this.use(target);
+      else if (this.cat.near(this.pos)) this.petCat();
     } else if (event.code === 'Space') {
       event.preventDefault();
       this.ui.setSpeed(this.state.speed === 0 ? 1 : 0);
@@ -197,6 +236,10 @@ export class WorkshopScene extends Phaser.Scene {
   private onClick(x: number, y: number): void {
     if (!this.ui || this.ui.windowOpen) return;
     const object = this.objectAt(x, y);
+    if (!object && this.cat.near({ x, y: y + 4 }, 10) && this.cat.near(this.pos, 26)) {
+      this.petCat();
+      return;
+    }
     if (object) {
       if (this.map.distanceTo(object, this.pos) <= REACH) {
         this.use(object);
@@ -210,6 +253,14 @@ export class WorkshopScene extends Phaser.Scene {
     const tx = Math.floor(x / TILE);
     const ty = Math.floor(y / TILE);
     this.path = this.map.findPath(this.pos, (gx, gy) => gx === tx && gy === ty) ?? [];
+  }
+
+  private petCat(): void {
+    this.cat.pet();
+    for (let i = 0; i < 4; i++) {
+      this.motes.push({ kind: 'herz', x: this.cat.x - 8 + i * 5, y: this.cat.y - 14 - (i % 2) * 4, vx: (Math.random() - 0.5) * 6, vy: -10 - Math.random() * 5, age: -i * 0.15, life: 1.4 });
+    }
+    this.ui?.tell('Span, die Werkstattkatze, schnurrt wie eine gut geschmierte Spindel.');
   }
 
   private use(object: WorkshopObject): void {
@@ -229,6 +280,11 @@ export class WorkshopScene extends Phaser.Scene {
       case 'buero':
         this.ui?.openPc(changed);
         break;
+      case 'kaffee':
+        this.ui?.tell(COFFEE_TEXTS[Math.floor(Math.random() * COFFEE_TEXTS.length)]!);
+        for (let i = 0; i < 5; i++) this.motes.push({ kind: 'dampf', x: 43 + Math.random() * 3, y: -6, vx: 0, vy: -7, age: -i * 0.2, life: 1.6 });
+        break;
+      case 'saege':
       case 'materiallager':
         this.ui?.openWindow(object.label, [materialView(this.state, { changed })], 'Schließen', changed, true);
         break;
@@ -282,6 +338,8 @@ export class WorkshopScene extends Phaser.Scene {
     this.drawPlayer(dt);
     const status = machineStatus(this.state.session);
     this.drawLathe(dt, status);
+    this.drawCat(ui.windowOpen ? 0 : dt);
+    this.drawAmbient(dt, status, ui.windowOpen);
     this.drawLight();
     this.drawMarker(now);
     ui.update();
@@ -388,8 +446,7 @@ export class WorkshopScene extends Phaser.Scene {
       front = Math.max(0, Math.min(16, (clamp.stock.materialFront() ?? 0) * 0.28));
       const radius = Math.max(1.5, Math.min(4, clamp.stock.maxRadius() * 0.2));
       g.fillStyle(c(PALETTE.steel), 1).fillRect(w.x + 5, axis - radius, front, radius * 2);
-      const line = axis - radius + ((this.spindlePhase * 1.4) % (radius * 2));
-      g.fillStyle(c(PALETTE.steelLight), 1).fillRect(w.x + 5, running ? Math.round(line) : axis - radius, front, 1);
+      g.fillStyle(c(PALETTE.steelLight), 1).fillRect(w.x + 5, axis - radius, front, 1);
     }
     // Revolver an seiner wirklichen Stelle, auf das Fenster gestaucht
     const pos = s.carriage();
@@ -436,6 +493,62 @@ export class WorkshopScene extends Phaser.Scene {
     }
   }
 
+  private drawCat(dt: number): void {
+    const cat = this.cat;
+    cat.update(dt);
+    this.catTime += dt;
+    const pose = cat.state === 'laeuft' ? (Math.floor(this.catTime * 6) % 2 === 0 ? 'walkA' : 'walkB') : cat.state === 'schlaeft' ? (Math.floor(this.catTime * 0.8) % 2 === 0 ? 'sleepA' : 'sleepB') : 'sit';
+    this.catImage.setTexture(catKey(pose)).setFlipX(cat.flip);
+    this.catImage.setPosition(Math.round(cat.x * ZOOM) / ZOOM, Math.round(cat.y * ZOOM) / ZOOM + 1).setDepth(cat.y - 0.2);
+  }
+
+  /** Dampf, Staub im Licht, Radiomusik, flackernder Bildschirm, Lampenschein */
+  private drawAmbient(dt: number, status: MachineStatus, paused: boolean): void {
+    const g = this.ambient;
+    g.clear();
+    const now = performance.now();
+    const { minute } = this.state.clock;
+    const day = Math.max(0, Math.min(1, (minute - SHIFT_START) / (SHIFT_END - SHIFT_START)));
+    // Lampen: morgens und abends heller
+    const lamp = 0.02 + 0.05 * Math.max(0, 1 - day / 0.2, (day - 0.75) / 0.25);
+    for (const x of [18, 88, 134]) {
+      g.fillStyle(0xffe9a8, lamp).fillTriangle(x - 7, -WALL_H + 7, x + 7, -WALL_H + 7, x + 30, 40).fillTriangle(x - 7, -WALL_H + 7, x + 30, 40, x - 30, 40);
+    }
+    // PC: laufende Zeile auf dem Bildschirm
+    const desk = this.images.get('buero');
+    if (desk) {
+      const sx = desk.x + PC_SCREEN.x;
+      const sy = desk.y - desk.height + PC_SCREEN.y;
+      const row = Math.floor(now / 500) % 4;
+      g.fillStyle(c(PALETTE.skyLight), 0.8).fillRect(sx + 1, sy + 1 + row * 2, 3 + ((row * 5 + Math.floor(now / 2000)) % 7), 1);
+      if (Math.floor(now / 400) % 2 === 0) g.fillStyle(c(PALETTE.ok), 1).fillRect(sx + PC_SCREEN.width - 2, sy + PC_SCREEN.height - 2, 1, 1);
+    }
+    if (!paused) {
+      this.moteSpawn += dt;
+      while (this.moteSpawn > 0.16) {
+        this.moteSpawn -= 0.16;
+        if (Math.random() < 0.35) this.motes.push({ kind: 'dampf', x: 37 + Math.random() * 3, y: -4, vx: (Math.random() - 0.5) * 2, vy: -5 - Math.random() * 3, age: 0, life: 1.6 });
+        if (Math.random() < 0.5) this.motes.push({ kind: 'staub', x: 40 + day * 60 + Math.random() * 40, y: 30 + Math.random() * 50, vx: (Math.random() - 0.5) * 3, vy: -1 - Math.random() * 2, age: 0, life: 4 });
+        if (Math.random() < 0.1) this.motes.push({ kind: 'note', x: 152, y: -10, vx: (Math.random() - 0.5) * 6, vy: -9, age: 0, life: 1.8 });
+        if (status.lamp === 'gruen' && Math.random() < 0.4) this.motes.push({ kind: 'dampf', x: 70 + Math.random() * 20, y: -12, vx: 1, vy: -6, age: 0, life: 1.1 });
+      }
+    }
+    this.motes = this.motes.filter((m) => m.age < m.life).slice(-160);
+    for (const m of this.motes) {
+      m.age += paused ? 0 : dt;
+      if (m.age < 0) continue;
+      m.x += m.vx * (paused ? 0 : dt);
+      m.y += m.vy * (paused ? 0 : dt);
+      const t = m.age / m.life;
+      const x = Math.round(m.x * 2) / 2;
+      const y = Math.round(m.y * 2) / 2;
+      if (m.kind === 'dampf') g.fillStyle(0xffffff, 0.28 * (1 - t)).fillCircle(x + Math.sin(m.age * 4) * 1.2, y, 1 + t * 2.2);
+      else if (m.kind === 'staub') g.fillStyle(0xfff6d8, 0.5 * Math.sin(Math.PI * t)).fillRect(x, y, 0.5, 0.5);
+      else if (m.kind === 'herz') g.fillStyle(0xe0503c, 1 - t).fillRect(x - 1.5, y, 1.5, 1.5).fillRect(x + 0.5, y, 1.5, 1.5).fillRect(x - 1.5, y + 1, 3.5, 1).fillRect(x - 0.5, y + 2, 1.5, 1);
+      else g.fillStyle(c(PALETTE.warnYellow), 1 - t).fillRect(x, y, 1.5, 1.5).fillRect(x + 1, y - 3, 0.5, 3.5).fillRect(x + 1, y - 3, 1.5, 0.5);
+    }
+  }
+
   /** Sonnenfleck vom Fenster, Abendstimmung und Wanduhr */
   private drawLight(): void {
     const { minute } = this.state.clock;
@@ -455,7 +568,7 @@ export class WorkshopScene extends Phaser.Scene {
     const k = this.wallClock;
     k.clear();
     const cx = 40;
-    const cy = -20;
+    const cy = -24;
     k.fillStyle(c(PALETTE.woodDark), 1).fillCircle(cx, cy, 6);
     k.fillStyle(c(PALETTE.white), 1).fillCircle(cx, cy, 5);
     const hand = (angle: number, length: number) => {
@@ -470,7 +583,8 @@ export class WorkshopScene extends Phaser.Scene {
     const g = this.marker;
     g.clear();
     const target = this.ui?.windowOpen ? null : this.map.nearest(this.pos, REACH);
-    this.ui?.setHint(target);
+    const cat = !target && this.ui !== null && !this.ui.windowOpen && this.cat.near(this.pos);
+    this.ui?.setHint(target ?? (cat ? { label: 'Werkstattkatze Span', action: 'streicheln' } : null));
     if (!target) return;
     const image = this.images.get(target.id)!;
     // Über der Drehmaschine steht schon die Statusanzeige, darum zeigt der Pfeil auf ihr Bedienpult

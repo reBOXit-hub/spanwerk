@@ -6,6 +6,7 @@ import { cuttingSpeed, spindleSpeed } from '../cnc/formulas';
 import { cuttingDiameter, effectiveRpm, feedRateAt, rapidMoveTime, simulateProgram, type SimulationResult } from '../cnc/simulator';
 import { StockProfile } from '../cnc/stock';
 import type { Move, PathPoint } from '../cnc/toolpath';
+import { setup2Outline } from '../cnc/workpiece';
 import { buildToolShape, type ToolShape } from '../cnc/toolShape';
 import { formatDecimal } from '../core/decimal';
 import type { Game } from '../core/game';
@@ -223,7 +224,7 @@ export class TestbenchScene extends Phaser.Scene {
   private showPreview(request: PreviewRequest): SimulationResult {
     const part = findPart(request.partId);
     const initialStock =
-      request.setup === 2 && part?.setup2StockOutline ? StockProfile.fromOutline(part.setup2StockOutline) : undefined;
+      request.setup === 2 && part ? StockProfile.fromOutline(setup2Outline(part)) : undefined;
     this.tools = request.tools;
     this.loadedTools = request.loadedTools;
     const options = { materialId: request.materialId, initialStock, tools: this.tools, loadedTools: this.loadedTools };
@@ -652,6 +653,7 @@ export class TestbenchScene extends Phaser.Scene {
       const clipped = clipPolygon(points.map(toScreen), this.viewRect);
       if (clipped.length >= 3) g.fillStyle(color, alpha).fillPoints(clipped.map((p) => new Phaser.Math.Vector2(p.x, p.y)), true);
     };
+    if (shape.block) fill(shape.block, C.holder, 0.55);
     fill(shape.body, C.holder);
     fill(shape.insert, C.insert);
     const cx = v.x(pos.z);
@@ -673,7 +675,7 @@ export class TestbenchScene extends Phaser.Scene {
     tempoIndex = DEFAULT_TEMPO,
   ): void {
     const part = findPart(partId);
-    const initialStock = setup === 2 && part?.setup2StockOutline ? StockProfile.fromOutline(part.setup2StockOutline) : undefined;
+    const initialStock = setup === 2 && part ? StockProfile.fromOutline(setup2Outline(part)) : undefined;
     const result = simulateProgram(program, { materialId, initialStock, tools: this.tools, loadedTools: this.loadedTools });
     const h = program.header;
     this.viewRect = {

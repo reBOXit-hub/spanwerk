@@ -101,6 +101,9 @@ export const MACHINE_CSS = `
 .mc-protocol { width:100%; border-collapse:collapse; margin:2px 0; }
 .mc-protocol th { color:${P.screenDim}; font-weight:normal; text-align:right; border-bottom:1px solid ${P.screenLine}; padding:0 1px; }
 .mc-protocol td { text-align:right; padding:1px; border-bottom:1px solid ${P.screenLine}; white-space:nowrap; }
-.mc-protocol td:first-child, .mc-protocol th:first-child { text-align:left; }
+.mc-protocol td:nth-child(2), .mc-protocol th:nth-child(2) { text-align:left; }
+.mc-protocol .mc-nr { color:${P.warnYellow}; text-align:center; font-weight:bold; }
+.mc-protocol tr.mc-pick { cursor:pointer; }
+.mc-protocol tr.mc-pick:hover td { background:${P.screenPanel}; }
 .mc-protocol tr.on td { background:${P.screenLine}; }
 `;

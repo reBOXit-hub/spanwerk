@@ -3,6 +3,7 @@ import { featureAt, measureFeature, type PartInspection, type ProtocolRow } from
 import { formatDecimal } from '../core/decimal';
 import type { PartDefinition } from '../data/parts';
 import { el } from './dom';
+import { FONT } from './theme';
 import { MACHINE_LAYOUT } from './machineStyles';
 
 /**
@@ -36,8 +37,9 @@ export class InspectionBench {
   private readonly svg: SVGSVGElement;
   private readonly scale: number;
   private readonly left: number;
-  private readonly axisY = 96;
-  private note = 'Klick aufs Teil: Zylinder = Ø, Stirn und Schulter = Länge, Kante = Fase';
+  private readonly axisY = 104;
+  private note = 'Klick auf eine Nummer, ein Merkmal am Teil oder eine Zeile im Protokoll.';
+  private hover: string | null = null;
 
   constructor(
     private readonly inspection: PartInspection,
@@ -48,7 +50,7 @@ export class InspectionBench {
     const back = stock.materialBack() ?? stock.zStart;
     const length = Math.max(1, -back);
     const maxR = Math.max(1, stock.maxRadius());
-    this.scale = Math.max(1, Math.floor(Math.min((WIDTH - 130) / length, 100 / (2 * maxR))));
+    this.scale = Math.max(1, Math.floor(Math.min((WIDTH - 130) / length, 84 / (2 * maxR))));
     this.left = Math.round((WIDTH - length * this.scale) / 2 - back * this.scale);
     this.element = el('div', 'mc-bench');
     this.svg = node('svg', { viewBox: `0 0 ${WIDTH} ${HEIGHT}`, role: 'img', 'aria-label': 'Messplatz mit Teil und Messschieber' });
@@ -80,6 +82,81 @@ export class InspectionBench {
     this.measure(id);
   }
 
+  /** Das nächste noch offene Maß, sonst das nächste in der Liste */
+  measureNext(): void {
+    const rows = this.inspection.rows;
+    if (rows.length === 0) return;
+    const now = this.selected ? rows.indexOf(this.selected) : -1;
+    const order = rows.map((_, i) => rows[(now + 1 + i) % rows.length]!);
+    this.measure((order.find((r) => r.status === null) ?? order[0]!).dimension.id);
+  }
+
+  /** Wo am Teil sitzt das Merkmal? (z, r) */
+  private anchor(row: ProtocolRow): { z: number; r: number; below: boolean } {
+    const { stock } = this.inspection;
+    const back = stock.materialBack() ?? 0;
+    const d = row.dimension;
+    const radius = (z: number) => stock.outerRadiusAt(Math.min(-0.05, Math.max(back + 0.05, z))) ?? stock.maxRadius();
+    if (d.kind === 'length') {
+      const total = (d.zTo ?? back) <= back + 1.2 && (d.zFrom ?? 0) > -0.01;
+      const z = total ? back : (d.zFrom ?? 0) < -0.01 && (d.zTo ?? 0) <= back + 1.2 ? d.zFrom! : (d.zTo ?? back);
+      return { z, r: radius(z + 0.1), below: true };
+    }
+    const z = d.z ?? back / 2;
+    return { z, r: radius(z), below: false };
+  }
+
+  /** Nummerierte Ballons: oben Durchmesser, Fasen und Einstiche, unten Längen */
+  private drawBalloons(): void {
+    const { rows } = this.inspection;
+    const items = rows.map((row, index) => ({ row, index, a: this.anchor(row) }));
+    for (const below of [false, true]) {
+      const list = items.filter((i) => i.a.below === below).sort((p, q) => p.a.z - q.a.z);
+      const spread = this.spread(list.map((i) => this.x(i.a.z)), 20);
+      const y = below ? Math.min(HEIGHT - 12, this.y(-this.inspection.stock.maxRadius()) + 20) : Math.max(44, this.y(this.inspection.stock.maxRadius()) - 20);
+      list.forEach((item, k) => {
+        const { row, index, a } = item;
+        const x = spread[k]!;
+        const on = this.selected === row;
+        const hot = this.hover === row.dimension.id;
+        const done = row.status !== null;
+        const color = done ? (row.status === 'passend' ? P.ok : P.alarm) : P.warnYellow;
+        const group = node('g', { class: 'mc-balloon', style: 'cursor:pointer' });
+        group.append(node('line', { x1: r1(x), y1: y, x2: r1(this.x(a.z)), y2: r1(this.y(below ? -a.r : a.r)), stroke: color, 'stroke-width': on || hot ? 1.5 : 0.8 }));
+        group.append(node('circle', { cx: r1(this.x(a.z)), cy: r1(this.y(below ? -a.r : a.r)), r: 1.8, fill: color }));
+        // große unsichtbare Trefferfläche
+        group.append(node('circle', { cx: r1(x), cy: y, r: 11, fill: '#000', 'fill-opacity': 0.001 }));
+        group.append(node('circle', { cx: r1(x), cy: y, r: on || hot ? 8.5 : 7.5, fill: on ? P.white : P.night, stroke: color, 'stroke-width': 1.6 }));
+        group.append(node('text', { x: r1(x), y: y + 3, 'text-anchor': 'middle', 'font-family': FONT, 'font-size': 9, 'font-weight': 'bold', fill: on ? P.night : color }, String(index + 1)));
+        group.addEventListener('click', (event) => {
+          event.stopPropagation();
+          this.measure(row.dimension.id);
+        });
+        group.addEventListener('mouseenter', () => {
+          if (this.hover === row.dimension.id) return;
+          this.hover = row.dimension.id;
+          this.note = row.dimension.kind === 'length' ? `${index + 1}: Länge ${row.dimension.label}` : `${index + 1}: ${row.dimension.label}`;
+          this.render();
+        });
+        this.svg.append(group);
+      });
+    }
+  }
+
+  /** x-Lagen auf Mindestabstand auseinanderschieben, Reihenfolge bleibt */
+  private spread(xs: number[], gap: number): number[] {
+    const out = [...xs];
+    for (let pass = 0; pass < 20; pass++) {
+      for (let i = 1; i < out.length; i++) {
+        const d = out[i]! - out[i - 1]!;
+        if (d >= gap) continue;
+        out[i - 1]! -= (gap - d) / 2;
+        out[i]! += (gap - d) / 2;
+      }
+    }
+    return out.map((x) => Math.min(WIDTH - 12, Math.max(12, x)));
+  }
+
   measure(id: string): void {
     const before = this.inspection.rows.find((row) => row.dimension.id === id);
     const first = before?.status === null;
@@ -87,6 +164,7 @@ export class InspectionBench {
     if (!row) return;
     this.selected = row;
     this.note = '';
+    this.hover = null;
     this.onMeasured(row, first);
     this.render();
   }
@@ -130,7 +208,8 @@ export class InspectionBench {
     svg.onclick = (event) => this.measureAt(event);
 
     this.drawCaliper();
-    if (this.note) svg.append(node('text', { x: WIDTH / 2, y: 30, 'text-anchor': 'middle', 'font-family': 'monospace', 'font-size': 8, fill: P.white }, this.note));
+    this.drawBalloons();
+    if (this.note) svg.append(node('text', { x: WIDTH / 2, y: 28, 'text-anchor': 'middle', 'font-family': FONT, 'font-size': 9, fill: P.white }, this.note));
   }
 
   /** Messschieber mit Digitalanzeige, am gewählten Merkmal angesetzt */
@@ -144,12 +223,12 @@ export class InspectionBench {
     const display = (x: number, y: number) => {
       svg.append(node('rect', { x, y, width: 64, height: 24, fill: body, stroke: P.night }));
       svg.append(node('rect', { x: x + 4, y: y + 4, width: 56, height: 16, fill: '#b9c8a4' }));
-      svg.append(node('text', { x: x + 56, y: y + 16, 'text-anchor': 'end', 'font-family': 'monospace', 'font-size': 12, 'font-weight': 'bold', fill: P.night },
+      svg.append(node('text', { x: x + 56, y: y + 16, 'text-anchor': 'end', 'font-family': FONT, 'font-size': 12, 'font-weight': 'bold', fill: P.night },
         reading === null ? '–' : reading.toFixed(2).replace('.', ',')));
       if (row) {
         const text = row.status === null ? '' : `${STATUS_TEXT[row.status]}  (${formatDecimal(row.lowerLimit, 2)} bis ${formatDecimal(row.upperLimit, 2)})`;
         svg.append(node('rect', { x: x + 68, y: y + 6, width: text.length * 4.9 + 6, height: 12, fill: good ? P.ok : P.alarm }));
-        svg.append(node('text', { x: x + 71, y: y + 15, 'font-family': 'monospace', 'font-size': 8, 'font-weight': 'bold', fill: good ? P.night : P.white }, text));
+        svg.append(node('text', { x: x + 71, y: y + 15, 'font-family': FONT, 'font-size': 8, 'font-weight': 'bold', fill: good ? P.night : P.white }, text));
       }
     };
     const part = (x: number, y: number, w: number, h: number, fill: string = steel) => svg.append(node('rect', { x: r1(x), y: r1(y), width: r1(w), height: r1(h), fill, stroke: P.night, 'stroke-width': 0.6 }));

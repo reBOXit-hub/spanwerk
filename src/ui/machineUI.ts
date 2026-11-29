@@ -17,6 +17,7 @@ import { formatDecimal, parseDecimal } from '../core/decimal';
 import type { MachineRenderer } from '../scenes/machineRenderer';
 import { el, EMPTY, NO_KEYS, type Softkey } from './dom';
 import { InspectionBench, STATUS_TEXT } from './inspectionBench';
+import { FONT } from './theme';
 import { toolIcon } from './toolIcons';
 import { ToolPicker } from './toolWindows';
 
@@ -32,6 +33,8 @@ export interface MachineUIHost {
   setCursor(cursor: string): void;
   /** zurück zum Programm */
   leave(): void;
+  /** Simulation des Programms auf dem Bildschirm der Steuerung */
+  simulate(): void;
   /** Statuszeile und Bedientasten neu zeichnen */
   refresh(): void;
 }
@@ -299,7 +302,7 @@ export class MachineUI {
         const a = ((this.knobAngle(v) - 90) * Math.PI) / 180;
         const x = 38 + Math.cos(a) * 31;
         const y = 38 + Math.sin(a) * 31;
-        return `<text x="${x.toFixed(1)}" y="${(y + 2.5).toFixed(1)}" text-anchor="middle" font-family="monospace" font-size="8" fill="#f4efe6">${v}</text>`;
+        return `<text x="${x.toFixed(1)}" y="${(y + 2.5).toFixed(1)}" text-anchor="middle" font-family="${FONT}" font-size="8" fill="#f4efe6">${v}</text>`;
       })
       .join('');
     knob.innerHTML =
@@ -475,7 +478,7 @@ export class MachineUI {
     return [
       s.mode, this.panelMode, s.toolId, s.spindle.on, s.door, s.clamp?.id, s.clamp?.touched, s.clamp?.finished, s.probeOut,
       s.probeTouched.X, s.probeTouched.Z, s.zero?.clampId, s.zero?.source, run?.state, run?.halt, run?.stepIndex, run?.toolId, s.released,
-      s.fallen !== null, s.clamp?.remainder, s.ruler.X, s.ruler.Z, this.rulerOn, run?.overloads.size, s.inspection?.nr, s.parts.length, s.emergency, s.single, s.tempo, !!s.crash, !!this.bench, s.contact !== null, s.contact ? s.scratchDepth.toFixed(2) : '',
+      s.fallen !== null, s.clamp?.remainder, s.ruler.X, s.ruler.Z, this.rulerOn, run?.overloads.size, s.inspection?.nr, s.parts.length, s.emergency, s.single, s.tempo, !!s.crash, s.canSawOff, !!this.bench, s.contact !== null, s.contact ? s.scratchDepth.toFixed(2) : '',
     ].join('|');
   }
 
@@ -574,6 +577,7 @@ export class MachineUI {
     if (s.fallen) return 'Das Teil ist in die Späne gefallen. Öffne die Tür und nimm es heraus.';
     if (!s.clamp || s.clamp.remainder) return s.barInSpindle && s.door === 'offen' ? 'Klick aufs Futter und zieh das Material heraus.' : load;
     if (s.inspection && !s.released) return 'Miss jetzt das erste Teil: Taste „Messplatz“.';
+    if (s.clamp.finished && s.clamp.kind === 'stange') return s.door === 'offen' ? 'Das Teil hängt noch an der Stange: Säg es ab, oder ergänze den Abstich und starte noch einmal.' : 'Das Teil hängt noch an der Stange. Ergänze den Abstich und drück NC-Start, oder öffne die Tür und säg es ab.';
     if (s.clamp.finished) return s.door === 'offen' ? 'Klick das Teil im Futter an und nimm es heraus.' : 'Teil ist fertig. Tür auf und herausnehmen.';
     if (s.released) return s.inspection ? 'NC-Start startet das nächste Teil. Das letzte kannst du nebenher messen.' : 'Das Programm ist freigegeben. NC-Start startet das nächste Teil.';
     return 'Einfahren: Einzelsatz (1S) an, Vorschub herunterdrehen, dann NC-Start.';
@@ -840,7 +844,7 @@ export class MachineUI {
       this.host.setSoftkeys([
         { label: 'Teil\nverwenden', action: () => this.decide('verwendet') },
         { label: 'Aus-\nschuss', action: () => this.decide('ausschuss') },
-        EMPTY,
+        { label: 'Nächstes\nMaß', action: () => this.bench?.measureNext() },
         EMPTY,
         EMPTY,
         { label: 'Zur\nMaschine', action: () => this.leaveBench() },
@@ -854,8 +858,9 @@ export class MachineUI {
       { label: 'Lineal', active: this.rulerOn, action: () => this.toggleRuler(), disabled: !s.canUseRuler && !this.rulerOn },
       { label: s.inspection ? 'Messplatz\n(1 Teil)' : 'Messplatz', action: () => this.openBench(), disabled: !s.inspection },
       { label: 'Rüst-\nprotokoll', action: () => this.toggleLedger(), active: this.dialogKind === 'protokoll' },
-      { label: 'Programm', action: () => this.host.leave(), disabled: s.busy },
+      { label: 'Simu-\nlation', action: () => this.host.simulate(), disabled: s.busy || (s.job?.program.steps.length ?? 0) === 0 },
     ];
+    const saw: Softkey = s.canSawOff ? { label: 'Teil ab-\nsägen', action: () => this.sawOff() } : EMPTY;
     if (s.mode === 'AUTO') {
       this.host.setSoftkeys(
         [
@@ -864,7 +869,7 @@ export class MachineUI {
           { label: `Zeitraffer\n×${s.tempo}`, active: s.tempo > 1, action: () => this.cycleTempo() },
           ...common,
         ],
-        NO_KEYS,
+        [saw, ...NO_KEYS.slice(1)],
       );
       return;
     }
@@ -874,7 +879,7 @@ export class MachineUI {
       { label: 'Werkstück\nvermessen', active: this.panelMode === 'werkstueck', action: () => this.leaveMeasureThen(() => this.openPanel('werkstueck')) },
       ...common,
     ];
-    const vertical = [...NO_KEYS];
+    const vertical = [saw, ...NO_KEYS.slice(1)];
     const back: Softkey = { label: 'Zurück', action: () => this.backToStart() };
     if (this.panelMode === 'tsm') {
       vertical[1] = { label: 'Werkzeug\nwählen', action: () => this.openPicker() };
@@ -1067,7 +1072,7 @@ export class MachineUI {
       : draft.kind === 'stange' ? 'Zieh das Material mit dem Schieber aus dem Spindelrohr.'
         : s.fitsSpindle ? 'Schieb das Stück bis zur gewünschten Länge ins Futter.' : `Dicker als der Spindeldurchlass (Ø ${s.machine.spindleBore}): Es steckt höchstens so tief, wie die Backen breit sind.`;
     box.append(
-      el('div', 'mc-dialog-title', `Rohteil spannen · Ø ${num(h.XA)} · ${s.material?.name ?? ''}`),
+      el('div', 'mc-dialog-title', `Rohteil spannen · Ø ${num(s.blankDiameter)} · ${s.material?.name ?? ''}`),
       row,
       slider,
       help,
@@ -1089,7 +1094,7 @@ export class MachineUI {
       front: this.clampDraft.length,
       length: this.session.blankLength(this.clampDraft.kind),
       required: this.session.requiredProtrusion,
-      radius: header.XA / 2,
+      radius: this.session.blankDiameter / 2,
     };
   }
 
@@ -1130,6 +1135,12 @@ export class MachineUI {
 
   // ------------------------------------------------------------ Teil entnehmen, messen, entscheiden
 
+  private sawOff(): void {
+    const result = this.session.sawOff();
+    this.act(result);
+    if (result.ok && this.session.inspection) this.openBench();
+  }
+
   private takePart(): void {
     const result = this.session.takePart();
     if (result.ok && this.session.inspection) {
@@ -1169,15 +1180,18 @@ export class MachineUI {
     if (!inspection) return;
     const table = el('table', 'mc-protocol');
     const head = el('tr');
-    for (const text of ['Merkmal', 'Soll', 'Ist', '']) head.append(el('th', undefined, text));
+    for (const text of ['', 'Merkmal', 'Soll', 'Ist', '']) head.append(el('th', undefined, text));
     table.append(head);
-    for (const row of inspection.rows) {
-      const tr = el('tr');
+    inspection.rows.forEach((row, index) => {
+      const tr = el('tr', 'mc-pick');
+      tr.title = 'Klick misst dieses Merkmal';
+      tr.addEventListener('click', () => this.bench?.measure(row.dimension.id));
       if (this.bench?.selected === row) tr.classList.add('on');
       const good = row.status === 'passend';
       const d = row.dimension;
       const tolerance = -d.lowerDeviation === d.upperDeviation ? `±${num(d.upperDeviation, 2)}` : `+${num(d.upperDeviation, 2)}/${num(d.lowerDeviation, 2)}`;
       tr.append(
+        el('td', 'mc-nr', String(index + 1)),
         el('td', undefined, d.kind === 'diameter' ? 'Ø' : d.kind === 'length' ? 'Länge' : d.kind === 'groove' ? 'Einstich' : d.id.includes('back') ? 'Fase hi.' : 'Fase vo.'),
         el('td', undefined, `${num(d.nominal, 2)} ${tolerance}`),
         el('td', undefined, row.reading === null ? '–' : fixed(row.reading, 2)),
@@ -1190,6 +1204,7 @@ export class MachineUI {
         const extra = el('tr', 'mc-allowance');
         const actual = measuredAllowance(inspection);
         extra.append(
+          el('td', undefined, ''),
           el('td', undefined, 'Aufmaß S2'),
           el('td', undefined, `${num(d.nominal, 2)} − ${num(d.finishedNominal ?? 0, 2)} = ${num(planned, 2)}`),
           el('td', undefined, actual === null ? '–' : fixed(actual, 2)),
@@ -1197,10 +1212,11 @@ export class MachineUI {
         );
         table.append(extra);
       }
-    }
+    });
     for (const s of inspection.surfaces) {
       const tr = el('tr');
       tr.append(
+        el('td', undefined, ''),
         el('td', undefined, `Ra ${s.surface.kind === 'mantel' ? s.surface.label : s.surface.kind === 'stirn-vorne' ? 'vorne' : 'hinten'}`),
         el('td', undefined, `≤ ${num(s.surface.ra, 1)}`),
         el('td', undefined, s.ra === null ? '–' : fixed(s.ra, 1)),

@@ -1,4 +1,5 @@
 import type { PartDefinition } from '../data/parts';
+import { FONT } from './theme';
 import { DIM_FONT, layoutDrawing, type DArrow, type DLine, type DrawingLayout } from './drawingLayout';
 
 /**
@@ -85,7 +86,7 @@ export function renderPartDrawing(part: PartDefinition, options: DrawingOptions)
         x: r(t.x),
         y: r(t.y),
         'text-anchor': t.anchor,
-        'font-family': 'monospace',
+        'font-family': FONT,
         'font-size': DIM_FONT,
         'font-weight': selected ? 'bold' : 'normal',
         fill: color,
@@ -113,7 +114,7 @@ export function renderPartDrawing(part: PartDefinition, options: DrawingOptions)
     // die allgemeine Angabe steht unten auf dem Blatt und fehlt im kleinen Ausschnitt
     for (const l of surface.lines) drawing.append(line(l, NARROW, INK));
     const t = surface.text;
-    drawing.append(node('text', { x: r(t.x), y: r(t.y), 'font-family': 'monospace', 'font-size': 8, fill: INK, stroke: '#ffffff', 'stroke-width': 2, 'paint-order': 'stroke' }, t.text));
+    drawing.append(node('text', { x: r(t.x), y: r(t.y), 'font-family': FONT, 'font-size': 8, fill: INK, stroke: '#ffffff', 'stroke-width': 2, 'paint-order': 'stroke' }, t.text));
   }
 
   if (!options.cropToPart) {
@@ -125,7 +126,7 @@ export function renderPartDrawing(part: PartDefinition, options: DrawingOptions)
           {
             x: cell.x + 2.5,
             y: cell.y + cell.height - 3.5,
-            'font-family': 'monospace',
+            'font-family': FONT,
             'font-size': 8,
             'font-weight': cell.bold ? 'bold' : 'normal',
             fill: INK,

@@ -3,6 +3,7 @@ import type { GameSpeed } from '../core/clock';
 import { formatMoney } from '../core/economy';
 import type { Game } from '../core/game';
 import { el } from './dom';
+import { THEME_CSS } from './theme';
 import { PcBrowser, PC_CSS } from './pcBrowser';
 
 /** Anzeigen und Fenster der Werkstatt als HTML über dem Spielbild (interne Pixel, 640 × 360). */
@@ -80,7 +81,7 @@ export class WorkshopUI {
     private readonly game: Game,
     private readonly host: WorkshopUIHost,
   ) {
-    this.style.textContent = CSS + PC_CSS;
+    this.style.textContent = CSS + PC_CSS + THEME_CSS;
     document.head.appendChild(this.style);
     const bar = el('div', 'ws-bar');
     const speeds = el('div', 'ws-speeds');

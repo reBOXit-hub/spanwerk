@@ -5,7 +5,8 @@ import type { MaterialData } from '../data/materials';
 import { cuttingPower, cuttingSpeed } from './formulas';
 import type { Program } from './program';
 import { CRASH_DEPTH, cuttingDiameter, effectiveRpm, feedRateAt, rapidMoveTime } from './simulator';
-import type { StockProfile } from './stock';
+import { collides, type StockProfile } from './stock';
+import { overhangFactor } from './toolOverhang';
 import { roughnessRa, surfaceSpeed } from './surface';
 import { buildToolShape, type ToolShape } from './toolShape';
 import { generateToolpath, type Move, type PathPoint } from './toolpath';
@@ -25,7 +26,7 @@ export type RunState = 'bereit' | 'laeuft' | 'halt' | 'stopp' | 'fertig' | 'cras
 /** aus = durchlaufen, satz = Halt 1 (jede Bewegung), schritt = Halt 2 (Prüfpunkt und jeder Zyklus) */
 export type SingleBlock = 'aus' | 'schritt' | 'satz';
 export type HaltKind = 'pruefpunkt' | 'schritt' | 'satz';
-export type CrashKind = 'eilgang' | 'futter' | 'tiefe' | 'bruch' | 'spindel' | 'stillstand' | 'drehrichtung' | 'vorschub';
+export type CrashKind = 'eilgang' | 'futter' | 'halter' | 'tiefe' | 'bruch' | 'spindel' | 'stillstand' | 'drehrichtung' | 'vorschub';
 
 export interface RunCrash {
   kind: CrashKind;
@@ -35,6 +36,8 @@ export interface RunCrash {
   /** Stellung des Vorschubreglers beim Crash (1 = 100 %) */
   override: number;
   rapid: boolean;
+  /** true: Nicht die Schneide, sondern die Werkzeugaufnahme ist angestoßen */
+  block: boolean;
 }
 
 /** Was die Schneide gerade tut (für Späne, Funken und Anzeige) */
@@ -124,6 +127,14 @@ export function cutLoad(
     [cut.ap / tool.maxDepth, 'Schnitttiefe zu groß', `ap ${f(cut.ap)} mm, erlaubt ${f(tool.maxDepth)}`],
     [cut.power / machine.powerKw, 'Spindel überlastet', `Pc ${f(cut.power)} kW, die Maschine hat ${f(machine.powerKw)}`],
   ];
+  const long = overhangFactor(tool);
+  if (long > 1) {
+    // zu weit ausgespannt: Vorschub und Schnitttiefe belasten das Werkzeug stärker
+    for (const i of [1, 2]) {
+      const r = ratios[i]!;
+      ratios[i] = [r[0] * long, r[0] > 1 ? r[1] : 'Werkzeug zu weit ausgespannt', r[0] > 1 ? r[2] : `${f(tool.overhang, 0)} mm ausgespannt, ${r[2]}`];
+    }
+  }
   const [load, reason, detail] = ratios.reduce((worst, r) => (r[0] > worst[0] ? r : worst));
   return { load, reason, detail, mechanical: Math.max(ratios[1]![0], ratios[2]![0]), spindle: ratios[3]![0] };
 }
@@ -132,6 +143,7 @@ export function cutLoad(
 export function mayTouch(from: PathPoint, to: PathPoint, shape: ToolShape, frontZ: number, maxR: number): boolean {
   let left = -shape.noseRadius;
   for (const p of shape.cutting) left = Math.min(left, p.z);
+  for (const p of shape.block ?? []) left = Math.min(left, p.z);
   return Math.min(from.r, to.r) - shape.noseRadius <= maxR + 0.01 && Math.min(from.z, to.z) + left <= frontZ + 0.01;
 }
 
@@ -155,6 +167,7 @@ export class ProgramRun {
   /** Verschleiß, der in diesem Lauf dazukommt */
   readonly wearAdded = new Map<string, { minutes: number; wear: number }>();
   private progress = 0;
+  private blockHit = false;
   private readonly changeBefore = new Set<number>();
   private readonly changesDone = new Set<number>();
   /** Prüfpunkte: Bewegung → zurückgelegter Weg, bei dem gehalten wird */
@@ -402,11 +415,18 @@ export class ProgramRun {
     const { stock, jaws } = this.config;
     if (mayTouch(a, b, shape, 0, bounds.jawR)) {
       const hit = jaws.sweep(a, b, shape, false);
-      if (hit.maxDepth > CRASH_DEPTH || hit.bodyContact > CRASH_DEPTH) return 'futter';
+      if (collides(hit, CRASH_DEPTH)) {
+        this.blockHit = hit.maxDepth <= CRASH_DEPTH && hit.bodyContact <= CRASH_DEPTH;
+        return 'futter';
+      }
     }
     if (move.type === 'eilgang' && mayTouch(a, b, shape, bounds.front, bounds.maxR)) {
       const hit = stock.sweep(a, b, shape, false);
       if (hit.maxDepth > CRASH_DEPTH || hit.bodyContact > CRASH_DEPTH) return 'eilgang';
+      if (hit.blockContact > CRASH_DEPTH) {
+        this.blockHit = true;
+        return 'halter';
+      }
     }
     return null;
   }
@@ -419,6 +439,11 @@ export class ProgramRun {
     const { stock, machine, material, program } = this.config;
     const ra = this.surfaceOf(move, tool);
     const hit = stock.sweep(a, b, shape, true, ra);
+    if (hit.blockContact > CRASH_DEPTH) {
+      this.blockHit = true;
+      this.fail('halter', move, b, override);
+      return true;
+    }
     if (hit.bodyContact > CRASH_DEPTH) {
       this.fail('tiefe', move, b, override);
       return true;
@@ -441,7 +466,7 @@ export class ProgramRun {
 
     const minutes = step / Math.max(1e-6, move.feed * rpm);
     const constants = taylorConstants(material, tool.cuttingMaterial);
-    const factor = result.mechanical > 1 ? result.mechanical ** 4 : 1;
+    const factor = (result.mechanical > 1 ? result.mechanical ** 4 : 1) * overhangFactor(tool) ** 2;
     const added = this.wearAdded.get(tool.id) ?? { minutes: 0, wear: 0 };
     added.minutes += minutes;
     added.wear += (constants ? wearIncrement(minutes, vc, constants) : minutes) * factor;
@@ -468,6 +493,7 @@ export class ProgramRun {
       vc: surfaceSpeed(move, (d) => effectiveRpm(move, d, program.header.S1, machine)),
       wear: tool.wear + (this.wearAdded.get(tool.id)?.wear ?? 0),
       overhang: this.config.overhang,
+      toolOverhang: overhangFactor(tool),
     });
   }
 
@@ -484,7 +510,7 @@ export class ProgramRun {
   private fail(kind: CrashKind, move: RunMove, point: PathPoint, override: number): void {
     this.state = 'crash';
     this.cut = null;
-    this.crash = { kind, stepIndex: move.stepIndex, toolId: move.toolId, point, override, rapid: move.type === 'eilgang' };
+    this.crash = { kind, stepIndex: move.stepIndex, toolId: move.toolId, point, override, rapid: move.type === 'eilgang', block: this.blockHit };
   }
 
   /**
@@ -502,9 +528,10 @@ export class ProgramRun {
       const a = i === this.moveIndex ? this.phys : move.physFrom;
       const b = move.physTo;
       const jawHit = jaws.sweep(a, b, shape, false);
-      if (jawHit.maxDepth > CRASH_DEPTH || jawHit.bodyContact > CRASH_DEPTH) return 'futter';
+      if (collides(jawHit, CRASH_DEPTH)) return 'futter';
       const hit = stock.sweep(a, b, shape, move.type === 'vorschub');
       if (move.type === 'eilgang' && (hit.maxDepth > CRASH_DEPTH || hit.bodyContact > CRASH_DEPTH)) return 'eilgang';
+      if (hit.blockContact > CRASH_DEPTH) return 'halter';
       if (move.type !== 'vorschub') continue;
       if (hit.bodyContact > CRASH_DEPTH) return 'tiefe';
       const tool = move.toolId ? this.config.tools.get(move.toolId) : undefined;

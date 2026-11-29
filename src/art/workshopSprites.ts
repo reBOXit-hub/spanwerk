@@ -1,4 +1,6 @@
 import { PALETTE as P } from './palette';
+import { CHARACTER_SPRITES } from './characterSprites';
+import { DECOR_SPRITES } from './decorSprites';
 import { Raster } from './raster';
 import type { PixelSprite } from './sprites';
 
@@ -231,67 +233,6 @@ function plant(): Raster {
   return r;
 }
 
-// ------------------------------------------------------------------ Spielfigur
-
-export type Facing = 'down' | 'up' | 'left' | 'right';
-export const FACINGS: readonly Facing[] = ['down', 'up', 'left', 'right'];
-export const WALK_FRAMES = 4;
-
-export function playerKey(facing: Facing, frame: number): string {
-  return `ws-player-${facing}-${frame}`;
-}
-
-const SKIN = '#e0ac84';
-const SKIN_DARK = '#b98560';
-const HAIR = '#5a3a22';
-
-/** 16 × 32; frame 0 und 2 stehen, 1 und 3 sind die Schritte */
-function player(facing: Facing, frame: number): Raster {
-  if (facing === 'left') return player('right', frame).flipped();
-  const r = new Raster(16, 32);
-  const step = frame === 1 ? 1 : frame === 3 ? -1 : 0;
-  const bob = step === 0 ? 0 : 1;
-  const y = 7 + bob;
-
-  r.rect(4, 30, 8, 2, P.shadow);
-  if (facing === 'right') {
-    // Beine in Seitenansicht
-    r.rect(6 - step * 2, 24, 4, 5, P.blueDark).rect(6 - step * 2, 28, 5, 2, DARK);
-    r.rect(6 + step * 2, 24, 4, 5, P.blue).rect(6 + step * 2, 28, 5, 2, '#2a211b');
-    // Rumpf
-    r.rect(5, y + 9, 7, 10 - bob, P.blue).rect(5, y + 9, 2, 10 - bob, P.blueDark);
-    r.rect(5, y + 9, 7, 2, P.warnYellow);
-    // Arm
-    r.rect(7 + step, y + 11, 3, 5, '#4d74a3').rect(7 + step, y + 16, 3, 2, SKIN);
-    // Kopf mit Kappe
-    r.rect(5, y + 2, 7, 7, SKIN).rect(5, y + 3, 2, 5, HAIR).px(10, y + 5, DARK).px(12, y + 6, SKIN).rect(6, y + 8, 5, 1, SKIN_DARK);
-    r.rect(4, y, 8, 3, P.warnYellow).rect(12, y + 2, 2, 1, P.warnYellow).rect(5, y - 1, 6, 1, P.warnYellow).rect(4, y + 2, 8, 1, '#c69a1c');
-    return r;
-  }
-  // Beine von vorn oder hinten: das vordere Bein ist etwas länger
-  const left = step > 0 ? 1 : 0;
-  const right = step < 0 ? 1 : 0;
-  r.rect(4, 24, 3, 5 - right, P.blue).rect(9, 24, 3, 5 - left, P.blue);
-  r.rect(4, 28 - right, 3, 2, DARK).rect(9, 28 - left, 3, 2, DARK);
-  r.rect(7, 24, 2, 1, P.blueDark);
-  // Rumpf: Latzhose über Shirt
-  r.rect(4, y + 9, 8, 9, P.blue).rect(4, y + 9, 8, 2, P.warnYellow);
-  // Arme
-  r.rect(2, y + 10, 2, 6 + right, '#4d74a3').rect(12, y + 10, 2, 6 + left, '#4d74a3');
-  r.rect(2, y + 15 + right, 2, 2, SKIN).rect(12, y + 15 + left, 2, 2, SKIN);
-  if (facing === 'down') {
-    r.rect(5, y + 9, 1, 3, P.blueDark).rect(10, y + 9, 1, 3, P.blueDark).rect(6, y + 12, 4, 3, P.blueDark).rect(7, y + 13, 2, 1, P.steelLight);
-    r.rect(4, y + 2, 8, 7, SKIN).rect(4, y + 3, 1, 3, HAIR).rect(11, y + 3, 1, 3, HAIR);
-    r.px(6, y + 5, DARK).px(9, y + 5, DARK).px(7, y + 7, SKIN_DARK).px(8, y + 7, SKIN_DARK);
-    r.rect(4, y, 8, 3, P.warnYellow).rect(5, y - 1, 6, 1, P.warnYellow).rect(4, y + 2, 8, 1, '#c69a1c').rect(5, y + 3, 6, 1, '#c69a1c');
-  } else {
-    r.rect(5, y + 9, 1, 9, P.blueDark).rect(10, y + 9, 1, 9, P.blueDark);
-    r.rect(4, y + 2, 8, 7, HAIR).rect(5, y + 7, 6, 2, SKIN);
-    r.rect(4, y, 8, 5, P.warnYellow).rect(5, y - 1, 6, 1, P.warnYellow).rect(4, y + 4, 8, 1, '#c69a1c');
-  }
-  return r;
-}
-
 export const WORKSHOP_SPRITES: readonly PixelSprite[] = [
   floor(0).toSprite('ws-floor-0'),
   floor(1).toSprite('ws-floor-1'),
@@ -307,5 +248,6 @@ export const WORKSHOP_SPRITES: readonly PixelSprite[] = [
   desk().toSprite('ws-buero'),
   packing().toSprite('ws-versand'),
   plant().toSprite('ws-plant'),
-  ...FACINGS.flatMap((f) => Array.from({ length: WALK_FRAMES }, (_, i) => player(f, i).toSprite(playerKey(f, i)))),
+  ...CHARACTER_SPRITES,
+  ...DECOR_SPRITES,
 ];

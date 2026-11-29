@@ -2,7 +2,7 @@ import type { PartDefinition, PartDimension } from '../data/parts';
 import { measurePart, type MeasurementResult, type MeasurementStatus } from './measurement';
 import type { StockProfile } from './stock';
 import { measureSurfaces, surfacesForSetup, type SurfaceResult } from './surface';
-import { dimensionsForSetup } from './workpiece';
+import { dimensionsForSetup, usualSetups } from './workpiece';
 
 /**
  * Messplatz und Prüfprotokoll (Konzept Abschnitt 11 „Messen & Qualität“).
@@ -24,6 +24,8 @@ export interface PartInspection {
   nr: number;
   partId: string;
   setup: 1 | 2;
+  /** In so vielen Aufspannungen entsteht das Teil */
+  setups: 1 | 2;
   /** Teil mit Planfläche bei z = 0 */
   stock: StockProfile;
   rows: ProtocolRow[];
@@ -45,17 +47,18 @@ export function judge(value: number, lower: number, upper: number): MeasurementS
   return 'passend';
 }
 
-function measured(part: PartDefinition, setup: 1 | 2, stock: StockProfile): MeasurementResult[] {
-  return measurePart({ ...part, dimensions: dimensionsForSetup(part, setup) }, stock);
+function measured(part: PartDefinition, setup: 1 | 2, setups: 1 | 2, stock: StockProfile): MeasurementResult[] {
+  return measurePart({ ...part, dimensions: dimensionsForSetup(part, setup, setups) }, stock);
 }
 
-export function createInspection(nr: number, part: PartDefinition, setup: 1 | 2, stock: StockProfile): PartInspection {
-  const truth = measured(part, setup, stock);
-  const surfaces = measureSurfaces(surfacesForSetup(part, setup), stock);
+export function createInspection(nr: number, part: PartDefinition, setup: 1 | 2, stock: StockProfile, setups: 1 | 2 = usualSetups(part)): PartInspection {
+  const truth = measured(part, setup, setups, stock);
+  const surfaces = measureSurfaces(surfacesForSetup(part, setup, setups), stock);
   return {
     nr,
     partId: part.id,
     setup,
+    setups,
     stock,
     rows: truth.map((t) => ({ dimension: t.dimension, lowerLimit: t.lowerLimit, upperLimit: t.upperLimit, reading: null, status: null })),
     decision: 'offen',
@@ -67,7 +70,7 @@ export function createInspection(nr: number, part: PartDefinition, setup: 1 | 2,
 /** Ein Merkmal messen und ins Protokoll schreiben. */
 export function measureFeature(inspection: PartInspection, part: PartDefinition, dimensionId: string): ProtocolRow | null {
   const row = inspection.rows.find((r) => r.dimension.id === dimensionId);
-  const result = measured(part, inspection.setup, inspection.stock).find((t) => t.dimension.id === dimensionId);
+  const result = measured(part, inspection.setup, inspection.setups, inspection.stock).find((t) => t.dimension.id === dimensionId);
   if (!row || !result) return null;
   if (result.actual === null) {
     row.reading = null;

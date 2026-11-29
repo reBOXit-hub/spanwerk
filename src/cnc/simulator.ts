@@ -1,10 +1,11 @@
 import { formatDecimal } from '../core/decimal';
-import { BAUER_DL180, type MachineData } from '../data/machines';
+import { BAUER_DL180, JAWS, type MachineData } from '../data/machines';
 import { findMaterial, type MaterialData } from '../data/materials';
 import { TOOL_CATALOG, type ToolCatalog, type ToolData } from '../data/tools';
 import { cuttingPower, cuttingSpeed, spindleSpeed, theoreticalRoughness } from './formulas';
 import { hasErrors, validateProgram, type Issue, type Program } from './program';
-import { StockProfile } from './stock';
+import { collides, StockProfile } from './stock';
+import { overhangFactor } from './toolOverhang';
 import { roughnessRa, surfaceSpeed } from './surface';
 import { generateToolpath, type Move, type PathPoint, type Toolpath } from './toolpath';
 import { buildToolShape, circleShape, cuttingCapacity, type ToolShape } from './toolShape';
@@ -20,7 +21,7 @@ export const CRASH_DEPTH = 0.001;
 
 export interface Crash {
   /** eilgang = Eilgang ins Material, schnitttiefe = Halter/Plattenrest im Material */
-  kind: 'eilgang' | 'schnitttiefe';
+  kind: 'eilgang' | 'schnitttiefe' | 'futter' | 'halter';
   stepIndex: number;
   moveIndex: number;
   /** Mittelpunkt der Schneidenrundung beim ersten Materialkontakt */
@@ -203,6 +204,12 @@ export function simulateProgram(program: Program, options: SimulationOptions): S
     return shape;
   };
 
+  // Spannbacken in Programmkoordinaten: Vorderkante bei ZB, gespannt am Rohteil-Ø
+  let grip = 0;
+  for (let z = h.ZB - JAWS.length; z < h.ZB; z += 0.5) grip = Math.max(grip, blank.diameterAt(z) ?? 0);
+  if (grip === 0) grip = h.XA;
+  const jaws = new StockProfile(h.ZB - JAWS.length, h.ZB, grip / 2 + JAWS.height, grip / 2, 0.1);
+
   const toolChangeTime = machine.toolChangeSeconds / 60;
   const changesBeforeMove = new Map(toolpath.toolChanges.map((c) => [c.beforeMove, c]));
 
@@ -217,6 +224,32 @@ export function simulateProgram(program: Program, options: SimulationOptions): S
 
     const shape = shapeFor(move.toolId);
     const where = move.stepIndex >= 0 ? `in Schritt ${move.stepIndex + 1}` : 'beim Rückweg zum Werkzeugwechselpunkt';
+
+    // Spannbacken und Werkzeugaufnahme: gilt für Eilgang und Vorschub
+    const full = lerp(move.from, move.to, 1);
+    const jawHit = shape.cutting.length > 0 ? jaws.sweep(move.from, full, shape, false) : null;
+    const jawCrash = jawHit !== null && collides(jawHit, CRASH_DEPTH);
+    const blockCrash = !jawCrash && shape.block !== undefined && stock.sweep(move.from, full, shape, false).blockContact > CRASH_DEPTH;
+    if (jawCrash || blockCrash) {
+      const t = findFirstContact((s) => {
+        const to = lerp(move.from, move.to, s);
+        return jawCrash ? collides(jaws.sweep(move.from, to, shape, false), CRASH_DEPTH) : stock.sweep(move.from, to, shape, false).blockContact > CRASH_DEPTH;
+      });
+      const tool = move.toolId ? tools.get(move.toolId) : undefined;
+      const onlyBlock = blockCrash || (jawHit !== null && jawHit.maxDepth <= CRASH_DEPTH && jawHit.bodyContact <= CRASH_DEPTH);
+      crash = {
+        kind: jawCrash ? 'futter' : 'halter',
+        stepIndex: move.stepIndex,
+        moveIndex: i,
+        point: lerp(move.from, move.to, t),
+        message: jawCrash ? `Crash! ${onlyBlock ? 'Werkzeughalter' : 'Werkzeug'} in den Spannbacken ${where}.` : `Crash! Werkzeughalter am Werkstück ${where}.`,
+        explanation: onlyBlock
+          ? explainHolder(tool, jawCrash ? 'die Spannbacken' : 'das Werkstück')
+          : `Das Werkzeug fährt in die Backen. Die Backen beginnen bei ZB = ${fmt(h.ZB)}, Aufmaß und Schneidenbreite brauchen Platz davor.`,
+      };
+      moveTimes.push((move.type === 'eilgang' ? rapidMoveTime(move, machine) : feedMoveTime(move, h.S1, machine)) * t);
+      break;
+    }
 
     if (move.type === 'eilgang') {
       const touches = (t: number) => {
@@ -268,7 +301,7 @@ export function simulateProgram(program: Program, options: SimulationOptions): S
     stepHadFeed.add(move.stepIndex);
     const cutter = move.toolId ? tools.get(move.toolId) : undefined;
     const ra = cutter
-      ? roughnessRa({ feed: move.feed, tool: cutter, material, vc: surfaceSpeed(move, (d) => effectiveRpm(move, d, h.S1, machine)) })
+      ? roughnessRa({ feed: move.feed, tool: cutter, material, toolOverhang: overhangFactor(cutter), vc: surfaceSpeed(move, (d) => effectiveRpm(move, d, h.S1, machine)) })
       : null;
     const hit = stock.sweep(move.from, move.to, shape, true, ra);
     if (stats && ra !== null && hit.removedArea > 1e-6) stats.ra = Math.max(stats.ra ?? 0, ra);
@@ -463,6 +496,11 @@ function explainDepthCrash(
       `${head} Die Zustellung D ist in Ordnung, aber der Zyklus verteilt nur den Weg von X0 bis X1 auf Schnitte. ` +
       `X0 = Ø${fmt(step.X0)} liegt im Material, das Werkstück hat dort Ø${fmt(2 * stock.maxRadius())}. X0 muss außen am Rohteil liegen.`,
   };
+}
+
+function explainHolder(tool: (ToolData & { overhang?: number }) | undefined, what: string): string {
+  const now = tool?.overhang;
+  return `Nicht die Schneide, sondern der Halter von ${tool?.id ?? 'diesem Werkzeug'} stößt an ${what}. ${now ? `Es ist nur ${fmt(now, 1)} mm ausgespannt. ` : ''}Spann es unter OFS → Werkzeugliste weiter aus, nur so weit wie nötig, und vermiss es neu.`;
 }
 
 /** Erklärung für einen Eilgang ins Material, je nach Ursache. */

@@ -1,4 +1,5 @@
 import type { ToolData } from '../data/tools';
+import { defaultOverhang } from './toolOverhang';
 
 /**
  * Form eines Außendrehmeißels (Schneidenlage 3) in Werkstück-Koordinaten:
@@ -22,6 +23,8 @@ export interface ToolShape {
   cutting: Pt[];
   /** konvexes Vieleck von Plattenrest und Halter */
   body: Pt[];
+  /** Werkzeugaufnahme (Klemmhalter) oberhalb der Ausspannung; fehlt bei reinen Schneidenformen */
+  block?: Pt[];
   /** komplette Platte zum Zeichnen: Ecke, Hauptschneide, ferne Ecke, Nebenschneide */
   insert: Pt[];
   cuttingEdgeLength: number;
@@ -29,8 +32,19 @@ export interface ToolShape {
 
 /** Winkel der Hauptschneide zur +Z-Achse in Grad */
 export const MAIN_EDGE_ANGLE = 87;
-/** Ausdehnung des Halters in mm (nach oben und nach rechts) */
+/** Breite des Schafts in mm */
 const HOLDER_SIZE = 15;
+/** Werkzeugaufnahme am Revolver: Lage in Z neben der Schneide und Höhe (mm) */
+const BLOCK = { turning: { left: 4, right: 30 }, grooving: { left: -7, right: 19 }, height: 30 } as const;
+
+function blockAt(span: { left: number; right: number }, overhang: number): Pt[] {
+  return [
+    { z: span.left, r: overhang },
+    { z: span.right, r: overhang },
+    { z: span.right, r: overhang + BLOCK.height },
+    { z: span.left, r: overhang + BLOCK.height },
+  ];
+}
 
 const deg = (d: number) => (d * Math.PI) / 180;
 
@@ -39,12 +53,13 @@ export function circleShape(noseRadius: number): ToolShape {
   return { noseRadius, cutting: [], body: [], insert: [], cuttingEdgeLength: Number.POSITIVE_INFINITY };
 }
 
-export function buildToolShape(tool: ToolData): ToolShape {
+export function buildToolShape(tool: ToolData & { overhang?: number }): ToolShape {
+  const overhang = tool.overhang ?? defaultOverhang(tool);
   if (tool.kind === 'abstecher') {
     const halfWidth = tool.cuttingWidth / 2;
     const width = Math.max(0, halfWidth - 0.1);
     const bladeEnd = tool.cuttingEdgeLength;
-    const holderEnd = bladeEnd + HOLDER_SIZE;
+    const holderEnd = Math.max(bladeEnd + 1, overhang);
     return {
       noseRadius: tool.noseRadius,
       cutting: [
@@ -65,6 +80,7 @@ export function buildToolShape(tool: ToolData): ToolShape {
         { z: halfWidth, r: bladeEnd },
         { z: -halfWidth, r: bladeEnd },
       ],
+      block: blockAt(BLOCK.grooving, overhang),
       cuttingEdgeLength: bladeEnd,
     };
   }
@@ -93,10 +109,12 @@ export function buildToolShape(tool: ToolData): ToolShape {
   const B = along(e2, le); // Ende der Nebenschneide
   const F = { z: A.z + B.z - T.z, r: A.r + B.r - T.r }; // ferne Plattenecke
 
+  const top = Math.max(A.r + 1, overhang);
   return {
     noseRadius: rho,
     cutting: [t2, B, A, t1],
-    body: [A, { z: A.z, r: A.r + HOLDER_SIZE }, { z: B.z + HOLDER_SIZE, r: A.r + HOLDER_SIZE }, { z: B.z + HOLDER_SIZE, r: B.r }, B],
+    block: blockAt(BLOCK.turning, overhang),
+    body: [A, { z: A.z, r: top }, { z: B.z + HOLDER_SIZE, r: top }, { z: B.z + HOLDER_SIZE, r: B.r }, B],
     insert: [t2, B, F, A, t1],
     cuttingEdgeLength: le,
   };

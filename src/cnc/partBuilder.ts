@@ -213,13 +213,12 @@ export function buildPart(spec: PartSpec): PartDefinition {
     { z: SETUP2_ALLOWANCE, diameter: sections[collar]!.diameter },
     ...[...turned].reverse().map((p) => ({ z: round(-L - p.z), diameter: p.diameter })),
   ];
-  const t = generalTolerance(raw);
   return {
     ...part,
     setup2StockOutline: stockOutline,
     setup1Dimensions: [
       ...frontDims(),
-      { id: 'length', label: `${fmt(raw)} (Zwischenmaß)`, kind: 'length', nominal: raw, lowerDeviation: -t, upperDeviation: t, zFrom: 0, zTo: -raw, finishedNominal: L, recommendedInstrument: 'Messschieber' },
+      { id: 'length', label: `${fmt(raw)} (Zwischenmaß)`, kind: 'length', nominal: raw, lowerDeviation: -0.4, upperDeviation: 2.5, zFrom: 0, zTo: -raw, finishedNominal: L, recommendedInstrument: 'Messschieber' },
     ],
     setup1Surfaces: [front, ...shells.slice(0, collar + 1)],
   };

@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import type { MachineJob } from '../src/cnc/machineSession';
 import { createDefaultToolTable, createDefaultWorkOffsets } from '../src/cnc/toolTable';
 import { trueToolLengths } from '../src/cnc/toolTruth';
+import { Cat } from '../src/core/cat';
+import { createRandom } from '../src/core/random';
 import { GameClock } from '../src/core/clock';
 import { Economy, formatMoney } from '../src/core/economy';
 import { Game } from '../src/core/game';
@@ -12,7 +14,7 @@ import { createTutorialT2, EXAMPLE_MATERIAL_ID } from '../src/data/exampleProgra
 import { BAUER_DL180 } from '../src/data/machines';
 import { findPart } from '../src/data/parts';
 import { SHIFT_END, SHIFT_START, START_MONEY } from '../src/data/shift';
-import { DECOR_TILES, GARAGE, PLAYER_START, REACH, WORKSHOP_OBJECTS } from '../src/data/workshop';
+import { CAT_START, DECOR_TILES, GARAGE, PLAYER_START, REACH, WORKSHOP_OBJECTS } from '../src/data/workshop';
 
 const map = () => new TileMap(GARAGE.width, GARAGE.height, WORKSHOP_OBJECTS, DECOR_TILES);
 
@@ -49,6 +51,25 @@ describe('Kasse', () => {
     expect(economy.canAfford(295.5)).toBe(true);
     expect(economy.canAfford(296)).toBe(false);
     expect(formatMoney(2000)).toBe('2.000,00 €');
+  });
+});
+
+describe('Werkstattkatze', () => {
+  it('streunt herum, ohne in Möbeln zu stehen, und lässt sich streicheln', () => {
+    const m = map();
+    const random = createRandom(5);
+    const cat = new Cat(m, CAT_START, random);
+    const seen = new Set<string>();
+    for (let i = 0; i < 4000; i++) {
+      cat.update(0.1);
+      seen.add(cat.state);
+      expect(m.isBlocked(Math.floor(cat.x / TILE), Math.floor((cat.y - 1) / TILE))).toBe(false);
+    }
+    expect([...seen].sort()).toEqual(['laeuft', 'schlaeft', 'sitzt']);
+    cat.pet();
+    expect(cat.happy).toBe(true);
+    cat.update(3);
+    expect(cat.happy).toBe(false);
   });
 });
 

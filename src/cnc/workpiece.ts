@@ -1,5 +1,6 @@
 import { JAWS } from '../data/machines';
-import type { PartDefinition } from '../data/parts';
+import type { PartDefinition, PartDimension, PartOutlinePoint } from '../data/parts';
+import { SETUP2_ALLOWANCE } from './partBuilder';
 import type { ProgramHeader } from './program';
 import { StockProfile } from './stock';
 import { hash01 } from './toolTruth';
@@ -27,6 +28,8 @@ export interface Clamp {
   protrusion: number;
   /** gemessenes Aufmaß aus Seite 1 (nur bei selbst gefertigten halben Teilen) */
   knownAllowance: number | null;
+  /** Stange: so viel Material liegt hinter der Backenvorderkante (z = 0) im Spindelrohr, mm */
+  behind: number;
   /** true: Das Teil ist abgestochen, im Futter steckt nur noch der Rest */
   remainder: boolean;
   /** true, sobald ein Werkzeug Material abgetragen hat */
@@ -56,18 +59,33 @@ function handScatter(key: string): number {
 }
 
 /** Rohteil mit der eingestellten Ausspannlänge spannen. */
-export function clampBlank(header: ProgramHeader, kind: 'stange' | 'gesaegt', id: number, protrusion = requiredProtrusion(header)): Clamp {
+export interface BlankSource {
+  /** wirklicher Durchmesser des Materials (sonst XA aus dem Programm) */
+  diameter?: number;
+  /** wirkliche Länge des Stücks bzw. der ganzen Stange */
+  length?: number;
+  /** schon bearbeitetes vorderes Ende */
+  end?: StockProfile | null;
+}
+
+export function clampBlank(header: ProgramHeader, kind: 'stange' | 'gesaegt', id: number, protrusion = requiredProtrusion(header), source: BlankSource = {}): Clamp {
   const front = Math.round((protrusion + handScatter(`spannen:${kind}:${id}:${protrusion}`)) * 100) / 100;
   const inner = header.blank === 'rohr' ? header.XI / 2 : 0;
   // Die Stange reicht durch das Spindelrohr, ein gesägtes Stück ist so lang wie das Rohteil im Kopf
-  const length = kind === 'stange' ? Math.max(header.ZA - header.ZI, protrusion + JAWS.length + 4) : header.ZA - header.ZI;
+  const diameter = source.diameter ?? header.XA;
+  const whole = source.length ?? (kind === 'stange' ? Number.POSITIVE_INFINITY : header.ZA - header.ZI);
+  const shown = kind === 'stange' ? Math.min(whole, Math.max(header.ZA - header.ZI, protrusion + JAWS.length + 4)) : whole;
+  const length = Math.round(shown * 100) / 100;
+  const stock = new StockProfile(front - length, front, diameter / 2, inner);
+  if (source.end) stock.copyEnd(source.end);
   return {
     kind,
     id,
-    stock: new StockProfile(front - length, front, header.XA / 2, inner),
-    jaws: makeJaws(header.XA),
-    gripDiameter: header.XA,
+    stock,
+    jaws: makeJaws(diameter),
+    gripDiameter: diameter,
     protrusion,
+    behind: kind === 'stange' ? whole - front : length - front,
     knownAllowance: null,
     remainder: false,
     touched: false,
@@ -93,7 +111,7 @@ export function clampHalfPart(
   let grip = 0;
   for (let z = -JAWS.length; z < 0; z += 0.5) grip = Math.max(grip, stock.diameterAt(z) ?? 0);
   if (grip === 0) grip = header.XA;
-  return { kind: 'halbfertig', id, stock, jaws: makeJaws(grip), gripDiameter: grip, protrusion, knownAllowance: null, remainder: false, touched: false, finished: false };
+  return { kind: 'halbfertig', id, stock, jaws: makeJaws(grip), gripDiameter: grip, protrusion, behind: -back, knownAllowance: null, remainder: false, touched: false, finished: false };
 }
 
 export interface MadePart {
@@ -133,13 +151,52 @@ export function turnAround(part: StockProfile): StockProfile {
   return flipped.shifted(-flipped.zEnd);
 }
 
+/**
+ * Ein noch nicht abgestochenes Teil lässt sich nur herausziehen, wenn dahinter kaum noch Stange
+ * steckt: höchstens 6 mm oder der halbe Durchmesser.
+ */
+export function canPullOut(clamp: Clamp): boolean {
+  return clamp.kind !== 'stange' || clamp.behind <= Math.max(6, 0.5 * clamp.gripDiameter);
+}
+
+/** Absägen: so nah an den Backen und so breit (mm) */
+export const SAW_CUT = { at: 2, kerf: 2 } as const;
+
+/** Ausgangsform für Seite 2: fertige Seite 1 umgedreht, mit Aufmaß an der Planfläche */
+export function setup2Outline(part: PartDefinition): readonly PartOutlinePoint[] {
+  if (part.setup2StockOutline) return part.setup2StockOutline;
+  const zBack = Math.min(...part.outline.map((p) => p.z));
+  const inner = part.outline.filter((p) => p.z > zBack + 1e-9);
+  // eine hintere Fase entsteht erst auf Seite 2: bis zum Ende mit vollem Durchmesser
+  const back = inner.at(-1)?.diameter ?? part.outline.at(-1)!.diameter;
+  return [{ z: SETUP2_ALLOWANCE, diameter: back }, ...[...inner].reverse().map((p) => ({ z: Math.round((zBack - p.z) * 1000) / 1000, diameter: p.diameter }))];
+}
+
 /** Musterteil für Seite 2, wenn noch keins selbst gefertigt wurde. */
 export function sampleHalfPart(part: PartDefinition | undefined, header: ProgramHeader): StockProfile {
-  const sample = part?.setup2StockOutline ? StockProfile.fromOutline(part.setup2StockOutline) : StockProfile.fromHeader(header);
+  const sample = part ? StockProfile.fromOutline(setup2Outline(part)) : StockProfile.fromHeader(header);
   return sample.shifted(-sample.zEnd);
 }
 
-/** Maße, die in dieser Aufspannung geprüft werden. */
-export function dimensionsForSetup(part: PartDefinition, setup: 1 | 2): PartDefinition['dimensions'] {
-  return setup === 1 && part.setup1Dimensions ? part.setup1Dimensions : part.dimensions;
+/** In wie vielen Aufspannungen das Teil üblicherweise entsteht (der Spieler darf es anders machen) */
+export function usualSetups(part: PartDefinition | undefined): 1 | 2 {
+  return part?.setup2StockOutline ? 2 : 1;
+}
+
+/** Rohmaß der Länge nach Seite 1: Fertigmaß plus Aufmaß, großzügig toleriert */
+function rawLength(part: PartDefinition): PartDimension | null {
+  const total = part.dimensions.find((d) => d.kind === 'length' && d.id === 'length');
+  if (!total) return null;
+  const nominal = Math.round((total.nominal + SETUP2_ALLOWANCE) * 1000) / 1000;
+  return { ...total, label: `${String(nominal).replace('.', ',')} (Zwischenmaß)`, nominal, lowerDeviation: -0.4, upperDeviation: 2.5, zFrom: 0, zTo: -nominal, finishedNominal: total.nominal };
+}
+
+/** Maße, die in dieser Aufspannung geprüft werden. Mit nur einer Aufspannung ist das Teil danach fertig. */
+export function dimensionsForSetup(part: PartDefinition, setup: 1 | 2, setups: 1 | 2 = usualSetups(part)): PartDefinition['dimensions'] {
+  if (setup === 2 || setups === 1) return part.dimensions;
+  if (part.setup1Dimensions) return part.setup1Dimensions;
+  const raw = rawLength(part);
+  const front = part.dimensions.filter((d) => d.id !== 'length' && d.id !== 'chamfer-back');
+  return raw ? [...front, raw] : front;
+
 }

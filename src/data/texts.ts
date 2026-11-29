@@ -5,7 +5,7 @@
 export const HEADER_HELP: Readonly<Record<string, string>> = {
   name: 'Programmname. Üblich: Zeichnungsnummer plus Seite, z. B. HB0042_S1.',
   workOffset: 'Nullpunktverschiebung. Dort liegt Z0, meist an der fertigen Planfläche.',
-  blank: 'Rohteilform: Vollmaterial (Zylinder) oder Rohr mit Bohrung.',
+  blank: 'Zylinder oder Rohr. Halbteil: umgedrehtes Teil aus der 1. Spannung, das Programm rechnet mit dessen Kontur.',
   XA: 'Außendurchmesser des Rohteils. X-Werte sind immer Durchmesser!',
   XI: 'Innendurchmesser des Rohrs (nur bei Rohr).',
   ZA: 'Rohteilbeginn: So weit steht das Rohteil über Z0 hinaus, z. B. 1 mm Planaufmaß.',

@@ -126,7 +126,7 @@ function newGame(): Game {
 }
 
 function job(): MachineJob {
-  return { id: 't2', program: createTutorialT2(), materialId: EXAMPLE_MATERIAL_ID, part: findPart('anschlagbolzen'), setup: 1 };
+  return { id: 't2', program: createTutorialT2(), materialId: EXAMPLE_MATERIAL_ID, part: findPart('anschlagbolzen') };
 }
 
 /** Einrichten bis kurz vor NC-Start */

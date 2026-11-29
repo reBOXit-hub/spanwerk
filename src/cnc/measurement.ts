@@ -58,8 +58,8 @@ function measuredStep(stock: StockProfile, outline: readonly PartOutlinePoint[],
   const zFront = Math.max(...outline.map((p) => p.z));
   const zBack = Math.min(...outline.map((p) => p.z));
   const locate = (z: number): number | null => {
-    if (z >= zFront - 1e-6) return stock.materialFront();
-    if (z <= zBack + 1e-6) return stock.materialBack();
+    if (z >= zFront - 1e-6) return stock.faceFront();
+    if (z <= zBack + 1e-6) return stock.faceBack();
     return shoulderNear(stock, outline, z);
   };
   const a = locate(dimension.zFrom ?? zFront);
@@ -87,8 +87,8 @@ function grooveWidth(stock: StockProfile, dimension: PartDimension): number | nu
 /** Fase: radiale Höhe zwischen dem Zylinder daneben und der Kante */
 function chamferSize(stock: StockProfile, outline: readonly PartOutlinePoint[], dimension: PartDimension): number | null {
   const z = dimension.z ?? 0;
-  const front = stock.materialFront();
-  const back = stock.materialBack();
+  const front = stock.faceFront();
+  const back = stock.faceBack();
   if (front === null || back === null) return null;
   const towardsFront = outlineBeside(outline, z, 1) < outlineBeside(outline, z, -1);
   const side = towardsFront ? 1 : -1;

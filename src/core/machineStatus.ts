@@ -19,8 +19,9 @@ export function machineStatus(s: MachineSession): MachineStatus {
     return s.override > 0 ? { lamp: 'gruen', text: 'läuft', progress } : { lamp: 'gelb', text: 'Vorschub 0 %', progress };
   }
   if (run?.state === 'halt' || run?.state === 'stopp') return { lamp: 'gelb', text: 'angehalten', progress: run.progressShare };
-  if (s.fallen || s.clamp?.finished) return { lamp: 'gelb', text: 'Teil fertig', progress: null };
+  if (s.fallen || (s.clamp?.finished && !s.clamp.remainder)) return { lamp: 'gelb', text: 'Teil fertig', progress: null };
   if (s.inspection) return { lamp: 'gelb', text: 'Teil messen', progress: null };
-  if (s.clamp && !s.clamp.remainder) return { lamp: 'gelb', text: s.released ? 'bereit' : 'einrichten', progress: null };
+  if (s.clamp?.remainder) return { lamp: 'gelb', text: 'neu spannen', progress: null };
+  if (s.clamp) return { lamp: 'gelb', text: s.released ? 'bereit' : 'einrichten', progress: null };
   return { lamp: 'aus', text: '', progress: null };
 }

@@ -10,6 +10,7 @@ import { machineStatus, type MachineStatus } from '../core/machineStatus';
 import { describeStock } from '../core/materialStore';
 import { GAME_HEIGHT, GAME_WIDTH } from '../core/scaling';
 import { CHIP_COLORS } from '../data/materials';
+import { findPart } from '../data/parts';
 import { SHIFT_END, SHIFT_START } from '../data/shift';
 import { CAT_START, COFFEE_TEXTS, DECOR, DECOR_TILES, GARAGE, PLACE_TEXTS, PLAYER_START, REACH, WALK_SPEED, WORKSHOP_OBJECTS, type WorkshopObject } from '../data/workshop';
 import { el } from '../ui/dom';
@@ -75,6 +76,7 @@ export class WorkshopScene extends Phaser.Scene {
   private catTime = 0;
   /** Dampf, Staub, Noten und Herzen */
   private motes: Mote[] = [];
+  private mailIcon!: Phaser.GameObjects.Image;
   private ambient!: Phaser.GameObjects.Graphics;
   private moteSpawn = 0;
   private chips: Chip[] = [];
@@ -173,6 +175,7 @@ export class WorkshopScene extends Phaser.Scene {
     this.cat = new Cat(this.map, CAT_START);
     this.catImage = this.add.image(this.cat.x, this.cat.y, catKey('sit')).setOrigin(0.5, 1);
     this.ambient = this.add.graphics().setDepth(902);
+    this.mailIcon = this.add.image(30, 58, 'ws-mail').setDepth(1001).setVisible(false);
     this.player = this.add.image(this.pos.x, this.pos.y, playerKey('down', 0)).setOrigin(0.5, 1);
     this.light = this.add.graphics().setDepth(900);
     this.marker = this.add.graphics().setDepth(1000);
@@ -188,7 +191,8 @@ export class WorkshopScene extends Phaser.Scene {
       // Esc schließt immer; die anderen Tasten nur, wenn nichts ausgefüllt wird
       if (event.repeat || (event.code !== 'Escape' && (typing || !['Enter', 'KeyE'].includes(event.code)))) return;
       event.preventDefault();
-      this.ui.closeWindow();
+      if (event.code === 'Escape') this.ui.closeWindow();
+      else this.ui.confirmWindow();
       return;
     }
     if (MOVE_KEYS[event.code]) {
@@ -255,6 +259,60 @@ export class WorkshopScene extends Phaser.Scene {
     this.path = this.map.findPath(this.pos, (gx, gy) => gx === tx && gy === ty) ?? [];
   }
 
+  /** An die Maschine: Läuft dort schon ein Auftrag, erst fortsetzen oder abbrechen. */
+  private approachMachine(): void {
+    const order = this.state.orders.onMachine;
+    if (!order?.begun || this.state.session.crash) {
+      this.enterMachine();
+      return;
+    }
+    const part = findPart(order.partId);
+    const status = machineStatus(this.state.session);
+    this.ui?.openWindow(
+      `${order.number} · ${part?.name ?? ''}`,
+      [
+        el('div', undefined, `Auf der Maschine läuft dieser Auftrag: ${order.parts.length} von ${order.quantity} Teilen fertig${order.scrap ? `, ${order.scrap} Ausschuss` : ''}.`),
+        el('div', undefined, status.text ? `Maschine: ${status.text}.` : 'Die Maschine steht.'),
+        el('div', 'pc-dim', 'Beim Abbrechen kommt das Restmaterial ins Lager, ein angefangenes Teil ist verloren. Fertige Teile bleiben beim Auftrag.'),
+      ],
+      'Zurück',
+      undefined,
+      false,
+      [
+        { label: 'Fortsetzen', tone: 'go', action: () => this.enterMachine() },
+        {
+          label: 'Auftrag abbrechen',
+          tone: 'stop',
+          action: () => {
+            const result = this.state.abortOrder();
+            this.ui?.tell(result.message);
+            saveGame(this.state);
+          },
+        },
+      ],
+    );
+  }
+
+  private enterMachine(): void {
+    this.state.player = { ...this.pos };
+    this.state.enterMachine();
+    this.scene.switch('Testbench');
+  }
+
+  /** Versandtisch: fertige Aufträge (verschickt wird mit dem nächsten Bauschritt) */
+  private shippingView(): HTMLElement[] {
+    const done = this.state.orders.active.filter((o) => o.status === 'fertig');
+    if (done.length === 0) return [el('div', undefined, PLACE_TEXTS.versandtisch)];
+    return [
+      ...done.map((o) => {
+        const row = el('div', 'ws-row');
+        row.append(el('span', undefined, `${o.number} · ${o.quantity} × ${findPart(o.partId)?.name ?? ''}`), el('b', undefined, this.state.clock.day <= o.dueDay ? 'pünktlich' : 'zu spät'));
+        return row;
+      }),
+      el('div', 'pc-dim', 'Die Teile sind verpackt. Versand und Abrechnung kommen mit dem nächsten Bauschritt.'),
+    ];
+  }
+
   private petCat(): void {
     this.cat.pet();
     for (let i = 0; i < 4; i++) {
@@ -267,9 +325,7 @@ export class WorkshopScene extends Phaser.Scene {
     this.onBlur();
     this.face(object);
     if (object.id === 'drehmaschine') {
-      this.state.player = { ...this.pos };
-      this.state.enterMachine();
-      this.scene.switch('Testbench');
+      this.approachMachine();
       return;
     }
     const changed = () => {
@@ -290,6 +346,9 @@ export class WorkshopScene extends Phaser.Scene {
         break;
       case 'werkzeugwagen':
         this.ui?.openWindow(object.label, [toolView(this.state)], 'Schließen', undefined, true);
+        break;
+      case 'versandtisch':
+        this.ui?.openWindow(object.label, this.shippingView(), 'Schließen');
         break;
       default:
         this.ui?.openWindow(object.label, [el('div', undefined, PLACE_TEXTS[object.id])], 'Schließen');
@@ -342,6 +401,7 @@ export class WorkshopScene extends Phaser.Scene {
     this.drawAmbient(dt, status, ui.windowOpen);
     this.drawLight();
     this.drawMarker(now);
+    this.mailIcon.setVisible(this.state.orders.unread > 0 && !ui.windowOpen).setY(Math.round((58 + Math.sin(now / 260) * 2) * 2) / 2);
     ui.update();
     this.updateLabels(status);
   }

@@ -146,7 +146,7 @@ describe('Einkauf', () => {
 
 describe('Futter und Spindeldurchlass', () => {
   const job = (XA: number, ZI: number) => ({
-    id: `d${XA}`, materialId: 'C45', part: undefined, setup: 1 as const,
+    id: `d${XA}`, materialId: 'C45', part: undefined,
     program: { name: 'X', header: { ...createDefaultHeader(), XA, ZI, ZB: -30, XRA: XA + 5, XT: XA + 40 }, steps: [] },
   });
 
@@ -161,10 +161,11 @@ describe('Futter und Spindeldurchlass', () => {
     expect(s.clampBlank('stange', 31).ok).toBe(false);
     // 201 mm lang, 12 mm Backen: mindestens 189 mm stehen heraus
     expect(s.minProtrusion('gesaegt')).toBe(189);
-    expect(s.clampBlank('gesaegt', 31).ok).toBe(false);
-    expect(s.clampBlank('gesaegt', 189).ok).toBe(true);
+    // das Programm will weniger, aber tiefer als die Backen breit sind geht es nicht
+    expect(s.clampBlank('gesaegt').ok).toBe(true);
+    expect(s.clamp!.protrusion).toBe(189);
     s.loadJob(job(50, -42));
-    expect(s.clampBlank('gesaegt', 31).ok).toBe(true);
+    expect(s.clampBlank('gesaegt').ok).toBe(true);
   });
 
   it('warnt schon im Programmkopf', () => {

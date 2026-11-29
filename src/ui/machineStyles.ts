@@ -34,6 +34,7 @@ export const MACHINE_CSS = `
 .mc-title { color:${P.warnYellow}; font-weight:bold; }
 .mc-ok { color:${P.ok}; }
 .mc-bad { color:${P.alarm}; }
+.mc-hint { color:${P.warnYellow}; }
 .mc-dim { color:${P.screenDim}; }
 .mc-form { display:grid; grid-template-columns:64px 1fr; gap:2px 4px; align-items:center; margin:2px 0; }
 .mc-form .dt-tool-button { height:14px; }
@@ -77,6 +78,7 @@ export const MACHINE_CSS = `
 .mc-length { font-size:16px; line-height:17px; font-weight:bold; text-align:right; color:${P.warnYellow}; white-space:nowrap; }
 .mc-slider { width:100%; height:14px; margin:3px 0; accent-color:${P.warnYellow}; cursor:ew-resize; }
 .mc-dialog.mc-clamp .mc-dialog-title { background:${P.warnYellow}; color:${P.night}; }
+.mc-dialog.mc-done { left:130px; top:70px; width:300px; z-index:20; }
 .mc-help { margin:3px 0; padding:2px 4px; background:${P.screenBg}; border:1px solid ${P.screenLine}; white-space:pre; }
 .mc-dialog { position:absolute; z-index:12; left:44px; top:44px; width:314px; padding:0 6px 6px; pointer-events:auto;
   color:${P.screenText}; background:${P.screenPanel}; border:2px solid ${P.alarm}; }

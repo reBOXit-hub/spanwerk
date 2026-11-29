@@ -115,13 +115,14 @@ Aufträge sind die Haupteinnahmequelle; ob sich einer lohnt, entscheidest du anh
 
 ### Entscheidungen
 
-- **Annehmen:** Der Auftrag landet im Auftragsbuch; Material kannst du sofort bestellen.
+- **Annehmen:** Der Auftrag landet im ERP und als Quest am Rand der Werkstatt. Im ERP weist man Material zu (nur der bestellte Werkstoff, beliebige Längen) und gibt ihn an die Maschine; das Programm legt man dort über „Neu“ selbst an. Heinz sagt, wenn ein Werkzeug fehlt, und verweist auf den Händler.
+- **An der Maschine:** Der Auftrag verbraucht sein zugewiesenes Material. Geht man weg und kommt wieder, kann man ihn fortsetzen oder abbrechen. Mit dem letzten verwendeten Teil ist er fertig: Das Spiel meldet Termin und Stückzahl, der Materialrest kommt ins Lager, die Maschine ist frei.
 - **Ablehnen:** keine Strafe. Wer einen Kunden oft ablehnt, bekommt von ihm seltener Anfragen.
 - **Nachverhandeln** (ab Ruf 2): Preis oder Termin ändern; der Erfolg hängt von Ruf und Kundenbeziehung ab.
 - **Angebot schreiben** (ab Kapitel 3): Bei Anfragen kalkulierst du den Preis selbst und trittst gegen andere Betriebe an.
 - **Zu spät oder fehlerhaft geliefert:** Vertragsstrafe, Reklamation, Ruf sinkt deutlich.
 
-Die Auftragsquellen wachsen mit: E-Mail am Büro-PC, Telefon für Eilaufträge, Messe-Events für neue Kunden und Rahmenverträge mit wiederkehrenden Lieferungen.
+Anfragen kommen jeden Morgen um 6 Uhr und gelten bis zum Ende des nächsten Tages; über der Büroecke wippt dann ein Briefumschlag. Die Auftragsquellen wachsen mit: E-Mail am Büro-PC, Telefon für Eilaufträge, Messe-Events für neue Kunden und Rahmenverträge mit wiederkehrenden Lieferungen.
 
 ### Kunden (alle Namen fiktiv)
 
@@ -163,7 +164,7 @@ Jedes Teil kommt als technische Zeichnung, die das Spiel aus Bauteildaten erzeug
 ### Woher die Teile kommen
 
 - **Handgemachte Teile** für Tutorial, Story-Aufträge und besondere Kunden.
-- **Teilegenerator** für Zufallsaufträge: Er setzt fertigbare Teile aus Bausteinen zusammen (Zylinder, Absatz, Fase, Radius, Einstich, Gewinde, Bohrung), passend zur Schwierigkeit und zu deinen freigeschalteten Werkzeugen. Gleiche Schwierigkeit und gleicher Startwert ergeben dasselbe Teil. Bis M7 bestehen die Teile aus Absätzen, Fasen und Einstichen; im Programm-Manager gibt es sie auch als Übungsteile.
+- **Teilegenerator** für Zufallsaufträge: Er setzt fertigbare Teile aus Bausteinen zusammen (Zylinder, Absatz, Fase, Radius, Einstich, Gewinde, Bohrung), passend zur Schwierigkeit und zu deinen freigeschalteten Werkzeugen. Gleiche Schwierigkeit und gleicher Startwert ergeben dasselbe Teil. Fasen sitzen immer an beiden Enden; je schwieriger das Teil, desto öfter hat auch die Rückseite Absätze, Passungen oder einen Einstich. Bis M7 bestehen die Teile aus Absätzen, Fasen und Einstichen; im Zeichnungsgenerator gibt es sie auch als Übungsteile.
 - **Teile als Datendateien (JSON):** So kannst du später eigene Teile ergänzen (Modding).
 
 ### Beispielteile nach Schwierigkeit
@@ -319,7 +320,7 @@ Die fiktive Steuerung DIALOG-T (Arbeitsname) ist an Siemens ShopTurn angelehnt: 
 - **Ausspannung:** Unter OFS stellt man ein, wie weit ein Werkzeug aus dem Halter steht; danach wird neu vermessen. Zu kurz stößt der Halter an Werkstück oder Backen (die Simulation zeigt es), zu lang schwingt es: rauere Fläche, mehr Verschleiß, Bruchgefahr. Ruhig laufen Drehmeißel bis 30 mm, Stechklingen bis zum 10-Fachen ihrer Breite.
 - **JOG-Softkeys:** T, S, M · Werkzeug vermessen · Werkstück vermessen. Unter T, S, M wählt man das Werkzeug im selben Fenster wie in den Zyklen, dazu Drehzahl S und Drehrichtung M3 oder M4 (S leer = nur Werkzeugwechsel). Ausgeschaltet wird die Spindel mit Reset. Die Werkzeuge schneiden mit M3; mit M4 bricht die Schneide beim Kontakt.
 - **Bedienbereiche:** Maschine, Parameter (Werkzeugliste, Verschleiß, Nullpunkte), Programm, Programm-Manager, Diagnose.
-- **Programm-Manager:** Über die separate Taste erreichbar. „Neu“ legt ein Programm an (zu einer Zeichnung oder frei, einfach zum Ausprobieren). Ordner und Unterordner (bis 4 Ebenen) sortieren die Programme, etwa nach Kunden; alles lässt sich öffnen, umbenennen, kopieren, verschieben und löschen. Die Tutorials T1–T3 liegen im Ordner `Tutorials`.
+- **Programm-Manager:** Über die separate Taste erreichbar. „Neu“ legt ein Programm an (zu einer Zeichnung oder frei, einfach zum Ausprobieren). Die Zeichnung kommt aus dem **Zeichnungsverzeichnis**, einem eigenen Fenster mit Vorschau: ganz oben und farbig die auf die Maschine gebuchten Aufträge (unterbrochene bleiben dort), darunter je Kunde ein Ordner mit erledigten Zeichnungen, die Tutorials und der Zeichnungsgenerator mit den Zufallszeichnungen zum freien Üben. Zeichnungen erscheinen erst, wenn ihr Auftrag einmal auf eine Maschine gebucht war; das Verzeichnis gehört zum Spielstand. Ordner und Unterordner (bis 4 Ebenen) sortieren die Programme, etwa nach Kunden; alles lässt sich öffnen, umbenennen, kopieren, verschieben und löschen. Die Tutorials T1–T3 liegen im Ordner `Tutorials`.
 - **Werkzeugliste:** Platz, Typ, Name, Schneide D, Länge X und Z, Radius, Schneidenlage, Plattenwinkel, Verschleiß ΔX und ΔZ.
 - **Hilfebild:** Jede Eingabemaske zeigt eine Skizze, die den gerade gewählten Parameter markiert.
 - **Eingabe:** Maus und Tastatur; Dezimalpunkt und Dezimalkomma werden beide angenommen.
@@ -334,7 +335,7 @@ Der erste Schritt ist immer der Programmkopf:
 | --- | --- |
 | Maßeinheit | mm |
 | Nullpunktverschiebung | z. B. G54 |
-| Rohteil | Zylinder, Rohr oder Mehrkant |
+| Rohteil | Zylinder, Rohr, Halbteil (umgedrehtes Teil aus der 1. Spannung) oder Mehrkant |
 | XA, XI | Außen- und Innendurchmesser des Rohteils |
 | ZA, ZI | Aufmaß an der Planseite und Rohteilende |
 | ZB | Bearbeitungsgrenze vor dem Futter |
@@ -416,13 +417,13 @@ Vor jedem neuen Teil richtest du die Maschine ein; ein sauber eingefahrenes und 
 
 1. JOG drücken: Man steht vor der Maschine (Einschalten und Referenzpunkt kommen mit dem Tutorial T1).
 2. Spannmittel wählen: harte Backen fürs Rohteil, weiche Backen für die zweite Aufspannung (müssen erst ausgedreht werden), Spannzange für kleine Durchmesser. Spanndruck einstellen: Zu niedrig, und das Teil rutscht oder fliegt heraus; zu hoch, und dünne Rohre werden unrund.
-3. Rohteil spannen: Tür auf, Futter anklicken und das Material mit einem Schieber bis zur gewünschten Ausspannlänge bewegen. Stangenmaterial liegt in der Spindel und schaut etwas heraus; bei gesägten oder abgestochenen Teilen ist das Futter leer und man sieht den Anschlag. Als Hilfe steht die Länge aus dem Programm dabei (Bearbeitungsmaß ZB plus Planaufmaß ZA). Faustregel ohne Reitstock: höchstens 3 × Durchmesser.
+3. Rohteil spannen: Tür auf, Futter anklicken und das Material mit einem Schieber bis zur gewünschten Ausspannlänge bewegen. Stangenmaterial liegt in der Spindel und schaut etwas heraus. Gesägte Stücke und Halbteile werden nur eingelegt, ohne Ausspannlänge: Sie liegen hinten am Anschlag im Spindelrohr an, der einmal auf die Länge aus dem Programm gestellt wird. Als Hilfe steht die Länge aus dem Programm dabei (Bearbeitungsmaß ZB plus Planaufmaß ZA). Faustregel ohne Reitstock: höchstens 3 × Durchmesser.
 4. Werkzeuge in den Revolver setzen und in der Werkzeugliste anlegen.
 5. Werkzeuge vermessen: immer mit dem ausklappenden Messtaster; seine Flächen werden mit Achstasten oder Handrad in X und Z angefahren, die Achse hält beim Antasten von selbst. Nach einem Plattenwechsel oder Crash neu vermessen. Ungemessene Werkzeuge liegen zufällig um 0,2 bis 1,5 mm daneben.
-6. Werkstück-Nullpunkt setzen: bei der Stange mit **Auto** (Backenvorderkante plus Bearbeitungsmaß ZB). Bei der zweiten Seite oder einem gesägten Stück **manuell**: Werkzeug und Drehzahl wählen, mit dem Handrad an die Planfläche kratzen und das Aufmaß eingeben (steht noch 0,5 mm, dann 0,5). In der Serie gilt der Nullpunkt weiter, weil das nächste Teil am selben Anschlag sitzt.
+6. Werkstück-Nullpunkt setzen: bei der Stange mit **Auto** (Backenvorderkante plus Bearbeitungsmaß ZB). Bei der zweiten Seite oder einem gesägten Stück **manuell**: Werkzeug und Drehzahl wählen, mit dem Handrad an die Planfläche kratzen und das Aufmaß eingeben (steht noch 0,5 mm, dann 0,5). In der Serie gilt der Nullpunkt weiter, weil das nächste Teil am selben Anschlag sitzt. Einmal für ein Programm gesetzt, gilt er auch später als gesetzt (wird gespeichert). Passt die Spannung vielleicht nicht mehr (anders ausgespannt, ZB geändert), kommt nur ein Hinweis, der den Start nicht aufhält. Hat ein anderes Programm dieselbe Verschiebung überschrieben, warnt NC-Start einmal; die 2. Spannung nutzt darum als Vorschlag G55.
 7. Programm wählen und simulieren.
 8. Einfahren: AUTO, Einzelsatz an, Vorschubregler herunter. Vor dem ersten Schnitt jedes Werkzeugs hält die Maschine am **Prüfpunkt**. Zum Nachmessen: NC-Stopp (hält auch die Spindel an), Tür auf, Lineal mit der Maus ans Teil halten; Soll (Steuerung) und Ist (Lineal) stehen nebeneinander; dann Tür zu und NC-Start oder Reset. Halt 1 stoppt nach jedem Satz, Halt 2 nach jedem Zyklus.
-9. Nach dem Abstechen fällt das Teil in die Späne; ein hauchdünner Butzen bricht dabei ab. Die Kontur am Stangenende bleibt erhalten und ist beim nächsten Teil wieder zu sehen. Ein nicht abgestochenes Teil lässt sich nur herausziehen, wenn dahinter höchstens 6 mm oder der halbe Durchmesser Stange steckt. Sonst ergänzt man den Abstich und lässt das Programm noch einmal laufen, oder man sägt es ab (10 min). Tür öffnen, der Zeiger wird zur Hand, Teil herausnehmen, am Messplatz messen und entscheiden (verwenden oder Ausschuss).
+9. Nach dem Abstechen fällt das Teil in die Späne; kurz vor der Mitte bricht es ab und behält einen kleinen Butzen. Der zählt nicht zur Länge, muss am fertigen Teil aber weg: Meist ist darum eine zweite Aufspannung nötig, in der die Rückseite geplant und gefast wird (bei T2 darf er bleiben). Die Kontur am Stangenende bleibt erhalten und ist beim nächsten Teil wieder zu sehen. Ein nicht abgestochenes Teil lässt sich nur herausziehen, wenn dahinter höchstens 6 mm oder der halbe Durchmesser Stange steckt. Sonst ergänzt man den Abstich und lässt das Programm noch einmal laufen, oder man sägt es ab (10 min). Tür öffnen, der Zeiger wird zur Hand, Teil herausnehmen, am Messplatz messen und entscheiden (verwenden oder Ausschuss).
 10. Mit dem ersten verwendeten Teil ist das Programm freigegeben. In der Serie läuft es ohne Halt durch; ohne Automation wird jedes Teil von Hand herausgenommen und neu gespannt. Gespannt wird direkt nach dem Herausnehmen, gemessen (freiwillig) auch, während das nächste Teil läuft.
 
 Zwei Welten: Die Simulation kennt nur, was die Steuerung glaubt (Werkzeuglängen, Nullpunkt). An der Maschine zählt, was wirklich stimmt. Darum findet erst das Einfahren falsche Längen und Nullpunkte.
@@ -446,8 +447,8 @@ Zwei Welten: Die Simulation kennt nur, was die Steuerung glaubt (Werkzeuglängen
 - **Messunsicherheit:** Das Messmittel muss deutlich genauer sein als die Toleranz (Faustregel: höchstens ein Zehntel davon). Wer eine h7-Passung mit dem Messschieber prüft, trifft Fehlentscheidungen.
 - **Oberflächen** (Mantel- und Planflächen) erfasst der Messplatz automatisch, ohne eigene Messung; sie stehen mit Soll und Ist im Protokoll. Ob ein Teil gut ist, hängt nur an Maßen und Oberflächen, nicht daran, wie es entstanden ist.
 - **Absätze und Einstiche:** Ein Klick auf eine Schulter misst die Absatzlänge, ein Klick in den Einstich Breite oder Grund-Ø. Seite 2 wird in der Lage der Zeichnung gemessen.
-- **Eine oder zwei Aufspannungen** legt der Spieler je Programm selbst fest (im Programm-Manager). Danach richtet sich, ob das Teil als fertig oder als Zwischenstand geprüft wird.
-- **Aufmaß für Seite 2:** Nach Seite 1 ist das Teil um das Aufmaß länger. Das Protokoll weist es eigens aus (Zwischenmaß, Fertigmaß, gemessenes Aufmaß) und Heinz erklärt es; der gemessene Wert erscheint beim Ankratzen von Seite 2.
+- **Eine oder zwei Spannungen:** Programme wissen davon nichts. Nach dem Messen schlägt Heinz anhand der Form vor (Butzen, Längenaufmaß, fehlende Merkmale hinten, raue Rückseite), ob das Teil fertig ist oder noch eine Spannung braucht. Entschieden wird frei: „Teil verwenden – 1. Spannung fertig“ legt es für die zweite bereit, „Teil verwenden – komplett fertig“ zählt es zum Auftrag (dann gilt die ganze Zeichnung). Das Programm für die 2. Spannung wählt man selbst.
+- **Aufmaß für die 2. Spannung:** Nach der ersten ist das Teil um das Aufmaß länger. Das Protokoll weist es eigens aus (Zwischenmaß, Fertigmaß, gemessenes Aufmaß); der gemessene Wert erscheint beim Ankratzen. Die Simulation rechnet mit dem wirklichen Halbteil, sonst mit dem idealen laut Zeichnung.
 - **Prüfprotokoll:** Ist-Werte je gemessenem Merkmal mit Ampel. Man darf auch ungemessen bestätigen; schlechte Teile, die so durchrutschen, führen später zu Qualitätsmeldungen.
 - **Übermaß** lässt sich nacharbeiten (Schlichtschnitt wiederholen), **Untermaß** ist Ausschuss.
 - **Serie:** Prüfplan (jedes n-te Teil), später eine Regelkarte, die den Maßverlauf durch Werkzeugverschleiß zeigt.
@@ -822,6 +823,28 @@ Gebaut wird in elf Meilensteinen; nach M5 gibt es eine spielbare Demo mit Tutori
 | M8 Serie & Automation | Mitarbeiter, Abstich, Teilefänger, Stangenlader, mehrere Maschinen, Bau-Modus | eine Serie von 500 Teilen mannlos durchläuft |
 | M9 Fräsen & Gegenspindel | angetriebene Werkzeuge, C- und Y-Achse, Fräszyklen, Doppelspindel | der Hydraulik-Nippel komplett fertigbar ist |
 | M10 Feinschliff | Balancing, Kapitel 2–5, Erfolge, Optik, optional Desktop-Version | ein Testspieler die Kampagne ohne Hilfe durchspielt |
+
+### Stand M4 (29.11.2026)
+
+Branch `m4-werkstatt`, nichts davon ist auf GitHub hochgeladen. M4 läuft in sechs Schritten; nach jedem Schritt wird getestet, dann auf Wunsch committet.
+
+| Schritt | Inhalt | Stand |
+| --- | --- | --- |
+| 1 Werkstatt | Draufsicht, Spielfigur, Objekte, Uhr und Geld, Wechsel zur Maschine, Signalleuchte, Katze und Kleinkram | fertig |
+| 2 Lager und Einkauf | Büro-PC, Material- und Werkzeughändler, Sägen, Bestände, Platten | fertig |
+| 3 Oberfläche und Teile | Ra, Absätze und Einstiche, Teilegenerator, neue Teile mit Fasen und Merkmalen auf beiden Seiten | fertig |
+| 4 Aufträge | E-Mails, WerkPlan ERP (Material reservieren, Maschine freigeben), Quests, Fortsetzen/Abbrechen, Material an der Maschine, halbe Teile je Auftrag | fertig |
+| – Überarbeitungen | Butzen, Stangenende mit Kontur, Absägen, Werkzeug-Ausspannung, Simulation an der Maschine, Zeichnungsverzeichnis, 1. Spannung/komplett fertig, Nullpunkt je Programm, Einlegen gegen Anschlag | fertig |
+| 5 Versand, Geld, Ruf | siehe unten | **offen, als Nächstes** |
+| 6 Maschinenpflege | siehe unten | offen |
+
+**Schritt 5 – Versand:** Fertige Aufträge am Versandtisch verschicken (`shippingView` in `WorkshopScene.ts` ist noch ein Platzhalter). Abgerechnet wird sofort: gute Teile bezahlt, schlechte nicht, dazu Rufverlust; bei Verspätung −20 %; Eilzuschlag bei früher Lieferung. Alles gut und pünktlich gibt Geld und Ruf. Bei schlechten Teilen kommt am nächsten Morgen eventuell eine Nachlieferungs-Mail. Vorbereitet sind `Order.parts[].ok/bad`, `rush`, `dueDay`, `finishedDay` und `OrderBook.reputation`. Es fehlen ein Status für gelieferte Aufträge und die Wirkung des Rufs auf neue Kunden (Anfragen ab Ruf 1 gibt es schon).
+
+**Schritt 6 – Maschinenpflege:** KSS (reicht etwa 25 Maschinenstunden) und Wartung (etwa 80) als Balken über der Maschine. Wenig KSS: mehr Verschleiß, rauere Flächen. Unter 30 % Wartung: Ausfälle. Crashs senken die Wartung. Beides gegen Geld auffüllen (KSS an der Werkbank). Dazu Heinz-Tipps, etwa bei fehlendem Werkzeug.
+
+**Danach noch offen:** Tageslänge anpassen (bewusst aufgeschoben), 60 Bilder pro Sekunde messen, Speicherplätze und Menü (M5), Maschinenhändler und Jobportal (M8).
+
+Wo was steht: Aufträge `src/core/orders.ts`, Zusammenspiel `src/core/game.ts`, Zeichnungen `src/core/drawings.ts` und `src/ui/drawingDirectory.ts`, Maschine `src/cnc/machineSession.ts`, Messen `src/cnc/inspection.ts`, Büro `src/ui/pcBrowser.ts` und `orderViews.ts`, Werkstatt `src/scenes/WorkshopScene.ts`.
 
 Nach jedem Meilenstein: selbst spielen, Feedback an Claude geben, Stand committen und auf GitHub hochladen. Passende Prompts für jeden Meilenstein stehen im Tab Claude Code – Anleitung.
 

@@ -42,7 +42,7 @@ export interface DeliveryData {
 }
 
 export const DELIVERIES: Readonly<Record<DeliveryMode, DeliveryData>> = {
-  sofort: { label: 'sofort (+40 %)', factor: 1.4, days: 0, minKg: 0 },
-  morgen: { label: 'morgen früh (Normalpreis)', factor: 1, days: 1, minKg: 0 },
-  grossmenge: { label: 'Großmenge in 3 Tagen (−15 %, ab 50 kg)', factor: 0.85, days: 3, minKg: 50 },
+  sofort: { label: 'Expresslieferung, sofort (+40 %)', factor: 1.4, days: 0, minKg: 0 },
+  morgen: { label: 'Standard, morgen 06:00 Uhr', factor: 1, days: 1, minKg: 0 },
+  grossmenge: { label: 'Mengenrabatt −15 %, 3 Tage, ab 50 kg', factor: 0.85, days: 3, minKg: 50 },
 };

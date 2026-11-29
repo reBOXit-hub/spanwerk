@@ -32,8 +32,9 @@ export interface PartSpec {
   material: string;
   difficulty: number;
   sections: readonly SectionSpec[];
-  chamferFront?: number;
-  chamferBack?: number;
+  /** Fasen an beiden Enden; die Kanten sind an fertigen Teilen nie scharf */
+  chamferFront: number;
+  chamferBack: number;
   groove?: GrooveSpec;
   generalRa?: number;
   hint?: string;
@@ -73,7 +74,8 @@ export function collarIndex(sections: readonly SectionSpec[]): number {
   return best;
 }
 
-export function needsSetup2(spec: PartSpec): boolean {
+/** Hat die Rückseite eigene Absätze (nicht nur Planfläche und Fase)? */
+export function hasBackSteps(spec: PartSpec): boolean {
   return collarIndex(spec.sections) < spec.sections.length - 1;
 }
 
@@ -87,13 +89,13 @@ export function buildPart(spec: PartSpec): PartDefinition {
   }
   const total = round(-z);
   const end = (i: number) => round(starts[i]! - sections[i]!.length);
-  const two = needsSetup2(spec);
   const collar = collarIndex(sections);
   const generalRa = spec.generalRa ?? 3.2;
   const last = sections.length - 1;
 
   // ---------------------------------------------------------------- Kontur
   const outline: PartOutlinePoint[] = [];
+  let sideOneCount = 0;
   const add = (pz: number, diameter: number) => {
     const p = outline.at(-1);
     if (!p || Math.abs(p.z - pz) > 1e-9 || Math.abs(p.diameter - diameter) > 1e-9) outline.push({ z: round(pz), diameter: round(diameter) });
@@ -111,6 +113,7 @@ export function buildPart(spec: PartSpec): PartDefinition {
       add(g0 - groove.width, s.diameter);
     }
     add(end(i) + cb, s.diameter);
+    if (i === collar) sideOneCount = outline.length;
     if (cb > 0) add(end(i), s.diameter - 2 * cb);
   });
 
@@ -203,12 +206,12 @@ export function buildPart(spec: PartSpec): PartDefinition {
     grooveWidth: groove?.width ?? null,
     tutorialHint: spec.hint ?? '',
   };
-  if (!two) return part;
-
   // ---------------------------------------------------------------- zweite Aufspannung
   const L = total;
   const raw = round(L + SETUP2_ALLOWANCE);
-  const turned = outline.filter((p) => p.z >= end(collar) - 1e-9);
+  // Seite 1 reicht bis zum Ende des größten Absatzes, eine hintere Fase fehlt noch
+  const turned = outline.slice(0, sideOneCount);
+  if (turned.at(-1)!.z > end(collar) + 1e-9) turned.push({ z: end(collar), diameter: sections[collar]!.diameter });
   const stockOutline: PartOutlinePoint[] = [
     { z: SETUP2_ALLOWANCE, diameter: sections[collar]!.diameter },
     ...[...turned].reverse().map((p) => ({ z: round(-L - p.z), diameter: p.diameter })),

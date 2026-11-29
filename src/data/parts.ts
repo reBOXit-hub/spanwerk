@@ -55,6 +55,8 @@ export interface PartDefinition {
   setup1Surfaces?: readonly PartSurface[];
   /** allgemeine Oberflächenangabe Ra in µm */
   generalRa?: number;
+  /** Der Butzen vom Abstechen darf stehen bleiben (Übungsteil) */
+  nubAllowed?: boolean;
   /** Breite des Einstichs: so schmal muss das Stechwerkzeug sein */
   grooveWidth?: number | null;
   tutorialHint: string;
@@ -79,6 +81,7 @@ export const TUTORIAL_PARTS: readonly PartDefinition[] = [
     id: 'anschlagbolzen',
     name: 'Anschlagbolzen',
     drawingNumber: 'T2-001',
+    nubAllowed: true,
     material: '11SMnPb30',
     generalTolerance: 'ISO 2768-m',
     difficulty: 1,
@@ -90,7 +93,7 @@ export const TUTORIAL_PARTS: readonly PartDefinition[] = [
       { id: 'diameter', label: 'Ø 20', kind: 'diameter', nominal: 20, lowerDeviation: -0.2, upperDeviation: 0.2, z: -15, recommendedInstrument: 'Messschieber' },
       { id: 'length', label: '30', kind: 'length', nominal: 30, lowerDeviation: -0.2, upperDeviation: 0.2, zFrom: 0, zTo: -30, recommendedInstrument: 'Messschieber' },
     ],
-    tutorialHint: 'X wird als Durchmesser programmiert. Drehe den Zapfen auf Ø 20 und trenne ihn bei Z −30 ab.',
+    tutorialHint: 'X wird als Durchmesser programmiert. Drehe den Zapfen auf Ø 20 und trenne ihn bei Z −30 ab. Der kleine Butzen vom Abstechen darf hier stehen bleiben.',
   },
   {
     id: 'distanzbolzen',

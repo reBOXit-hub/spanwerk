@@ -41,7 +41,7 @@ export interface Clamp {
 export const BLANK_LABEL: Readonly<Record<BlankKind, string>> = {
   stange: 'durch das Spindelrohr',
   gesaegt: 'kurzes Stück im Futter',
-  halbfertig: 'halbfertiges Teil (Seite 2)',
+  halbfertig: 'Halbteil (2. Spannung)',
 };
 
 function makeJaws(gripDiameter: number): StockProfile {
@@ -66,16 +66,19 @@ export interface BlankSource {
   length?: number;
   /** schon bearbeitetes vorderes Ende */
   end?: StockProfile | null;
+  /** Lage des Anschlags, an dem das Stück hinten anliegt */
+  stopBack?: number | null;
 }
 
 export function clampBlank(header: ProgramHeader, kind: 'stange' | 'gesaegt', id: number, protrusion = requiredProtrusion(header), source: BlankSource = {}): Clamp {
-  const front = Math.round((protrusion + handScatter(`spannen:${kind}:${id}:${protrusion}`)) * 100) / 100;
+  const byHand = Math.round((protrusion + handScatter(`spannen:${kind}:${id}:${protrusion}`)) * 100) / 100;
   const inner = header.blank === 'rohr' ? header.XI / 2 : 0;
   // Die Stange reicht durch das Spindelrohr, ein gesägtes Stück ist so lang wie das Rohteil im Kopf
   const diameter = source.diameter ?? header.XA;
   const whole = source.length ?? (kind === 'stange' ? Number.POSITIVE_INFINITY : header.ZA - header.ZI);
   const shown = kind === 'stange' ? Math.min(whole, Math.max(header.ZA - header.ZI, protrusion + JAWS.length + 4)) : whole;
   const length = Math.round(shown * 100) / 100;
+  const front = kind === 'gesaegt' && typeof source.stopBack === 'number' ? Math.round((source.stopBack + length) * 100) / 100 : byHand;
   const stock = new StockProfile(front - length, front, diameter / 2, inner);
   if (source.end) stock.copyEnd(source.end);
   return {
@@ -104,7 +107,7 @@ export function clampHalfPart(
   protrusion = requiredProtrusion(header),
   stopBack: number | null = null,
 ): Clamp {
-  const partBack = part.materialBack() ?? part.zStart;
+  const partBack = part.faceBack() ?? part.zStart;
   const front = protrusion + handScatter(`umspannen:${id}:${protrusion}`);
   const back = stopBack ?? front + partBack;
   const stock = part.shifted(Math.round((back - partBack) * 100) / 100);
@@ -148,7 +151,17 @@ export function extractPart(stock: StockProfile): MadePart | null {
 /** Nach Seite 1 umdrehen: die abgestochene Seite zeigt nach vorne. */
 export function turnAround(part: StockProfile): StockProfile {
   const flipped = part.mirrored();
-  return flipped.shifted(-flipped.zEnd);
+  // Null ist die Planfläche; ein Butzen steht davor heraus
+  return flipped.shifted(-(flipped.faceFront() ?? flipped.zEnd));
+}
+
+/** Beim Abstechen bricht das Teil kurz vor der Mitte ab: So dick (Radius) und lang ist der Butzen, mm. */
+export const NUB = { radius: 0.75, length: 0.6 } as const;
+
+/** Abgestochenes Teil mit Butzen (für die Vorschau der Steuerung) */
+export function partedPart(stock: StockProfile): MadePart | null {
+  const made = extractPart(stock);
+  return made?.separated ? { ...made, stock: made.stock.withBackNub(NUB.radius, NUB.length) } : made;
 }
 
 /**
@@ -164,6 +177,13 @@ export const SAW_CUT = { at: 2, kerf: 2 } as const;
 
 /** Ausgangsform für Seite 2: fertige Seite 1 umgedreht, mit Aufmaß an der Planfläche */
 export function setup2Outline(part: PartDefinition): readonly PartOutlinePoint[] {
+  const plain = plainSetup2(part);
+  const face = plain[0]!;
+  // an der Planfläche steht noch der Butzen vom Abstechen
+  return [{ z: face.z + NUB.length, diameter: 2 * NUB.radius }, { z: face.z, diameter: 2 * NUB.radius }, ...plain];
+}
+
+function plainSetup2(part: PartDefinition): readonly PartOutlinePoint[] {
   if (part.setup2StockOutline) return part.setup2StockOutline;
   const zBack = Math.min(...part.outline.map((p) => p.z));
   const inner = part.outline.filter((p) => p.z > zBack + 1e-9);
@@ -175,12 +195,15 @@ export function setup2Outline(part: PartDefinition): readonly PartOutlinePoint[]
 /** Musterteil für Seite 2, wenn noch keins selbst gefertigt wurde. */
 export function sampleHalfPart(part: PartDefinition | undefined, header: ProgramHeader): StockProfile {
   const sample = part ? StockProfile.fromOutline(setup2Outline(part)) : StockProfile.fromHeader(header);
-  return sample.shifted(-sample.zEnd);
+  return sample.shifted(-(sample.faceFront() ?? sample.zEnd));
 }
 
-/** In wie vielen Aufspannungen das Teil üblicherweise entsteht (der Spieler darf es anders machen) */
+/**
+ * In wie vielen Aufspannungen das Teil üblicherweise entsteht (der Spieler darf es anders machen).
+ * Meist zwei: Der Butzen vom Abstechen muss auf der Rückseite weg.
+ */
 export function usualSetups(part: PartDefinition | undefined): 1 | 2 {
-  return part?.setup2StockOutline ? 2 : 1;
+  return part && part.dimensions.length > 0 && !part.nubAllowed ? 2 : 1;
 }
 
 /** Rohmaß der Länge nach Seite 1: Fertigmaß plus Aufmaß, großzügig toleriert */

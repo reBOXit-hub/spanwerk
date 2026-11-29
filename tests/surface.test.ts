@@ -1,14 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { createInspection, featureAt } from '../src/cnc/inspection';
+import { createInspection, featureAt, judgeFinished, suggestNext } from '../src/cnc/inspection';
 import { measurePart } from '../src/cnc/measurement';
-import { buildPart, fitTolerance, generalTolerance, needsSetup2 } from '../src/cnc/partBuilder';
+import { buildPart, fitTolerance, generalTolerance, hasBackSteps } from '../src/cnc/partBuilder';
 import { generatePart, MAX_DIFFICULTY, parseGeneratedId } from '../src/cnc/partGenerator';
 import { createDefaultHeader, type AbspanenStep, type EdgeTreatment, type Program, type ProgramStep, type StechenStep } from '../src/cnc/program';
 import { simulateProgram } from '../src/cnc/simulator';
 import { StockProfile } from '../src/cnc/stock';
 import { buildUpFactor, chatterFactor, measureSurfaces, RAW_RA, roughnessRa, surfacesForSetup } from '../src/cnc/surface';
 import { buildTool } from '../src/cnc/toolTable';
-import { dimensionsForSetup, extractPart, turnAround } from '../src/cnc/workpiece';
+import { dimensionsForSetup, extractPart, NUB, partedPart, setup2Outline, turnAround, usualSetups } from '../src/cnc/workpiece';
 import { findMaterial } from '../src/data/materials';
 import { ORDER_PARTS } from '../src/data/orderParts';
 import { findPart, type PartDefinition } from '../src/data/parts';
@@ -61,6 +61,43 @@ describe('Oberfläche am Werkstück', () => {
   });
 });
 
+describe('Butzen beim Abstechen', () => {
+  const parted = () => StockProfile.fromOutline([{ z: 0, diameter: 20 }, { z: -30, diameter: 20 }]).withBackNub(NUB.radius, NUB.length);
+
+  it('steht über, zählt aber nicht zur Länge', () => {
+    const stock = parted();
+    expect(stock.nub('hinten')).toBeCloseTo(NUB.length, 2);
+    expect(stock.nub('vorne')).toBe(0);
+    expect(stock.materialBack()).toBeCloseTo(-30.6, 2);
+    expect(stock.faceBack()).toBeCloseTo(-30, 2);
+    const turned = turnAround(stock);
+    expect(turned.faceFront()).toBeCloseTo(0, 2);
+    expect(turned.nub('vorne')).toBeCloseTo(NUB.length, 2);
+    expect(StockProfile.loadEnd(stock.saveWhole())!.nub('hinten')).toBeCloseTo(NUB.length, 2);
+  });
+
+  it('macht ein fertiges Teil schlecht, einen Zwischenstand nicht', () => {
+    const part = findPart('hb-0008')!;
+    const stock = StockProfile.fromOutline(part.outline).withBackNub(NUB.radius, NUB.length);
+    const finished = createInspection(1, part, 1, stock);
+    judgeFinished(finished, part);
+    expect(finished.surfaces.find((s) => s.surface.id === 'ra-back')).toMatchObject({ ok: false, nub: true });
+    expect(finished.trulyBad).toContain('ra-back');
+    expect(createInspection(1, part, 1, stock).trulyBad).not.toContain('ra-back');
+    expect(usualSetups(part)).toBe(2);
+    // T3 hat keine Oberflächenangaben, der Butzen zählt trotzdem; bei T2 darf er bleiben
+    expect(createInspection(1, findPart('distanzbolzen')!, 2, StockProfile.fromOutline(findPart('distanzbolzen')!.outline).withBackNub(0.75, 0.6)).trulyBad).toContain('butzen');
+    expect(createInspection(1, findPart('anschlagbolzen')!, 1, parted()).trulyBad).toEqual([]);
+    expect(usualSetups(findPart('anschlagbolzen'))).toBe(1);
+  });
+
+  it('gehört auch zur Vorschau der Steuerung', () => {
+    const stock = new StockProfile(-60, 0, 10, 0);
+    stock.sweep({ z: -32, r: 12 }, { z: -32, r: 0 }, { noseRadius: 0, cutting: [{ z: -1.5, r: 0 }, { z: 1.5, r: 0 }, { z: 1.5, r: 12 }, { z: -1.5, r: 12 }], body: [], insert: [], cuttingEdgeLength: 12 });
+    expect(partedPart(stock)!.stock.nub('hinten')).toBeGreaterThan(0);
+  });
+});
+
 describe('Bauteile bauen', () => {
   const spec = {
     id: 't', name: 'Test', drawingNumber: 'T-1', material: 'C45', difficulty: 4,
@@ -70,7 +107,8 @@ describe('Bauteile bauen', () => {
 
   it('leitet Kontur, Maße und zweite Aufspannung ab', () => {
     const part = buildPart(spec);
-    expect(needsSetup2(spec)).toBe(true);
+    expect(hasBackSteps(spec)).toBe(true);
+    expect(hasBackSteps({ ...spec, sections: spec.sections.slice(0, 2) })).toBe(false);
     expect(part.dimensions.map((d) => d.id)).toEqual(['d1', 'd2', 'l1', 'groove-position', 'groove-width', 'groove-diameter', 'chamfer-front', 'd3', 'l3', 'chamfer-back', 'length']);
     expect(part.setup1Dimensions!.find((d) => d.id === 'length')).toMatchObject({ nominal: 40.5, finishedNominal: 40 });
     expect(part.surfaces!.map((s) => s.id)).toEqual(['ra-front', 'ra1', 'ra2', 'ra3', 'ra-back']);
@@ -133,7 +171,6 @@ function program(part: PartDefinition, setup: 1 | 2): { program: Program; stock:
   const total = -Math.min(...spec.map((p) => p.z));
   const maxD = Math.max(...spec.map((p) => p.diameter));
   const material = findMaterial(part.material)!;
-  const two = part.setup2StockOutline !== undefined;
   const XA = setup === 1 ? DIAMETERS.find((d) => d >= maxD + 2)! : maxD;
   const vc = (material.vcCarbide[0] + material.vcCarbide[1]) / 2;
   const rough = { tool: 'SCHRUPPER_80', edge: 1, F: 0.2, speedMode: 'V' as const, speed: vc, machining: 'schruppen' as const };
@@ -159,7 +196,8 @@ function program(part: PartDefinition, setup: 1 | 2): { program: Program; stock:
   const list = setup === 1
     ? sections.slice(0, collar + 1).map((s, i) => ({ d: s.d, to: endOf(i), chamfer: i === 0 ? front : 0 }))
     : sections.slice(collar + 1).map((s, i) => ({ d: s.d, to: -lengths.get(`l${collar + 2 + i}`)!.nominal, chamfer: i === sections.length - collar - 2 ? back : 0 }));
-  const behind = setup === 1 ? (two ? 0.5 : 0) : 0;
+  if (list.length === 0) list.push({ d: sections[collar]!.d, to: -(back + 1), chamfer: back });
+  const behind = setup === 1 ? 0.5 : 0;
   const steps: ProgramStep[] = [
     step({ direction: 'plan', X0: XA + 2, Z0: setup === 1 ? 1 : 0.5, X1: -1.6, Z1: 0, UX: 0, infeed: 1, ...(setup === 2 ? fine : {}) , ...(setup === 2 ? { X1: -0.8 } : {}) }),
   ];
@@ -176,7 +214,7 @@ function program(part: PartDefinition, setup: 1 | 2): { program: Program; stock:
     if (c.chamfer) edges[0] = { mode: 'chamfer', value: c.chamfer };
     steps.push(step({ ...fine, X0: XA, X1: c.d, Z1: reach(c.to), edges, Z0: c.chamfer ? 0 : 0.5 }));
   }
-  if (groove && (setup === 1) === (groove.z! > -total + (two ? 0 : -1) && groove.z! >= (collar < nominal.length - 1 ? endOfCollar() : -total))) {
+  if (groove && (setup === 1) === (groove.z! >= (collar < nominal.length - 1 ? endOfCollar() : -total))) {
     steps.push({ kind: 'stechen', operation: 'einstechen', tool: groove.nominal >= 3 ? 'ABSTECHER_3' : 'STECHER_2', edge: 1, F: 0.06, speedMode: 'V', speed: vc * 0.7, X1: XA, X2: part.dimensions.find((d) => d.id === 'groove-diameter')!.nominal, Z0: setup === 1 ? groove.zFrom! : -total - groove.zTo!, B: groove.nominal, edges: noEdges(4) as StechenStep['edges'] });
   }
   function endOfCollar(): number {
@@ -184,12 +222,11 @@ function program(part: PartDefinition, setup: 1 | 2): { program: Program; stock:
   }
   if (setup === 1) {
     const edges = noEdges(4) as StechenStep['edges'];
-    if (!two && back) edges[0] = { mode: 'chamfer', value: back };
-    steps.push({ kind: 'stechen', operation: 'abstechen', tool: 'ABSTECHER_3', edge: 1, F: 0.06, speedMode: 'V', speed: vc * 0.7, X1: !two && back ? Math.max(...sections.map((s) => s.d)) : XA, X2: 0, Z0: -total - behind, B: 0, edges });
+    steps.push({ kind: 'stechen', operation: 'abstechen', tool: 'ABSTECHER_3', edge: 1, F: 0.06, speedMode: 'V', speed: vc * 0.7, X1: XA, X2: 0, Z0: -total - behind, B: 0, edges });
   }
   return {
     program: { name: 'AUTO', header: { ...createDefaultHeader(), XA, ZA: setup === 1 ? 1 : 0.5, ZI: -total - 20, ZB: setup === 1 ? -total - 9 : -total + 5, XRA: XA + 6, XT: XA + 60 }, steps },
-    stock: setup === 2 ? StockProfile.fromOutline(part.setup2StockOutline!) : undefined,
+    stock: setup === 2 ? StockProfile.fromOutline(setup2Outline(part)) : undefined,
   };
 }
 
@@ -204,6 +241,14 @@ function check(part: PartDefinition, setup: 1 | 2): void {
   for (const r of measurePart({ ...part, dimensions: dimensionsForSetup(part, setup) }, drawn)) {
     expect(r.status, `${where}: ${r.dimension.id} soll ${r.dimension.nominal} ist ${r.actual}`).toBe('passend');
   }
+  // Heinz erkennt an der Form, ob noch eine Spannung kommt
+  const next = suggestNext(part, setup === 1 ? partedPart(result.stock)!.stock : drawn, setup);
+  expect(next.finished, `${where}: ${next.reasons.join()}`).toBe(setup === 2);
+  // die Rückseite ist nach Seite 2 plan, ohne Butzen
+  if (setup === 2) {
+    expect(drawn.nub('hinten'), where).toBe(0);
+    expect(measureSurfaces(part.surfaces!, drawn).find((s) => s.surface.id === 'ra-back')!.ok, where).toBe(true);
+  }
   if (setup === 1) {
     for (const s of measureSurfaces(surfacesForSetup(part, 1), drawn)) expect(s.ok, `${where}: ${s.surface.id} Ra ${s.ra} ≤ ${s.surface.ra}`).toBe(true);
   }
@@ -213,24 +258,29 @@ describe('Teile sind fertigbar', () => {
   for (const part of ORDER_PARTS) {
     it(`${part.drawingNumber} ${part.name}`, () => {
       check(part, 1);
-      if (part.setup2StockOutline) check(part, 2);
+      check(part, 2);
+      expect(part.dimensions.filter((d) => d.kind === 'chamfer')).toHaveLength(2);
     });
   }
 
   it('der Generator liefert fertigbare Teile in allen Stufen', () => {
     let grooves = 0;
-    let twoSided = 0;
+    const backSteps = [0, 0, 0, 0, 0, 0];
     for (let level = 1; level <= MAX_DIFFICULTY; level++) {
       for (let seed = 1; seed <= 6; seed++) {
         const part = generatePart(level, seed);
         if (part.grooveWidth) grooves++;
-        if (part.setup2StockOutline) twoSided++;
+        // Fasen an beiden Enden, hinten oft eigene Absätze
+        expect(part.dimensions.filter((d) => d.kind === 'chamfer').map((d) => d.id)).toEqual(['chamfer-front', 'chamfer-back']);
+        if (part.dimensions.some((d) => /^l\d$/.test(d.id) && (d.zFrom ?? 0) < -0.01)) backSteps[level]!++;
         check(part, 1);
-        if (part.setup2StockOutline) check(part, 2);
+        check(part, 2);
       }
     }
     expect(grooves).toBeGreaterThan(2);
-    expect(twoSided).toBeGreaterThan(1);
+    expect(backSteps[1]).toBe(0);
+    expect(backSteps[5]).toBeGreaterThanOrEqual(5);
+    expect(backSteps[4]! + backSteps[3]!).toBeGreaterThan(2);
   }, 60000);
 
   it('derselbe Startwert ergibt dasselbe Teil', () => {

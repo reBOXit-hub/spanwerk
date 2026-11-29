@@ -4,6 +4,7 @@ import type { ToolData } from '../data/tools';
 import type { PartDefinition, PartSurface } from '../data/parts';
 import { cuttingSpeed, theoreticalRoughness } from './formulas';
 import type { StockProfile } from './stock';
+import { usualSetups } from './workpiece';
 import type { Move } from './toolpath';
 
 /**
@@ -79,6 +80,8 @@ export interface SurfaceResult {
   /** gemessener Ra in µm oder null, wenn die Fläche fehlt */
   ra: number | null;
   ok: boolean;
+  /** An dieser Stirn steht noch ein Butzen */
+  nub?: boolean;
 }
 
 /** Randbereich einer Mantelfläche, der nicht zählt (Fasen, Eckenradien), in mm */
@@ -101,12 +104,14 @@ export function measureSurfaces(surfaces: readonly PartSurface[], stock: StockPr
   return surfaces.map((surface) => {
     const ra = surface.kind === 'mantel' ? shellRa(stock, surface.zFrom ?? 0, surface.zTo ?? 0) : stock.faceRa(surface.kind === 'stirn-vorne' ? 'vorne' : 'hinten');
     const rounded = ra === null ? null : Math.round(ra * 100) / 100;
+    const nub = surface.kind !== 'mantel' && stock.nub(surface.kind === 'stirn-vorne' ? 'vorne' : 'hinten') > 0;
+    if (nub) return { surface, ra: rounded, ok: false, nub };
     return { surface, ra: rounded, ok: rounded !== null && rounded <= surface.ra + 1e-9 };
   });
 }
 
 /** Oberflächen, die in dieser Aufspannung geprüft werden */
-export function surfacesForSetup(part: PartDefinition, setup: 1 | 2, setups: 1 | 2 = part.setup2StockOutline ? 2 : 1): readonly PartSurface[] {
+export function surfacesForSetup(part: PartDefinition, setup: 1 | 2, setups: 1 | 2 = usualSetups(part)): readonly PartSurface[] {
   const all = part.surfaces ?? [];
   if (setup === 2 || setups === 1) return all;
   return part.setup1Surfaces ?? all.filter((s) => s.kind !== 'stirn-hinten');

@@ -12,7 +12,8 @@ import { TOOL_CATALOG, type ToolCatalog } from '../data/tools';
  */
 
 export type WorkOffset = 'G54' | 'G55' | 'G56' | 'G57';
-export type BlankForm = 'zylinder' | 'rohr';
+/** halbteil = Teil aus der 1. Spannung, umgedreht für die zweite */
+export type BlankForm = 'zylinder' | 'rohr' | 'halbteil';
 
 /** Programmkopf: immer der erste Schritt eines Programms. */
 export interface ProgramHeader {

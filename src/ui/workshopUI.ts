@@ -2,7 +2,10 @@ import { PALETTE as P } from '../art/palette';
 import type { GameSpeed } from '../core/clock';
 import { formatMoney } from '../core/economy';
 import type { Game } from '../core/game';
+import { findCustomer } from '../data/customers';
+import { findPart } from '../data/parts';
 import { el } from './dom';
+import { dueText } from './orderViews';
 import { THEME_CSS } from './theme';
 import { PcBrowser, PC_CSS } from './pcBrowser';
 
@@ -60,6 +63,12 @@ export interface WorkshopLabel {
   progress: number | null;
 }
 
+export interface WindowButton {
+  label: string;
+  tone: 'go' | 'stop';
+  action(): void;
+}
+
 export class WorkshopUI {
   private readonly root = el('div', 'ws-root');
   private readonly style = el('style');
@@ -72,7 +81,10 @@ export class WorkshopUI {
   private window: HTMLElement | null = null;
   private readonly toast = el('div', 'ws-toast');
   private toastUntil = 0;
+  private readonly quests = el('div', 'ws-quests');
+  private questKey = '';
   private onClose: (() => void) | null = null;
+  private primary: WindowButton | null = null;
   private labelKey = '';
   private hintKey = '';
 
@@ -96,7 +108,7 @@ export class WorkshopUI {
     end.title = 'Den Tag beenden';
     bar.append(this.day, this.clock, speeds, end, this.money);
     this.toast.hidden = true;
-    this.root.append(this.labels, bar, this.hint, this.toast);
+    this.root.append(this.labels, this.quests, bar, this.hint, this.toast);
     parent.appendChild(this.root);
     this.update();
   }
@@ -149,6 +161,31 @@ export class WorkshopUI {
     this.money.textContent = formatMoney(economy.balance);
     this.money.classList.toggle('minus', economy.balance < 0);
     for (const [speed, button] of this.speeds) button.classList.toggle('on', speed === this.game.speed);
+    this.updateQuests();
+  }
+
+  /** Aufträge wie Quests am rechten Rand */
+  private updateQuests(): void {
+    const { orders, clock } = this.game;
+    const active = orders.active;
+    const key = JSON.stringify([clock.day, active.map((o) => [o.id, o.status, o.parts.length, o.begun, o.supply !== null])]);
+    if (key === this.questKey) return;
+    this.questKey = key;
+    const nodes: Node[] = active.length > 0 ? [el('div', 'ws-quests-title', 'Aufträge')] : [];
+    for (const o of active.slice(0, 7)) {
+      const part = findPart(o.partId);
+      const late = clock.day > o.dueDay && o.status !== 'fertig';
+      const card = el('div', `ws-quest ${o.status}${late ? ' late' : ''}`);
+      const head = el('div', 'ws-quest-head');
+      head.append(el('span', undefined, `${o.number} · ${findCustomer(o.customerId)?.name ?? ''}`), el('span', undefined, `${o.parts.length}/${o.quantity}`));
+      const bar = el('div', 'ws-progress');
+      const fill = el('div');
+      fill.style.width = `${Math.round((o.parts.length / o.quantity) * 100)}%`;
+      bar.append(fill);
+      card.append(head, el('b', undefined, `${o.quantity} × ${part?.name ?? '?'}`), bar, el('div', 'state', orders.statusText(o)), el('div', 'due', dueText(o, clock.day)));
+      nodes.push(card);
+    }
+    this.quests.replaceChildren(...nodes);
   }
 
   setLabels(labels: readonly WorkshopLabel[]): void {
@@ -187,13 +224,22 @@ export class WorkshopUI {
     return this.window !== null;
   }
 
-  openWindow(title: string, body: readonly Node[], closeLabel: string, onClose: () => void = () => {}, wide = false): void {
+  openWindow(title: string, body: readonly Node[], closeLabel: string, onClose: () => void = () => {}, wide = false, extra: readonly WindowButton[] = []): void {
     this.window?.remove();
     const win = el('div', wide ? 'ws-window wide' : 'ws-window');
     const content = el('div', 'ws-window-body');
     content.append(...body);
     const buttons = el('div', 'ws-buttons');
+    buttons.append(...extra.map((b) => {
+      const button = this.button(b.label, () => {
+        this.closeWindow();
+        b.action();
+      });
+      button.classList.add(b.tone);
+      return button;
+    }));
     buttons.append(this.button(closeLabel, () => this.closeWindow()));
+    this.primary = extra[0] ?? null;
     win.append(el('div', 'ws-window-title', title), content, buttons);
     this.window = win;
     this.onClose = onClose;
@@ -206,7 +252,15 @@ export class WorkshopUI {
     const pc = new PcBrowser(this.game, { close: () => this.closeWindow(), changed });
     this.window = pc.element;
     this.onClose = changed;
+    this.primary = null;
     this.root.append(pc.element);
+  }
+
+  /** Enter oder E: erster Knopf des Fensters, sonst schließen */
+  confirmWindow(): void {
+    const primary = this.primary;
+    this.closeWindow();
+    primary?.action();
   }
 
   closeWindow(): void {
@@ -214,6 +268,7 @@ export class WorkshopUI {
     this.window?.remove();
     this.window = null;
     this.onClose = null;
+    this.primary = null;
     done?.();
   }
 

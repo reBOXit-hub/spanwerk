@@ -7,11 +7,12 @@ import { findMaterial, MATERIALS } from '../data/materials';
 import { BAR_LENGTH, DELIVERIES, DIAMETERS, MATERIAL_PRICES, type DeliveryMode } from '../data/prices';
 import { TOOL_PRODUCTS, type ToolCategory } from '../data/toolShop';
 import { el } from './dom';
+import { mailView, ORDER_CSS, ordersView, type OrderHost } from './orderViews';
 import { allPlateTypes, field, materialView, selectInput, table, textInput, toolView, uiButton } from './warehouseViews';
 
 /** Büro-PC: ein kleiner Browser mit Händlern, Postfach und Lagersystem. */
 
-export const PC_CSS = `
+export const PC_CSS = ORDER_CSS + `
 .pc-browser { position:absolute; left:14px; top:24px; width:612px; height:330px; display:flex; flex-direction:column; pointer-events:auto;
   color:${P.night}; background:${P.white}; border:3px solid ${P.machineGrey}; box-shadow:0 0 0 2px ${P.night}; }
 .pc-tabs { flex:none; display:flex; gap:2px; padding:3px 3px 0; background:${P.machineGrey}; }
@@ -53,12 +54,12 @@ export const PC_CSS = `
 type Site = 'post' | 'material' | 'werkzeug' | 'erp' | 'maschinen' | 'arbeit';
 
 const SITES: readonly { id: Site; tab: string; url: string; title: string; slogan: string; color: string }[] = [
-  { id: 'post', tab: 'Postfach', url: 'post.garagenwerkstatt.example', title: 'Postfach', slogan: '', color: '#3b5f8c' },
-  { id: 'erp', tab: 'ERP / Lager', url: 'erp.garagenwerkstatt.example', title: 'ERP', slogan: 'Aufträge, Lager und Konto', color: P.greenDark },
-  { id: 'material', tab: 'Stahlkontor Eisenmann', url: 'www.stahlkontor-eisenmann.example', title: 'Stahlkontor Eisenmann', slogan: 'Rundstahl, Alu, Messing. Auf Wunsch gesägt.', color: '#5c6670' },
-  { id: 'werkzeug', tab: 'Schneidwerk Kuhn', url: 'www.schneidwerk-kuhn.example', title: 'Schneidwerk Kuhn', slogan: 'Werkzeuge, die Span halten.', color: '#8c3f3a' },
-  { id: 'maschinen', tab: 'Maschinenhändler', url: 'www.gebrauchtmaschinen.example', title: 'Maschinenhändler', slogan: '', color: '#4a2f1d' },
-  { id: 'arbeit', tab: 'Arbeitsagentur', url: 'www.fachkraefte-vermittlung.example', title: 'Arbeitsagentur', slogan: '', color: '#4a2f1d' },
+  { id: 'post', tab: 'Posteingang', url: 'mail.garagenwerkstatt.example/eingang', title: 'Posteingang', slogan: 'info@garagenwerkstatt.example', color: '#3b5f8c' },
+  { id: 'erp', tab: 'ERP', url: 'erp.garagenwerkstatt.example', title: 'WerkPlan ERP', slogan: 'Fertigung · Lager · Finanzen', color: P.greenDark },
+  { id: 'material', tab: 'Stahlkontor Eisenmann', url: 'www.stahlkontor-eisenmann.example', title: 'Stahlkontor Eisenmann', slogan: 'Rundstahl · Aluminium · Messing · Zuschnitte', color: '#5c6670' },
+  { id: 'werkzeug', tab: 'Schneidwerk Kuhn', url: 'www.schneidwerk-kuhn.example', title: 'Schneidwerk Kuhn', slogan: 'Zerspanungswerkzeuge und Spannmittel', color: '#8c3f3a' },
+  { id: 'maschinen', tab: 'Maschinenbörse Nord', url: 'www.maschinenboerse-nord.example', title: 'Maschinenbörse Nord', slogan: 'Neu- und Gebrauchtmaschinen', color: '#4a2f1d' },
+  { id: 'arbeit', tab: 'Jobportal Metall', url: 'www.jobportal-metall.example', title: 'Jobportal Metall', slogan: 'Fachkräfte für die Zerspanung', color: '#4a2f1d' },
 ];
 
 export interface PcHost {
@@ -69,8 +70,32 @@ export interface PcHost {
 
 export class PcBrowser {
   readonly element = el('div', 'pc-browser');
-  private site: Site = 'erp';
-  private erpTab: 'material' | 'werkzeuge' | 'konto' = 'material';
+  private site: Site;
+  private erpTab: 'auftraege' | 'material' | 'werkzeuge' | 'konto' = 'auftraege';
+  private mailId: number | null = null;
+  private orderId: number | null = null;
+  private readonly orderHost: OrderHost = {
+    act: (result) => this.act(result),
+    openOrder: (id) => {
+      this.orderId = id;
+      this.erpTab = 'auftraege';
+      this.go('erp');
+    },
+    openMail: (id) => {
+      this.mailId = id;
+      const mail = this.game.orders.mails.find((m) => m.id === id);
+      if (mail) mail.read = true;
+      this.note = null;
+      this.host.changed();
+      this.render();
+    },
+    buyMaterial: (materialId, diameter) => this.buyMaterial(materialId, diameter),
+    toolShop: () => {
+      this.category = 'Stechen';
+      this.go('werkzeug');
+    },
+    render: () => this.render(),
+  };
   private note: { text: string; ok: boolean } | null = null;
   private query: MaterialQuery = { materialId: '11SMnPb30', diameter: 25, length: BAR_LENGTH, count: 1, mode: 'morgen' };
   private lengthText = String(BAR_LENGTH);
@@ -82,6 +107,9 @@ export class PcBrowser {
     private readonly game: Game,
     private readonly host: PcHost,
   ) {
+    // Liegt Post da, öffnet sich das Postfach
+    this.site = game.orders.unread > 0 ? 'post' : 'erp';
+    this.orderId = game.orders.active[0]?.id ?? null;
     this.render();
   }
 
@@ -103,7 +131,8 @@ export class PcBrowser {
     const info = SITES.find((s) => s.id === this.site)!;
     const tabs = el('div', 'pc-tabs');
     for (const s of SITES) {
-      const b = el('button', s.id === this.site ? 'pc-tab on' : 'pc-tab', s.tab);
+      const unread = s.id === 'post' ? this.game.orders.unread : 0;
+      const b = el('button', s.id === this.site ? 'pc-tab on' : 'pc-tab', unread > 0 ? `${s.tab} (${unread})` : s.tab);
       b.type = 'button';
       b.addEventListener('click', () => this.go(s.id));
       tabs.append(b);
@@ -132,7 +161,7 @@ export class PcBrowser {
   private content(): Node[] {
     switch (this.site) {
       case 'post':
-        return [el('div', 'pc-empty', 'Keine neuen Nachrichten. Anfragen von Kunden kommen mit dem nächsten Bauschritt.')];
+        return mailView(this.game, this.mailId, this.orderHost);
       case 'erp':
         return this.erp();
       case 'material':
@@ -140,9 +169,9 @@ export class PcBrowser {
       case 'werkzeug':
         return this.toolShop();
       case 'maschinen':
-        return [el('div', 'pc-empty', 'Wir öffnen, sobald deine Garage Platz für eine zweite Maschine hat.')];
+        return [el('div', 'pc-empty', 'Derzeit keine Angebote.')];
       default:
-        return [el('div', 'pc-empty', 'Fachkräfte vermitteln wir, sobald deine Werkstatt wächst.')];
+        return [el('div', 'pc-empty', 'Derzeit keine Bewerber in Ihrer Region.')];
     }
   }
 
@@ -150,17 +179,18 @@ export class PcBrowser {
 
   private erp(): Node[] {
     const bar = el('div', 'pc-row');
-    for (const [id, label] of [['material', 'Material'], ['werkzeuge', 'Werkzeuge'], ['konto', 'Konto']] as const) {
+    for (const [id, label] of [['auftraege', 'Fertigungsaufträge'], ['material', 'Materialbestand'], ['werkzeuge', 'Werkzeugbestand'], ['konto', 'Kontoauszug']] as const) {
       bar.append(uiButton(label, () => {
         this.erpTab = id;
         this.note = null;
         this.render();
       }, this.erpTab === id ? 'on' : ''));
     }
+    if (this.erpTab === 'auftraege') return [bar, ...ordersView(this.game, this.orderId, this.orderHost)];
     if (this.erpTab === 'werkzeuge') return [bar, toolView(this.game)];
     if (this.erpTab === 'konto') {
       const entries = [...this.game.economy.entries].reverse();
-      return [bar, table(['Tag', 'Buchung', 'Betrag'], entries.map((e) => [`Tag ${e.day}`, e.label, el('span', e.amount < 0 ? 'pc-bad' : 'pc-good', formatMoney(e.amount))]), 'Noch keine Buchungen.')];
+      return [bar, table(['Buchungstag', 'Verwendungszweck', 'Betrag'], entries.map((e) => [`Tag ${e.day}`, e.label, el('span', e.amount < 0 ? 'pc-bad' : 'pc-good', formatMoney(e.amount))]), 'Keine Buchungen.')];
     }
     return [bar, materialView(this.game, { buy: (materialId, diameter) => this.buyMaterial(materialId, diameter), changed: () => this.host.changed() }), this.catalog()];
   }
@@ -171,11 +201,11 @@ export class PcBrowser {
     const list = el('div');
     const draw = () => {
       const found = MATERIALS.filter((m) => matchesMaterial(m.id, null, this.materialSearch.replace(/\b\d{1,3}\b/g, '')));
-      list.replaceChildren(table(['Werkstoff', 'Nummer', 'Gruppe', 'Zerspanbarkeit', 'Stück', 'Gesamtlänge', ''], found.map((m) => {
+      list.replaceChildren(table(['Werkstoff', 'Werkstoff-Nr.', 'Gruppe', 'Zerspanbarkeit', 'Bestand', 'Gesamtlänge', ''], found.map((m) => {
         const items = this.game.materials.items.filter((i) => i.materialId === m.id);
         const pieces = items.reduce((n, i) => n + i.count, 0);
         const total = items.reduce((n, i) => n + i.count * i.length, 0);
-        return [m.name, m.number, m.group, m.machinability, String(pieces), pieces > 0 ? `${formatDecimal(total / 1000, 2)} m` : '–', uiButton('Kaufen', () => this.buyMaterial(m.id, this.query.diameter))];
+        return [m.name, m.number, m.group, m.machinability, String(pieces), pieces > 0 ? `${formatDecimal(total / 1000, 2)} m` : '–', uiButton('Bestellen', () => this.buyMaterial(m.id, this.query.diameter))];
       }), 'Kein Werkstoff gefunden.'));
     };
     const input = textInput(this.materialSearch, (v) => {
@@ -183,7 +213,7 @@ export class PcBrowser {
       draw();
     }, 140);
     input.placeholder = 'Name, Nummer oder Gruppe';
-    box.append(el('div', 'pc-sub', 'Alle Werkstoffe'), field('Suchen', input), list);
+    box.append(el('div', 'pc-sub', 'Werkstoffstamm'), field('Suchen', input), list);
     draw();
     return box;
   }
@@ -199,7 +229,7 @@ export class PcBrowser {
     const q = this.query;
     const form = el('div', 'pc-form');
     const result = el('div', 'pc-card');
-    const buy = uiButton('Bestellen', () => {
+    const buy = uiButton('Kostenpflichtig bestellen', () => {
       this.act(this.game.buyMaterial(this.query));
     }, 'go');
     const update = () => {
@@ -210,8 +240,8 @@ export class PcBrowser {
       buy.disabled = offer.problem !== null || !enough;
       const problem = offer.problem ?? (enough ? null : 'Dafür reicht das Geld nicht.');
       result.replaceChildren(
-        el('div', undefined, `${formatDecimal(offer.kgEach, 2)} kg je Stück · ${formatDecimal(offer.kgTotal, 2)} kg gesamt · ${formatMoney(MATERIAL_PRICES[q.materialId] ?? 0)} je kg`),
-        el('div', undefined, `${formatMoney(offer.priceEach)} je Stück`),
+        el('div', undefined, `Gewicht ${formatDecimal(offer.kgEach, 2)} kg/Stk. · gesamt ${formatDecimal(offer.kgTotal, 2)} kg · ${formatMoney(MATERIAL_PRICES[q.materialId] ?? 0)}/kg`),
+        el('div', undefined, `Einzelpreis ${formatMoney(offer.priceEach)}`),
         el('div', 'pc-sum', formatMoney(offer.total)),
         ...(problem ? [el('div', 'pc-bad', problem)] : []),
         buy,
@@ -229,13 +259,13 @@ export class PcBrowser {
     }
     form.append(
       length,
-      field('Stück', textInput(this.countText, (v) => { this.countText = v; update(); }, 40)),
+      field('Menge', textInput(this.countText, (v) => { this.countText = v; update(); }, 40)),
       field('Lieferung', selectInput(Object.entries(DELIVERIES).map(([id, d]) => [id, d.label] as const), q.mode, (v) => { q.mode = v as DeliveryMode; redraw(); })),
     );
     const m = findMaterial(q.materialId)!;
     const stock = this.game.materials.items.filter((i) => i.materialId === q.materialId && i.diameter === q.diameter);
     const right = el('div');
-    right.append(result, el('div', 'pc-dim', `Auf Lager: ${stock.length === 0 ? 'nichts davon' : stock.map((i) => `${i.count} × ${i.length} mm`).join(', ')}`));
+    right.append(result, el('div', 'pc-dim', `Eigener Bestand: ${stock.length === 0 ? '0' : stock.map((i) => `${i.count} × ${i.length} mm`).join(', ')}`));
     const left = el('div');
     left.append(form, el('div', 'pc-dim', `${m.name} (${m.number}): ${m.machinability} zerspanbar, ${m.note}.`));
     const cols = el('div', 'pc-cols');
@@ -259,23 +289,23 @@ export class PcBrowser {
     const owned = this.game.session.toolTable.tools;
     const rows = TOOL_PRODUCTS.filter((p) => p.category === this.category).map((p) => {
       const count = owned.filter((t) => t.id === p.id || t.id.startsWith(`${p.id.slice(0, 14)}_`) && /_[B-H]$/.test(t.id)).length;
-      if (p.locked) return [el('span', 'pc-dim', p.label), el('span', 'pc-dim', p.locked), formatMoney(p.price), count ? `${count} vorhanden` : '', ''];
-      const buy = uiButton('Kaufen', () => this.act(this.game.buyTool(p.id)), 'go');
+      if (p.locked) return [el('span', 'pc-dim', p.label), el('span', 'pc-dim', p.locked), formatMoney(p.price), String(count), ''];
+      const buy = uiButton('Bestellen', () => this.act(this.game.buyTool(p.id)), 'go');
       buy.disabled = !this.game.economy.canAfford(p.price);
-      return [p.label, p.use, formatMoney(p.price), count ? `${count} vorhanden` : '', buy];
+      return [p.label, p.use, formatMoney(p.price), String(count), buy];
     });
-    const nodes: Node[] = [bar, table(['Artikel', 'Einsatz', 'Preis', '', ''], rows, '')];
+    const nodes: Node[] = [bar, table(['Artikel', 'Verwendung', 'Preis', 'Bestand', ''], rows, '')];
     if (this.category === 'Drehen außen' || this.category === 'Stechen') {
       const prefix = this.category === 'Stechen' ? 'stech' : 'wsp';
       const types = allPlateTypes(this.game).filter((t) => t.key.startsWith(prefix));
-      nodes.push(el('div', 'pc-sub', 'Ersatzplatten'), table(['Platte', 'Preis', 'Im Lager', ''], types.map((t) => {
+      nodes.push(el('div', 'pc-sub', 'Wendeschneidplatten'), table(['Artikel', 'Preis', 'Bestand', ''], types.map((t) => {
         const buttons = el('span', 'pc-row');
         for (const n of [1, 5]) {
-          const b = uiButton(`${n} kaufen`, () => this.act(this.game.buyPlates(t, n)), 'go');
+          const b = uiButton(`${n} Stk.`, () => this.act(this.game.buyPlates(t, n)), 'go');
           b.disabled = !this.game.economy.canAfford(t.price * n);
           buttons.append(b);
         }
-        return [t.label, formatMoney(t.price), `${this.game.plateCount(t.key)} Stück`, buttons];
+        return [t.label, formatMoney(t.price), String(this.game.plateCount(t.key)), buttons];
       }), ''));
     }
     return nodes;

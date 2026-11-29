@@ -8,6 +8,7 @@ import {
   type MachineMode,
   type MachineSession,
   type SpindleDirection,
+  type PartDecision,
 } from '../cnc/machineSession';
 import { describeStep } from '../cnc/program';
 import { findTool } from '../cnc/toolTable';
@@ -477,7 +478,7 @@ export class MachineUI {
     const run = s.run;
     return [
       s.mode, this.panelMode, s.toolId, s.spindle.on, s.door, s.clamp?.id, s.clamp?.touched, s.clamp?.finished, s.probeOut,
-      s.probeTouched.X, s.probeTouched.Z, s.zero?.clampId, s.zero?.source, run?.state, run?.halt, run?.stepIndex, run?.toolId, s.released,
+      s.probeTouched.X, s.probeTouched.Z, s.zeroState, s.zeroHint, s.zero?.source, run?.state, run?.halt, run?.stepIndex, run?.toolId, s.released,
       s.fallen !== null, s.clamp?.remainder, s.ruler.X, s.ruler.Z, this.rulerOn, run?.overloads.size, s.inspection?.nr, s.parts.length, s.emergency, s.single, s.tempo, !!s.crash, s.canSawOff, !!this.bench, s.contact !== null, s.contact ? s.scratchDepth.toFixed(2) : '',
     ].join('|');
   }
@@ -546,7 +547,7 @@ export class MachineUI {
     if (s.crash || !s.job) return '';
     if (s.emergency) return 'Not-Aus ist gedrückt. Reset löst ihn.';
     const missing = s.job.program.steps.map((step) => step.tool).find((id) => !findTool(s.toolTable, id)?.measured);
-    const zeroOk = s.clamp !== null && s.zero?.clampId === s.clamp.id;
+    const zeroOk = s.zeroState === 'ok';
     const load = 'Öffne die Tür und klick aufs Futter, um ein Rohteil zu spannen.';
     if (this.rulerOn && s.canUseRuler) return 'Halt das Lineal oben auf das Teil (X) und rechts an die Planfläche (Z). Vergleich mit dem Wert der Steuerung.';
     if (s.fallen && s.door === 'offen') return 'Das Teil liegt in den Spänen. Greif es mit der Hand.';
@@ -566,7 +567,8 @@ export class MachineUI {
       if (!s.clamp || s.clamp.remainder) return load;
       if (missing && s.toolId !== missing) return `${missing} ist noch nicht vermessen. Schwenk es mit „Rev.“ oder „T, S, M“ in Arbeitsstellung.`;
       if (missing) return `Drück „Werkzeug vermessen“, dann klappt der Messtaster für ${missing} aus.`;
-      if (!zeroOk) return 'Alle Werkzeuge sind vermessen. Jetzt „Werkstück vermessen“.';
+      if (!zeroOk) return s.zeroState === 'fremd' ? `${s.job.program.header.workOffset} gehört gerade zu ${s.zeroOwner}. Setz den Nullpunkt neu oder nimm im Programmkopf einen anderen.` : 'Alle Werkzeuge sind vermessen. Jetzt „Werkstück vermessen“.';
+      if (s.zeroHint) return `${s.zeroHint}. Prüf mit dem Lineal, ob Z noch stimmt.`;
       return 'Alles eingerichtet! Drück AUTO und fahr das Programm ein.';
     }
     const run = s.run;
@@ -613,7 +615,7 @@ export class MachineUI {
   }
 
   private checklistNodes(): HTMLElement[] {
-    return this.session.checklist().map((item) => el('div', item.ok ? 'mc-ok' : 'mc-bad', `${item.ok ? '✔' : '✖'} ${item.text}`));
+    return this.session.checklist().map((item) => el('div', item.hint ? 'mc-hint' : item.ok ? 'mc-ok' : 'mc-bad', `${item.hint ? '!' : item.ok ? '✔' : '✖'} ${item.text}`));
   }
 
   private renderChecklist(): void {
@@ -734,7 +736,7 @@ export class MachineUI {
     const s = this.session;
     const header = s.job?.program.header;
     const name = header?.workOffset ?? 'G54';
-    const zeroOk = s.clamp !== null && s.zero?.clampId === s.clamp.id;
+    const zeroOk = s.zeroState === 'ok';
     const form = el('div', 'mc-form');
     const input = el('input', 'dt-input');
     input.value = this.manualValue;
@@ -745,7 +747,8 @@ export class MachineUI {
     this.sub.replaceChildren(
       el('div', 'mc-title', `Werkstück vermessen · ${name}`),
       el('div', undefined, s.clamp ? BLANK_LABEL[s.clamp.kind] : 'Futter leer'),
-      el('div', zeroOk ? 'mc-ok' : 'mc-bad', `${zeroOk ? '✔' : '✖'} Z ${fixed(s.workOffsets[name].Z)}${zeroOk ? ` (${s.zero?.source})` : ' (alt)'}`),
+      el('div', zeroOk ? 'mc-ok' : 'mc-bad', `${zeroOk ? '✔' : '✖'} Z ${fixed(s.workOffsets[name].Z)}${zeroOk ? ` (${s.zero?.source})` : s.zeroState === 'fremd' ? ` (von ${s.zeroOwner})` : ' (noch nicht gesetzt)'}`),
+      ...(s.zeroHint ? [el('div', 'mc-hint', `! ${s.zeroHint}`)] : []),
       el('div', 'mc-dim', s.autoZeroPossible ? `Auto: Backen + Bearbeitungsmaß ${num(Math.abs(header?.ZB ?? 0))} mm` : this.allowanceText()),
       el('div', 'mc-title', 'Manuell (Z ankratzen)'),
       form,
@@ -757,7 +760,7 @@ export class MachineUI {
   private allowanceText(): string {
     const s = this.session;
     const known = s.clamp?.knownAllowance ?? null;
-    if (known !== null) return `Aufmaß an Seite 1 gemessen: ${fixed(known, 2)} mm`;
+    if (known !== null) return `Aufmaß gemessen: ${fixed(known, 2)} mm`;
     if (s.clamp?.kind === 'halbfertig') return `Aufmaß laut Programm (ZA): ${num(s.job?.program.header.ZA ?? 0)} mm`;
     return 'Auto nicht möglich: Aufmaß unbekannt';
   }
@@ -798,15 +801,15 @@ export class MachineUI {
     if (checking || this.rulerOn) {
       nodes.push(...this.gapNodes());
     } else if (!s.busy && !s.clamp?.finished) {
-      nodes.push(...this.checklistNodes().filter((n) => n.classList.contains('mc-bad')));
+      nodes.push(...this.checklistNodes().filter((n) => !n.classList.contains('mc-ok')));
     }
     // Überlastete Zyklen: welcher Zyklus, welches Werkzeug, welcher Wert
     for (const o of [...(run?.overloads.values() ?? [])].slice(0, 3)) {
       nodes.push(el('div', 'mc-bad', `! N${o.stepIndex + 1} ${o.toolId}: ${o.reason}, ${o.detail}`));
     }
     const lot = summarizeLot(s.parts);
-    if (lot.used + lot.scrap > 0) {
-      nodes.push(el('div', 'mc-dim', `Teile: ${lot.used} verwendet, ${lot.scrap} Ausschuss${lot.unchecked > 0 ? `, ${lot.unchecked} nicht ganz geprüft` : ''}`));
+    if (lot.used + lot.half + lot.scrap > 0) {
+      nodes.push(el('div', 'mc-dim', `Teile: ${lot.used} fertig${lot.half > 0 ? `, ${lot.half} nach 1. Spannung` : ''}, ${lot.scrap} Ausschuss${lot.unchecked > 0 ? `, ${lot.unchecked} nicht ganz geprüft` : ''}`));
     }
     nodes.push(el('div', s.released ? 'mc-ok' : 'mc-dim', s.released ? '✔ Programm freigegeben' : 'noch nicht eingefahren'));
     this.sub.replaceChildren(...nodes);
@@ -842,10 +845,10 @@ export class MachineUI {
     const s = this.session;
     if (this.bench) {
       this.host.setSoftkeys([
-        { label: 'Teil\nverwenden', action: () => this.decide('verwendet') },
+        { label: 'Teil verw.\n1. Spannung\nfertig', action: () => this.decide('spannung1') },
+        { label: 'Teil verw.\nkomplett\nfertig', action: () => this.decide('fertig') },
         { label: 'Aus-\nschuss', action: () => this.decide('ausschuss') },
         { label: 'Nächstes\nMaß', action: () => this.bench?.measureNext() },
-        EMPTY,
         EMPTY,
         { label: 'Zur\nMaschine', action: () => this.leaveBench() },
         { label: 'Rüst-\nprotokoll', action: () => this.toggleLedger() },
@@ -988,6 +991,12 @@ export class MachineUI {
     const kinds = s.clampKinds;
     const last = s.stop;
     this.clampDraft.kind = last && kinds.includes(last.kind) ? last.kind : kinds[0]!;
+    // Gibt es nur Stücke zum Einlegen, ist nichts einzustellen
+    if (kinds.length === 1 && this.clampDraft.kind !== 'stange') {
+      this.act(s.clampBlank(this.clampDraft.kind));
+      this.render();
+      return;
+    }
     this.resetClampLength();
     this.renderClampDialog();
   }
@@ -996,20 +1005,22 @@ export class MachineUI {
   private resetClampLength(): void {
     const s = this.session;
     const kind = this.clampDraft.kind;
+    if (kind !== 'stange') {
+      this.clampDraft.length = s.insertProtrusion(kind);
+      return;
+    }
     const bar = s.clamp?.kind === 'stange' ? (s.clamp.stock.materialFront() ?? BAR_REST) : BAR_REST;
-    const start = kind === 'stange' ? bar : s.stop?.kind === kind ? s.stop.protrusion : 0;
+    const start = bar;
     const { min, max } = this.clampRange();
     this.clampDraft.length = Math.min(max, Math.max(min, min + Math.round((start - min) / 0.5) * 0.5));
   }
 
-  /** Bereich des Schiebers; die Länge aus dem Programm liegt genau auf einer Raste */
+  /** Bereich des Schiebers für die Stange; die Länge aus dem Programm liegt genau auf einer Raste */
   private clampRange(): { min: number; max: number } {
     const s = this.session;
     const required = s.requiredProtrusion;
-    const length = s.blankLength(this.clampDraft.kind);
-    const low = s.minProtrusion(this.clampDraft.kind);
-    const min = required - Math.floor((required - low) / 0.5 + 1e-9) * 0.5;
-    const wanted = length === null ? Math.max(60, required * 1.6) : length - 5;
+    const min = required - Math.floor((required - s.minProtrusion('stange')) / 0.5 + 1e-9) * 0.5;
+    const wanted = Math.max(60, required * 1.6);
     return { min, max: min + Math.max(1, Math.floor((wanted - min) / 0.5)) * 0.5 };
   }
 
@@ -1021,6 +1032,7 @@ export class MachineUI {
     const h = job.program.header;
     const draft = this.clampDraft;
     const half = draft.kind === 'halbfertig';
+    const bar = draft.kind === 'stange';
     const box = el('div', 'mc-dialog mc-clamp');
     const kind = el('button', 'dt-edge-toggle', BLANK_LABEL[draft.kind]);
     kind.type = 'button';
@@ -1060,21 +1072,21 @@ export class MachineUI {
     );
     const buttons = el('div', 'mc-buttons');
     buttons.append(
-      this.dialogButton('Spannen (Enter)', () => this.acceptClamp()),
+      this.dialogButton(bar ? 'Spannen (Enter)' : 'Einlegen (Enter)', () => this.acceptClamp()),
       this.dialogButton('Abbrechen (Esc)', () => this.closeClampDialog()),
     );
-    const help = el('div', 'mc-help', `Programm: ZB ${num(Math.abs(h.ZB))} + ZA ${num(h.ZA)} = ${num(s.requiredProtrusion, 2)} mm ausspannen`);
+    const help = el('div', 'mc-help', !bar ? `Liegt am Anschlag an. Programm: ${num(s.requiredProtrusion, 2)} mm` : `Programm: ZB ${num(Math.abs(h.ZB))} + ZA ${num(h.ZA)} = ${num(s.requiredProtrusion, 2)} mm ausspannen`);
     const owned = half && job.part ? s.halfPartCount(job.part.id) : 0;
     const row = el('div', 'mc-clamp-row');
     row.append(kind, value);
     const note = half
-      ? owned > 0 ? `${owned} eigene Teile von Seite 1 liegen bereit.` : 'Noch kein eigenes Teil von Seite 1: Heinz leiht dir ein Musterteil.'
+      ? owned > 0 ? `${owned} Teile aus der 1. Spannung liegen bereit.` : 'Noch kein eigenes Teil aus der 1. Spannung: Heinz leiht dir ein Musterteil.'
       : draft.kind === 'stange' ? 'Zieh das Material mit dem Schieber aus dem Spindelrohr.'
-        : s.fitsSpindle ? 'Schieb das Stück bis zur gewünschten Länge ins Futter.' : `Dicker als der Spindeldurchlass (Ø ${s.machine.spindleBore}): Es steckt höchstens so tief, wie die Backen breit sind.`;
+        : s.fitsSpindle ? 'Einfach einlegen: Der Anschlag im Spindelrohr hält die Länge.' : `Dicker als der Spindeldurchlass (Ø ${s.machine.spindleBore}): Es steckt höchstens so tief, wie die Backen breit sind.`;
     box.append(
       el('div', 'mc-dialog-title', `Rohteil spannen · Ø ${num(s.blankDiameter)} · ${s.material?.name ?? ''}`),
       row,
-      slider,
+      ...(bar ? [slider] : []),
       help,
       el('div', 'mc-dim', note),
       buttons,
@@ -1083,7 +1095,7 @@ export class MachineUI {
     this.dialogKind = 'rohteil';
     this.root.insertBefore(box, this.anchor);
     show();
-    slider.focus();
+    if (bar) slider.focus();
   }
 
   private updateGhost(): void {
@@ -1104,7 +1116,7 @@ export class MachineUI {
   }
 
   private acceptClamp(): void {
-    if (this.act(this.session.clampBlank(this.clampDraft.kind, this.clampDraft.length))) this.closeClampDialog();
+    if (this.act(this.session.clampBlank(this.clampDraft.kind, this.clampDraft.kind === 'stange' ? this.clampDraft.length : undefined))) this.closeClampDialog();
   }
 
   private startToolMeasure(): void {
@@ -1205,7 +1217,7 @@ export class MachineUI {
         const actual = measuredAllowance(inspection);
         extra.append(
           el('td', undefined, ''),
-          el('td', undefined, 'Aufmaß S2'),
+          el('td', undefined, 'Aufmaß'),
           el('td', undefined, `${num(d.nominal, 2)} − ${num(d.finishedNominal ?? 0, 2)} = ${num(planned, 2)}`),
           el('td', undefined, actual === null ? '–' : fixed(actual, 2)),
           el('td', undefined, ''),
@@ -1219,21 +1231,18 @@ export class MachineUI {
         el('td', undefined, ''),
         el('td', undefined, `Ra ${s.surface.kind === 'mantel' ? s.surface.label : s.surface.kind === 'stirn-vorne' ? 'vorne' : 'hinten'}`),
         el('td', undefined, `≤ ${num(s.surface.ra, 1)}`),
-        el('td', undefined, s.ra === null ? '–' : fixed(s.ra, 1)),
-        el('td', s.ok ? 'mc-ok' : 'mc-bad', s.ok ? 'OK' : 'zu rau'),
+        el('td', undefined, s.nub ? 'Butzen' : s.ra === null ? '–' : fixed(s.ra, 1)),
+        el('td', s.ok ? 'mc-ok' : 'mc-bad', s.ok ? 'OK' : s.nub ? 'planen' : 'zu rau'),
       );
       table.append(tr);
     }
     const rough = inspection.surfaces.find((s) => !s.ok);
     const open = inspection.rows.filter((row) => row.status === null).length;
-    const notes: HTMLElement[] = [];
+    const notes: HTMLElement[] = [el('div', 'mc-note', this.adviceText())];
     const lengthRow = inspection.rows.find((row) => plannedAllowance(row) !== null);
     if (lengthRow) {
       const actual = measuredAllowance(inspection);
-      notes.push(
-        el('div', 'mc-note', `Heinz: Nach Seite 1 ist das Teil noch ${num(plannedAllowance(lengthRow) ?? 0, 2)} mm länger als das Fertigmaß ${num(lengthRow.dimension.finishedNominal ?? 0, 2)}. Dieses Aufmaß plant Seite 2 weg.`
-          + (actual !== null ? ` Gib dort beim Ankratzen ${fixed(actual, 2)} ein.` : ' Miss die Länge, dann weißt du, was du dort eingibst.')),
-      );
+      notes.push(el('div', 'mc-dim', actual !== null ? `Aufmaß ${fixed(actual, 2)} mm: Das gibst du beim Ankratzen in der 2. Spannung ein.` : 'Miss die Länge, dann kennst du das Aufmaß für die 2. Spannung.'));
     }
     const worst = inspection.rows.find((row: ProtocolRow) => row.status !== null && row.status !== 'passend');
     const correction = worst ? suggestedCorrection(worst) : null;
@@ -1247,20 +1256,32 @@ export class MachineUI {
     } else {
       notes.push(el('div', 'mc-dim', `${open} Maße offen. Ungeprüft verwenden geht, aber Fehler merkt dann erst der Kunde.`));
     }
-    if (rough) notes.push(el('div', 'mc-bad', `${rough.surface.label}: zu rau. Kleinerer Vorschub, größerer Eckenradius, passende Schnittgeschwindigkeit oder frische Platte helfen.`));
+    if (rough && !rough.nub) notes.push(el('div', 'mc-bad', `${rough.surface.label}: zu rau. Kleinerer Vorschub, größerer Eckenradius, passende Schnittgeschwindigkeit oder frische Platte helfen.`));
     this.sub.replaceChildren(el('div', 'mc-title', `Prüfprotokoll · Teil ${inspection.nr}`), table, ...notes);
   }
 
-  private decide(decision: 'verwendet' | 'ausschuss'): void {
+  /** Vorschlag von Heinz nach dem Messen; entscheiden darf der Spieler frei. */
+  private adviceText(): string {
+    const inspection = this.session.inspection!;
+    if (inspection.rows.some((row) => row.status === null)) return 'Heinz: Miss erst alles, dann sag ich dir, ob das Teil fertig ist oder noch eine Spannung braucht.';
+    const { finished, reasons } = inspection.next;
+    if (!finished) return `Heinz: Ich würd’s noch einmal umspannen, ${reasons.length > 1 ? `${reasons.slice(0, -1).join(', ')} und ${reasons.at(-1)}` : reasons[0]}. Nimm „1. Spannung fertig“.`;
+    const good = inspection.trulyBad.length === 0 && inspection.rows.every((row) => row.status === 'passend');
+    return good ? 'Heinz: Für mich ist das Teil komplett fertig. Nimm „komplett fertig“.' : 'Heinz: Umspannen bringt hier nichts mehr, die Form ist komplett. Ob du es so verwendest, musst du selbst wissen.';
+  }
+
+  private decide(decision: PartDecision): void {
     const s = this.session;
     const first = !s.released;
     s.decide(decision);
     this.closeBench();
-    if (decision === 'verwendet' && first && s.released) {
+    if (decision !== 'ausschuss' && first && s.released) {
       s.single = 'aus';
-      this.tell('Programm freigegeben! Ab jetzt läuft es ohne Halt durch. Nach jedem Teil: herausnehmen, neu spannen, NC-Start.', 'gut');
-    } else if (decision === 'verwendet') {
-      this.tell('Teil verwendet.', 'gut');
+      this.tell('Programm freigegeben! Ab jetzt läuft es ohne Halt durch.' + (decision === 'spannung1' ? ' Das Teil liegt für die 2. Spannung bereit.' : ' Nach jedem Teil: herausnehmen, neu spannen, NC-Start.'), 'gut');
+    } else if (decision === 'spannung1') {
+      this.tell('1. Spannung fertig, das Teil liegt für die 2. bereit. Öffne dafür das passende Programm.', 'gut');
+    } else if (decision === 'fertig') {
+      this.tell('Teil fertig.', 'gut');
     } else {
       this.tell('Ausschuss. Korrigiere erst die Ursache, dann fertige das nächste Teil.', 'warnung');
     }

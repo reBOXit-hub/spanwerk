@@ -1,8 +1,9 @@
 import type { PartDefinition, PartDimension } from '../data/parts';
+import { formatDecimal } from '../core/decimal';
 import { measurePart, type MeasurementResult, type MeasurementStatus } from './measurement';
 import type { StockProfile } from './stock';
 import { measureSurfaces, surfacesForSetup, type SurfaceResult } from './surface';
-import { dimensionsForSetup, usualSetups } from './workpiece';
+import { dimensionsForSetup } from './workpiece';
 
 /**
  * Messplatz und Prüfprotokoll (Konzept Abschnitt 11 „Messen & Qualität“).
@@ -23,9 +24,14 @@ export interface ProtocolRow {
 export interface PartInspection {
   nr: number;
   partId: string;
-  setup: 1 | 2;
-  /** In so vielen Aufspannungen entsteht das Teil */
-  setups: 1 | 2;
+  /** aus der 1. oder der 2. Spannung */
+  side: 1 | 2;
+  /** true = alle Maße der Zeichnung, false = nur was nach der 1. Spannung fertig sein soll */
+  full: boolean;
+  /** Vorschlag von Heinz, ob das Teil fertig ist */
+  next: NextStep;
+  /** als fertig verwendet (sonst kommt noch eine Spannung) */
+  finished: boolean;
   /** Teil mit Planfläche bei z = 0 */
   stock: StockProfile;
   rows: ProtocolRow[];
@@ -34,6 +40,33 @@ export interface PartInspection {
   surfaces: SurfaceResult[];
   /** Merkmale, die wirklich außerhalb der Toleranz liegen (der Spieler sieht das erst beim Messen) */
   trulyBad: string[];
+}
+
+/** Ist das Teil der Form nach fertig, oder braucht es noch eine Spannung? */
+export interface NextStep {
+  finished: boolean;
+  /** was noch fehlt, z. B. „hinten steht noch der Butzen“ */
+  reasons: string[];
+}
+
+/** Vorschlag allein nach der Geometrie: Butzen, Längenaufmaß, fehlende Merkmale hinten, raue Rückseite */
+export function suggestNext(part: PartDefinition, stock: StockProfile, side: 1 | 2 = 1): NextStep {
+  const reasons: string[] = [];
+  if (!part.nubAllowed && stock.nub('hinten') > 0) reasons.push('hinten steht noch der Butzen');
+  const results = measurePart(part, stock);
+  const total = results.find((r) => r.dimension.id === 'length');
+  if (total && total.actual !== null && total.actual > total.upperLimit + 0.02) {
+    reasons.push(`die Länge hat noch ${formatDecimal(Math.round((total.actual - total.dimension.nominal) * 10) / 10, 1)} mm Aufmaß`);
+  }
+  const first = new Set(dimensionsForSetup(part, 1, 2).map((d) => d.id));
+  const missing = results.filter((r) => r.dimension.id !== 'length' && !first.has(r.dimension.id) && (r.actual === null || r.status === 'uebermass' || (r.dimension.kind === 'chamfer' && r.actual < 0.05)));
+  if (missing.some((r) => r.dimension.kind !== 'chamfer')) reasons.push('hinten fehlen noch Absätze');
+  else if (missing.length > 0) reasons.push('hinten fehlt noch die Fase');
+  if (reasons.length === 0 && side === 1) {
+    const back = measureSurfaces((part.surfaces ?? []).filter((s) => s.kind === 'stirn-hinten'), stock);
+    if (back.some((s) => !s.ok && !s.nub)) reasons.push('die Rückseite ist noch zu rau');
+  }
+  return { finished: reasons.length === 0, reasons };
 }
 
 /** Digitaler Messschieber: Anzeige auf 0,01 mm. */
@@ -47,30 +80,52 @@ export function judge(value: number, lower: number, upper: number): MeasurementS
   return 'passend';
 }
 
-function measured(part: PartDefinition, setup: 1 | 2, setups: 1 | 2, stock: StockProfile): MeasurementResult[] {
-  return measurePart({ ...part, dimensions: dimensionsForSetup(part, setup, setups) }, stock);
+function measured(part: PartDefinition, full: boolean, stock: StockProfile): MeasurementResult[] {
+  return measurePart({ ...part, dimensions: dimensionsForSetup(part, 1, full ? 1 : 2) }, stock);
 }
 
-export function createInspection(nr: number, part: PartDefinition, setup: 1 | 2, stock: StockProfile, setups: 1 | 2 = usualSetups(part)): PartInspection {
-  const truth = measured(part, setup, setups, stock);
-  const surfaces = measureSurfaces(surfacesForSetup(part, setup, setups), stock);
+/** Was wirklich nicht stimmt: Maße, Oberflächen, Butzen */
+function judgeAll(part: PartDefinition, full: boolean, stock: StockProfile): { truth: MeasurementResult[]; surfaces: SurfaceResult[]; bad: string[] } {
+  const truth = measured(part, full, stock);
+  const surfaces = measureSurfaces(surfacesForSetup(part, 1, full ? 1 : 2), stock);
+  // Auch ohne Oberflächenangabe darf ein fertiges Teil keinen Butzen haben
+  if (full && !part.nubAllowed && stock.nub('hinten') > 0 && !surfaces.some((s) => s.nub)) {
+    surfaces.push({ surface: { id: 'butzen', label: 'Rückseite', kind: 'stirn-hinten', ra: 12.5 }, ra: null, ok: false, nub: true });
+  }
+  const bad = [...truth.filter((t) => t.actual === null || judge(caliperReading(t.actual), t.lowerLimit, t.upperLimit) !== 'passend').map((t) => t.dimension.id), ...surfaces.filter((s) => !s.ok).map((s) => s.surface.id)];
+  return { truth, surfaces, bad };
+}
+
+export function createInspection(nr: number, part: PartDefinition, side: 1 | 2, stock: StockProfile): PartInspection {
+  const next = suggestNext(part, stock, side);
+  const full = side === 2 || next.finished;
+  const { truth, surfaces, bad } = judgeAll(part, full, stock);
   return {
     nr,
     partId: part.id,
-    setup,
-    setups,
+    side,
+    full,
+    next,
+    finished: false,
     stock,
     rows: truth.map((t) => ({ dimension: t.dimension, lowerLimit: t.lowerLimit, upperLimit: t.upperLimit, reading: null, status: null })),
     decision: 'offen',
     surfaces,
-    trulyBad: [...truth.filter((t) => t.actual === null || judge(caliperReading(t.actual), t.lowerLimit, t.upperLimit) !== 'passend').map((t) => t.dimension.id), ...surfaces.filter((s) => !s.ok).map((s) => s.surface.id)],
+    trulyBad: bad,
   };
+}
+
+/** Der Spieler erklärt das Teil für fertig: jetzt zählt die ganze Zeichnung. */
+export function judgeFinished(inspection: PartInspection, part: PartDefinition): void {
+  const { surfaces, bad } = judgeAll(part, true, inspection.stock);
+  inspection.surfaces = surfaces;
+  inspection.trulyBad = bad;
 }
 
 /** Ein Merkmal messen und ins Protokoll schreiben. */
 export function measureFeature(inspection: PartInspection, part: PartDefinition, dimensionId: string): ProtocolRow | null {
   const row = inspection.rows.find((r) => r.dimension.id === dimensionId);
-  const result = measured(part, inspection.setup, inspection.setups, inspection.stock).find((t) => t.dimension.id === dimensionId);
+  const result = measured(part, inspection.full, inspection.stock).find((t) => t.dimension.id === dimensionId);
   if (!row || !result) return null;
   if (result.actual === null) {
     row.reading = null;
@@ -136,13 +191,16 @@ export function plannedAllowance(row: ProtocolRow): number | null {
 
 /** Gemessenes Aufmaß für die zweite Seite, oder null, wenn die Länge nicht gemessen wurde */
 export function measuredAllowance(inspection: PartInspection): number | null {
-  const row = inspection.rows.find((r) => r.dimension.finishedNominal !== undefined);
+  const row = inspection.rows.find((r) => r.dimension.finishedNominal !== undefined) ?? inspection.rows.find((r) => r.dimension.id === 'length');
   if (!row || row.reading === null) return null;
-  return Math.round((row.reading - row.dimension.finishedNominal!) * 100) / 100;
+  return Math.round((row.reading - (row.dimension.finishedNominal ?? row.dimension.nominal)) * 100) / 100;
 }
 
 export interface LotSummary {
+  /** fertig verwendet */
   used: number;
+  /** nach der 1. Spannung weggelegt */
+  half: number;
   scrap: number;
   /** verwendete Teile, bei denen nicht alle Maße gemessen wurden */
   unchecked: number;
@@ -151,9 +209,10 @@ export interface LotSummary {
 }
 
 export function summarizeLot(parts: readonly PartInspection[]): LotSummary {
-  const used = parts.filter((p) => p.decision === 'verwendet');
+  const used = parts.filter((p) => p.decision === 'verwendet' && p.finished);
   return {
     used: used.length,
+    half: parts.filter((p) => p.decision === 'verwendet' && !p.finished).length,
     scrap: parts.filter((p) => p.decision === 'ausschuss').length,
     unchecked: used.filter((p) => p.rows.some((row) => row.status === null)).length,
     complaints: used.filter((p) => p.trulyBad.length > 0).map((p) => ({ nr: p.nr, dimensionIds: p.trulyBad })),

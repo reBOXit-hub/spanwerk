@@ -110,10 +110,10 @@ export function materialView(game: Game, options: { buy?: (materialId: string, d
       const m = findMaterial(i.materialId);
       const actions = el('span', 'pc-row');
       actions.append(uiButton('Sägen', () => { sawing = i.id; note = ''; draw(); }));
-      if (options.buy) actions.append(uiButton('Nachkaufen', () => options.buy!(i.materialId, i.diameter)));
-      return [m?.name ?? i.materialId, m?.group ?? '', `Ø ${i.diameter}`, mm(i.length), `${i.count} Stück`, actions];
+      if (options.buy) actions.append(uiButton('Bestellen', () => options.buy!(i.materialId, i.diameter)));
+      return [m?.name ?? i.materialId, m?.number ?? '', m?.group ?? '', `Ø ${i.diameter}`, i.end ? `${mm(i.length)}, Ende bearbeitet` : mm(i.length), String(i.count), actions];
     });
-    const nodes: Node[] = [table(['Werkstoff', 'Gruppe', 'Ø', 'Länge', 'Bestand', ''], rows, search ? 'Nichts davon auf Lager.' : 'Das Lager ist leer.')];
+    const nodes: Node[] = [table(['Werkstoff', 'Werkstoff-Nr.', 'Gruppe', 'Ø', 'Länge', 'Bestand', ''], rows, search ? 'Kein Bestand gefunden.' : 'Kein Bestand.')];
     const item = game.materials.items.find((i) => i.id === sawing);
     if (item) {
       nodes.unshift(sawForm(game, item, (message, ok) => {
@@ -127,15 +127,15 @@ export function materialView(game: Game, options: { buy?: (materialId: string, d
     if (note) nodes.unshift(el('div', good ? 'pc-good' : 'pc-bad', note));
     const open = game.materials.deliveries;
     if (open.length > 0) {
-      nodes.push(el('div', 'pc-sub', 'Unterwegs'), table(['Werkstoff', 'Ø', 'Länge', 'Menge', 'Lieferung'],
-        open.map((d) => [findMaterial(d.materialId)?.name ?? d.materialId, `Ø ${d.diameter}`, mm(d.length), `${d.count} Stück`, `Tag ${d.day}, 6 Uhr`]), ''));
+      nodes.push(el('div', 'pc-sub', 'Offene Bestellungen'), table(['Werkstoff', 'Ø', 'Länge', 'Menge', 'Liefertermin'],
+        open.map((d) => [findMaterial(d.materialId)?.name ?? d.materialId, `Ø ${d.diameter}`, mm(d.length), String(d.count), `Tag ${d.day}, 06:00 Uhr`]), ''));
     }
     list.replaceChildren(...nodes);
   };
   const bar = el('div', 'pc-row');
   const input = textInput('', (v) => { search = v; draw(); }, 140);
   input.placeholder = 'z. B. C45 30';
-  bar.append(field('Suchen', input), el('span', 'pc-dim', `Regal: ${game.materials.rackCount} von ${RACK_CAPACITY} Plätzen (ab ${RACK_LENGTH} mm)`));
+  bar.append(field('Suchen', input), el('span', 'pc-dim', `Regalbelegung ${game.materials.rackCount} / ${RACK_CAPACITY} (Längen ab ${RACK_LENGTH} mm)`));
   root.append(bar, list);
   draw();
   return root;
@@ -166,10 +166,10 @@ export function toolView(game: Game): HTMLElement {
     const percent = `${Math.round(t.wear * 100)} %`;
     const state = t.broken ? el('span', 'pc-bad', 'gebrochen') : el('span', wearState(t.wear) === 'gut' ? undefined : 'pc-bad', percent);
     const type = plateType(t);
-    return [name, t.label, slot === null ? 'Magazin' : `DL 180, Platz ${slot}`, state, type ? `${game.plateCount(type.key)} Platten` : '–'];
+    return [name, t.label, slot === null ? 'Magazin' : `${game.session.machine.shortName}, Platz ${slot}`, state, type ? String(game.plateCount(type.key)) : '–'];
   });
-  root.append(table(['Werkzeug', 'Ausführung', 'Ort', 'Verschleiß', 'Ersatz'], rows, 'Keine Werkzeuge.'));
+  root.append(table(['Werkzeug-Nr.', 'Bezeichnung', 'Lagerort', 'Verschleiß', 'Ersatzplatten'], rows, 'Kein Bestand.'));
   const plates = allPlateTypes(game).filter((t) => game.plateCount(t.key) > 0);
-  root.append(el('div', 'pc-sub', 'Ersatzplatten'), table(['Platte', 'Bestand'], plates.map((t) => [t.label, `${game.plateCount(t.key)} Stück`]), 'Keine Ersatzplatten im Lager.'));
+  root.append(el('div', 'pc-sub', 'Ersatzplatten'), table(['Bezeichnung', 'Bestand'], plates.map((t) => [t.label, String(game.plateCount(t.key))]), 'Kein Bestand.'));
   return root;
 }

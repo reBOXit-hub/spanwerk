@@ -7,25 +7,21 @@ import {
   EXAMPLE_MATERIAL_ID,
 } from '../data/examplePrograms';
 
-import { usualSetups } from '../cnc/workpiece';
-import { findPart } from '../data/parts';
 import { DEFAULT_FOLDERS, normalizeFolders, TUTORIAL_FOLDER } from '../cnc/programLibrary';
 
 /**
  * Merkt sich Programmbibliothek und aktives Programm im Browser. Das vollständige
  * Speichersystem kommt in M5.
  */
-const KEY = 'spanwerk.testbank.v1';
+/** v2: Neustart der Bibliothek auf Wunsch; der alte Stand v1 bleibt unbenutzt liegen */
+const KEY = 'spanwerk.testbank.v2';
 
 export interface ManagedProgram {
   id: string;
   program: Program;
   materialId: string;
   partId: string;
-  setup: 1 | 2;
   tutorial: boolean;
-  /** In so vielen Aufspannungen soll das Teil fertig werden */
-  setups: 1 | 2;
   /** Ordner im Programm-Manager (Pfad) */
   folder: string;
 }
@@ -34,8 +30,6 @@ export interface TestbenchState {
   program: Program;
   materialId: string;
   partId: string;
-  setup: 1 | 2;
-  setups: 1 | 2;
   tutorial: boolean;
   activeProgramId: string;
   managerPrograms: ManagedProgram[];
@@ -148,17 +142,16 @@ function normalizeManagedProgram(value: unknown): ManagedProgram | null {
     !program ||
     typeof value.materialId !== 'string' ||
     typeof value.partId !== 'string' ||
-    (value.setup !== 1 && value.setup !== 2) ||
     typeof value.tutorial !== 'boolean'
   ) return null;
+  // früher war die Seite eine Angabe neben dem Programm, jetzt steht sie als Rohteil im Kopf
+  if (value.setup === 2) program.header.blank = 'halbteil';
   return {
     id: value.id,
     program,
     materialId: value.materialId,
     partId: value.partId,
-    setup: value.setup,
     tutorial: value.tutorial,
-    setups: value.setup === 2 || value.setups === 2 ? 2 : value.setups === 1 ? 1 : usualSetups(findPart(value.partId)),
     folder: typeof value.folder === 'string' && value.folder !== '' ? value.folder : TUTORIAL_FOLDER,
   };
 }
@@ -197,10 +190,10 @@ function addAllowance(file: ManagedProgram): void {
 
 export function createTutorialPrograms(): ManagedProgram[] {
   return [
-    { id: 't1-probestueck', program: createTutorialT1(), materialId: EXAMPLE_MATERIAL_ID, partId: 'probestueck', setup: 1, setups: 1, tutorial: true, folder: TUTORIAL_FOLDER },
-    { id: 't2-anschlagbolzen', program: createTutorialT2(), materialId: EXAMPLE_MATERIAL_ID, partId: 'anschlagbolzen', setup: 1, setups: 1, tutorial: true, folder: TUTORIAL_FOLDER },
-    { id: 't3-distanzbolzen-s1', program: createTutorialT3Setup1(), materialId: EXAMPLE_MATERIAL_ID, partId: 'distanzbolzen', setup: 1, setups: 2, tutorial: true, folder: TUTORIAL_FOLDER },
-    { id: 't3-distanzbolzen-s2', program: createTutorialT3Setup2(), materialId: EXAMPLE_MATERIAL_ID, partId: 'distanzbolzen', setup: 2, setups: 2, tutorial: true, folder: TUTORIAL_FOLDER },
+    { id: 't1-probestueck', program: createTutorialT1(), materialId: EXAMPLE_MATERIAL_ID, partId: 'probestueck', tutorial: true, folder: TUTORIAL_FOLDER },
+    { id: 't2-anschlagbolzen', program: createTutorialT2(), materialId: EXAMPLE_MATERIAL_ID, partId: 'anschlagbolzen', tutorial: true, folder: TUTORIAL_FOLDER },
+    { id: 't3-distanzbolzen-s1', program: createTutorialT3Setup1(), materialId: EXAMPLE_MATERIAL_ID, partId: 'distanzbolzen', tutorial: true, folder: TUTORIAL_FOLDER },
+    { id: 't3-distanzbolzen-s2', program: createTutorialT3Setup2(), materialId: EXAMPLE_MATERIAL_ID, partId: 'distanzbolzen', tutorial: true, folder: TUTORIAL_FOLDER },
   ];
 }
 
@@ -216,8 +209,6 @@ function stateFromProgram(file: ManagedProgram, managerPrograms: ManagedProgram[
     program: file.program,
     materialId: file.materialId,
     partId: file.partId,
-    setup: file.setup,
-    setups: file.setups,
     tutorial: file.tutorial,
     activeProgramId: file.id,
     managerPrograms,
@@ -230,19 +221,17 @@ function migrateLegacy(data: Record<string, unknown>): TestbenchState | null {
   if (!program || typeof data.materialId !== 'string') return null;
   const managerPrograms = createTutorialPrograms();
   const partId = typeof data.partId === 'string' ? data.partId : '';
-  const setup = data.setup === 2 ? 2 : 1;
+  if (data.setup === 2) program.header.blank = 'halbteil';
   const tutorial = typeof data.tutorial === 'boolean' ? data.tutorial : true;
   const matching = managerPrograms.find((file) => file.program.name === program.name);
   const file: ManagedProgram = matching
-    ? { ...matching, program, materialId: data.materialId, partId, setup, tutorial }
+    ? { ...matching, program, materialId: data.materialId, partId, tutorial }
     : {
         id: 'restored-current',
         program,
         materialId: data.materialId,
         partId,
-        setup,
         tutorial,
-        setups: setup === 2 ? 2 : usualSetups(findPart(partId)),
         folder: TUTORIAL_FOLDER,
       };
   if (matching) {
@@ -277,15 +266,12 @@ export function loadTestbench(): TestbenchState | null {
       normalizeProgram(data.program) &&
       typeof data.materialId === 'string' &&
       typeof data.partId === 'string' &&
-      (data.setup === 1 || data.setup === 2) &&
       typeof data.tutorial === 'boolean'
     ) {
       return {
         program: normalizeProgram(data.program)!,
         materialId: data.materialId,
         partId: data.partId,
-        setup: data.setup,
-        setups: data.setup === 2 ? 2 : 1,
         tutorial: data.tutorial,
         activeProgramId: '',
         managerPrograms: [],

@@ -1,6 +1,6 @@
 import { createRandom, pick } from '../core/random';
 import type { PartDefinition } from '../data/parts';
-import { buildPart, type GrooveSpec, type PartSpec, type SectionSpec } from './partBuilder';
+import { buildPart, collarIndex, type GrooveSpec, type PartSpec, type SectionSpec } from './partBuilder';
 
 /**
  * Teilegenerator (Konzept Abschnitt 6): setzt fertigbare Drehteile aus Absätzen, Fasen und
@@ -41,42 +41,55 @@ export function generatePart(difficulty: number, seed: number): PartDefinition {
   const random = createRandom(seed * 7919 + level * 104729);
   const between = (min: number, max: number) => min + Math.floor(random() * (max - min + 1));
   const material = pick(random, MATERIAL_POOLS[level - 1]!);
-  const collar = level >= 4 && random() < (level === 4 ? 0.5 : 0.7);
   const withGroove = (level === 3 && random() < 0.5) || level >= 4;
   const big = pick(random, MAX_DIAMETERS.filter((d) => (level < 3 ? d <= 28 : true)));
 
-  // Absätze von vorne nach hinten, Durchmesser wachsen bis zum größten
-  const steps = level === 1 ? 1 : level === 2 ? 2 : between(2, 3);
-  const sections: SectionSpec[] = [{ diameter: big, length: between(10, 20) }];
-  let d = big;
-  for (let i = 1; i < steps; i++) {
-    d -= 2 * between(1, 3);
-    if (d < 8) break;
-    sections.unshift({ diameter: d, length: between(8, 18) });
-  }
-  if (collar) {
-    const back = big - 2 * between(1, 3);
-    if (back >= 8) sections.push({ diameter: back, length: between(8, 15) });
-  }
+  // Absätze auf beiden Seiten des größten Durchmessers; schwierige Teile haben hinten eigene
+  const backChance = [0, 0, 0.4, 0.7, 0.85, 1][level]!;
+  const frontSteps = level === 1 ? 0 : level <= 3 ? 1 + (random() < 0.4 ? 1 : 0) : between(1, 2);
+  const backSteps = random() < backChance ? (level >= 5 && random() < 0.5 ? 2 : 1) : 0;
+  const sections: SectionSpec[] = [{ diameter: big, length: between(10, 18) }];
+  const stepDown = (list: 'front' | 'back', count: number) => {
+    let d: number = big;
+    for (let i = 0; i < count; i++) {
+      d -= 2 * between(1, 3);
+      if (d < 8) return;
+      const section: SectionSpec = { diameter: d, length: between(8, 16) };
+      if (list === 'front') sections.unshift(section);
+      else sections.push(section);
+    }
+  };
+  stepDown('front', frontSteps);
+  stepDown('back', backSteps);
+  const collar = collarIndex(sections);
 
-  // Passung und bessere Oberfläche auf dem dünnsten vorderen Absatz
+  // Passung und bessere Oberfläche auf den Lagerstellen
   const first = sections[0]!;
+  const lastSection = sections.at(-1)!;
   if (level >= 3) {
     first.fit = level >= 5 ? 'h9' : 'h11';
     first.ra = 1.6;
+    if (collar < sections.length - 1) {
+      lastSection.fit = 'h11';
+      if (level >= 4) lastSection.ra = 1.6;
+    }
   } else if (level === 2 && random() < 0.5) first.ra = 1.6;
 
   let groove: GrooveSpec | undefined;
   if (withGroove) {
     const width = pick(random, level >= 4 ? [2, 3, 4] : [3, 4]);
-    const section = sections.findIndex((s) => s.length >= width + 8);
-    const s = sections[section];
+    // mal vorne, mal hinten
+    const order = sections.map((_, i) => i);
+    if (random() < 0.5) order.reverse();
+    const section = order.find((i) => sections[i]!.length >= width + 8);
+    const s = section === undefined ? undefined : sections[section];
     // die Nut sitzt weit genug von Planfläche und Schulter weg
-    if (s) groove = { section, offset: between(3, Math.max(3, s.length - width - 4)), width, diameter: s.diameter - 2 * pick(random, [1, 1.5]) };
+    if (s && section !== undefined) groove = { section, offset: between(4, Math.max(4, s.length - width - 4)), width, diameter: s.diameter - 2 * pick(random, [1, 1.5]) };
   }
-  const chamferFront = level === 1 ? pick(random, [0.5, 1]) : pick(random, [0.5, 1, 1.5]);
-  const chamferBack = level >= 2 && random() < 0.7 ? pick(random, [0.5, 1]) : 0;
-  const type = collar && sections.length > 1 && sections.at(-1)!.diameter < big ? 'bund' : groove ? 'nut' : sections.length > 1 ? 'stufe' : 'glatt';
+  const chamfers = level === 1 ? [0.5, 1] : [0.5, 1, 1.5];
+  const chamferFront = pick(random, chamfers);
+  const chamferBack = random() < 0.6 ? chamferFront : pick(random, chamfers);
+  const type = collar < sections.length - 1 ? 'bund' : groove ? 'nut' : sections.length > 1 ? 'stufe' : 'glatt';
 
   const spec: PartSpec = {
     id: generatedPartId(level, seed),
@@ -86,7 +99,7 @@ export function generatePart(difficulty: number, seed: number): PartDefinition {
     difficulty: level,
     sections,
     chamferFront,
-    ...(chamferBack ? { chamferBack } : {}),
+    chamferBack,
     ...(groove ? { groove } : {}),
     generalRa: 3.2,
   };

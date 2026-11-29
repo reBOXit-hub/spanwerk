@@ -6,11 +6,9 @@ import { cuttingSpeed, spindleSpeed } from '../cnc/formulas';
 import { cuttingDiameter, effectiveRpm, feedRateAt, rapidMoveTime, simulateProgram, type SimulationResult } from '../cnc/simulator';
 import { StockProfile } from '../cnc/stock';
 import type { Move, PathPoint } from '../cnc/toolpath';
-import { setup2Outline } from '../cnc/workpiece';
 import { buildToolShape, type ToolShape } from '../cnc/toolShape';
 import { formatDecimal } from '../core/decimal';
 import type { Game } from '../core/game';
-import { findPart } from '../data/parts';
 import { BAUER_DL180, JAWS } from '../data/machines';
 import { TOOL_CATALOG, type ToolCatalog } from '../data/tools';
 import { createDefaultTestbenchState, loadTestbench } from '../ui/testbenchStorage';
@@ -64,7 +62,7 @@ interface SimRun {
   program: Program;
   materialId: string;
   partId: string;
-  setup: 1 | 2;
+  initialStock: StockProfile | undefined;
   result: SimulationResult;
   stock: StockProfile;
   shapes: Map<string, ToolShape>;
@@ -133,7 +131,7 @@ export class TestbenchScene extends Phaser.Scene {
       parent,
       {
         preview: (request) => this.showPreview(request),
-        startSimulation: (program, materialId, partId, setup) => this.startSimulation(program, materialId, partId, setup),
+        startSimulation: (program, materialId, partId, initialStock) => this.startSimulation(program, materialId, partId, initialStock),
         simCommand: (command) => this.simCommand(command),
         leaveSimulation: () => {
           this.sim = null;
@@ -222,9 +220,7 @@ export class TestbenchScene extends Phaser.Scene {
   // ------------------------------------------------------------ Vorschau (Hilfebild)
 
   private showPreview(request: PreviewRequest): SimulationResult {
-    const part = findPart(request.partId);
-    const initialStock =
-      request.setup === 2 && part ? StockProfile.fromOutline(setup2Outline(part)) : undefined;
+    const initialStock = request.initialStock;
     this.tools = request.tools;
     this.loadedTools = request.loadedTools;
     const options = { materialId: request.materialId, initialStock, tools: this.tools, loadedTools: this.loadedTools };
@@ -671,11 +667,9 @@ export class TestbenchScene extends Phaser.Scene {
     program: Program,
     materialId: string,
     partId: string,
-    setup: 1 | 2,
+    initialStock: StockProfile | undefined,
     tempoIndex = DEFAULT_TEMPO,
   ): void {
-    const part = findPart(partId);
-    const initialStock = setup === 2 && part ? StockProfile.fromOutline(setup2Outline(part)) : undefined;
     const result = simulateProgram(program, { materialId, initialStock, tools: this.tools, loadedTools: this.loadedTools });
     const h = program.header;
     this.viewRect = {
@@ -696,7 +690,7 @@ export class TestbenchScene extends Phaser.Scene {
       program,
       materialId,
       partId,
-      setup,
+      initialStock,
       result,
       stock: result.blank.clone(),
       shapes,
@@ -730,7 +724,7 @@ export class TestbenchScene extends Phaser.Scene {
     if (!sim || !sim.result.valid) return;
     switch (command) {
       case 'toggle':
-        if (sim.done) this.startSimulation(sim.program, sim.materialId, sim.partId, sim.setup, sim.tempoIndex);
+        if (sim.done) this.startSimulation(sim.program, sim.materialId, sim.partId, sim.initialStock, sim.tempoIndex);
         else sim.playing = !sim.playing;
         break;
       case 'slower':
@@ -748,7 +742,7 @@ export class TestbenchScene extends Phaser.Scene {
         if (!sim.playing) this.drawSim();
         break;
       case 'restart':
-        this.startSimulation(sim.program, sim.materialId, sim.partId, sim.setup, sim.tempoIndex);
+        this.startSimulation(sim.program, sim.materialId, sim.partId, sim.initialStock, sim.tempoIndex);
         return;
     }
     this.pushSimStatus();
@@ -824,6 +818,7 @@ export class TestbenchScene extends Phaser.Scene {
           this.cameras.main.shake(250, 0.004);
           break;
         }
+        if (move.type === 'vorschub' && sim.program.steps[move.stepIndex]?.kind === 'abspanen') sim.stock.dropLoose();
         sim.moveIndex++;
         sim.progress = 0;
         if (sim.moveIndex < moves.length) sim.pos = { ...moves[sim.moveIndex]!.from };

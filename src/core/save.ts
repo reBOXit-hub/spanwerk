@@ -1,7 +1,11 @@
+import { MIN_PIECE } from '../cnc/supply';
 import { SHIFT_END, SHIFT_START } from '../data/shift';
 import type { MoneyEntry } from './economy';
 import type { Game } from './game';
 import type { Delivery, StockItem } from './materialStore';
+import type { Mail, Order, OrderBookData } from './orders';
+import type { SavedZeros } from '../cnc/machineSession';
+import type { DrawingData, DrawingEntry } from './drawings';
 import type { Plates } from './toolStore';
 
 /** Automatischer Spielstand. Speicherplätze, Export und Import folgen in M5. */
@@ -17,6 +21,11 @@ export interface SaveData {
   /** null bei Spielständen von vor dem Lager: dann gibt es den Startbestand */
   materials: { items: StockItem[]; deliveries: Delivery[] } | null;
   plates: Plates | null;
+  orders: OrderBookData | null;
+  drawings: DrawingData | null;
+  /** gesetzte Nullpunkte je Programm */
+  zeros: SavedZeros | null;
+  seed: number | null;
 }
 
 export function createSave(game: Game): SaveData {
@@ -29,7 +38,25 @@ export function createSave(game: Game): SaveData {
     player: game.player ? { ...game.player } : null,
     materials: { items: game.materials.items.map((i) => ({ ...i })), deliveries: game.materials.deliveries.map((d) => ({ ...d })) },
     plates: { ...game.plates },
+    orders: saveOrders(game),
+    drawings: structuredClone({ entries: game.drawings.entries, practice: game.drawings.practice }),
+    zeros: game.session.saveZeros(),
+    seed: game.seed,
   };
+}
+
+/** Aufträge samt dem Material, das gerade in der Maschine steckt */
+function saveOrders(game: Game): OrderBookData {
+  game.syncOrder();
+  const data = structuredClone({ orders: game.orders.orders, mails: game.orders.mails, reputation: game.orders.reputation });
+  const attached = game.attachedOrder;
+  const inside = attached ? game.session.materialInside() : null;
+  const copy = attached ? data.orders.find((o) => o.id === attached.id) : undefined;
+  if (copy?.supply && inside && inside.length >= MIN_PIECE) {
+    const end = inside.end?.saveEnd();
+    copy.supply.pieces.push({ length: Math.floor(inside.length * 10) / 10, count: 1, ...(end ? { end } : {}) });
+  }
+  return data;
 }
 
 const isNumber = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
@@ -56,8 +83,39 @@ export function parseSave(text: string | null): SaveData | null {
     entries: entries.filter((e): e is MoneyEntry => isRecord(e) && isNumber(e.day) && typeof e.label === 'string' && isNumber(e.amount)),
     player,
     materials: parseMaterials(data.materials),
+    orders: parseOrders(data.orders),
+    drawings: parseDrawings(data.drawings),
+    zeros: parseZeros(data.zeros),
+    seed: isNumber(data.seed) ? data.seed : null,
     plates: isRecord(data.plates) ? (Object.fromEntries(Object.entries(data.plates).filter(([, n]) => isNumber(n) && n >= 0)) as Plates) : null,
   };
+}
+
+const STATUSES = ['anfrage', 'angenommen', 'maschine', 'fertig', 'abgelehnt', 'verfallen'];
+
+function parseOrders(value: unknown): OrderBookData | null {
+  if (!isRecord(value) || !Array.isArray(value.orders) || !Array.isArray(value.mails)) return null;
+  const order = (v: unknown): v is Order =>
+    isRecord(v) && isNumber(v.id) && typeof v.number === 'string' && typeof v.customerId === 'string' && typeof v.partId === 'string' && isNumber(v.quantity) &&
+    isNumber(v.price) && isNumber(v.dueDay) && isNumber(v.validUntil) && STATUSES.includes(v.status as string) && Array.isArray(v.parts) && Array.isArray(v.half) &&
+    (v.supply === null || (isRecord(v.supply) && Array.isArray(v.supply.pieces) && isNumber(v.supply.diameter)));
+  const mail = (v: unknown): v is Mail => isRecord(v) && isNumber(v.id) && isNumber(v.day) && typeof v.from === 'string' && typeof v.subject === 'string' && typeof v.text === 'string';
+  return { orders: value.orders.filter(order), mails: value.mails.filter(mail), reputation: isNumber(value.reputation) ? value.reputation : 0 };
+}
+
+function parseDrawings(value: unknown): DrawingData | null {
+  if (!isRecord(value) || !Array.isArray(value.entries) || !Array.isArray(value.practice)) return null;
+  const entry = (v: unknown): v is DrawingEntry => isRecord(v) && typeof v.partId === 'string' && typeof v.customerId === 'string' && Array.isArray(v.orderIds) && v.orderIds.every(isNumber);
+  return { entries: value.entries.filter(entry), practice: value.practice.filter((v): v is string => typeof v === 'string') };
+}
+
+function parseZeros(value: unknown): SavedZeros | null {
+  if (!isRecord(value) || !Array.isArray(value.zeros) || !Array.isArray(value.owners)) return null;
+  const offset = (v: unknown) => typeof v === 'string' && /^G5[4-7]$/.test(v);
+  const zero = (v: unknown): v is SavedZeros['zeros'][number] =>
+    isRecord(v) && typeof v.jobId === 'string' && offset(v.workOffset) && (v.source === 'auto' || v.source === 'manuell') && isNumber(v.clampId) && isNumber(v.front) && isNumber(v.ZB);
+  const owner = (v: unknown): v is SavedZeros['owners'][number] => isRecord(v) && offset(v.workOffset) && typeof v.jobId === 'string' && typeof v.name === 'string';
+  return { zeros: value.zeros.filter(zero), owners: value.owners.filter(owner) };
 }
 
 function parseMaterials(value: unknown): SaveData['materials'] {

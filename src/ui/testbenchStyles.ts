@@ -198,6 +198,17 @@ select.dt-input { padding:0; height:11px; }
 .dt-manager-file:hover { background:${P.warnYellow}; color:${P.night}; }
 .dt-manager-file.dt-selected { background:${P.coolant}; color:${P.night}; }
 .dt-manager-empty { padding:4px; color:${P.screenDim}; }
+.dt-drawing-dir { position:absolute; z-index:2; inset:12px 8px 8px 8px; display:flex; flex-direction:column; background:${P.screenPanel};
+  border:1px solid ${P.warnYellow}; box-shadow:0 0 0 2px ${P.screenBg}; }
+.dt-drawing-dir .dt-manager-content { grid-template-columns:116px 1fr 196px; }
+.dt-drawing-current:not(.dt-selected):not(:hover) { color:${P.warnYellow}; }
+.dt-drawing-current:not(.dt-selected):not(:hover) .dt-manager-info { color:${P.warnYellow}; }
+.dt-manager-file.dt-drawing-current .dt-manager-info { float:none; display:block; }
+.dt-manager-folder.dt-drawing-current { margin-bottom:3px; border-bottom:1px solid ${P.screenLine}; }
+.dt-drawing-levels { display:flex; align-items:center; gap:4px; padding:3px 4px; border-bottom:1px solid ${P.screenLine}; color:${P.screenDim}; }
+.dt-drawing-preview { min-width:0; overflow:hidden; color:${P.screenText}; }
+.dt-drawing-preview svg { display:block; width:100%; height:auto; max-height:220px; margin-bottom:3px; background:${P.white}; }
+.dt-drawing-preview b { color:${P.warnYellow}; }
 .dt-drawing-viewport { flex:1; min-height:120px; overflow:hidden; touch-action:none; cursor:grab;
   display:flex; align-items:center; justify-content:center; background:${P.concrete}; border:1px solid ${P.screenLine}; }
 .dt-drawing-viewport:active { cursor:grabbing; }

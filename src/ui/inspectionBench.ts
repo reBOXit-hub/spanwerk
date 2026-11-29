@@ -54,7 +54,7 @@ export class InspectionBench {
     this.left = Math.round((WIDTH - length * this.scale) / 2 - back * this.scale);
     this.element = el('div', 'mc-bench');
     this.svg = node('svg', { viewBox: `0 0 ${WIDTH} ${HEIGHT}`, role: 'img', 'aria-label': 'Messplatz mit Teil und Messschieber' });
-    this.element.append(el('div', 'mc-bench-title', `Messplatz · Teil ${inspection.nr} · ${part.name}${inspection.setup === 2 ? ' · Seite 2' : ''}`), this.svg);
+    this.element.append(el('div', 'mc-bench-title', `Messplatz · Teil ${inspection.nr} · ${part.name}${inspection.side === 2 ? ' · 2. Spannung' : ''}`), this.svg);
     this.render();
   }
 
@@ -94,7 +94,7 @@ export class InspectionBench {
   /** Wo am Teil sitzt das Merkmal? (z, r) */
   private anchor(row: ProtocolRow): { z: number; r: number; below: boolean } {
     const { stock } = this.inspection;
-    const back = stock.materialBack() ?? 0;
+    const back = stock.faceBack() ?? 0;
     const d = row.dimension;
     const radius = (z: number) => stock.outerRadiusAt(Math.min(-0.05, Math.max(back + 0.05, z))) ?? stock.maxRadius();
     if (d.kind === 'length') {
@@ -207,6 +207,11 @@ export class InspectionBench {
     svg.style.cursor = 'crosshair';
     svg.onclick = (event) => this.measureAt(event);
 
+    if (stock.nub('hinten') > 0) {
+      const x = this.x(stock.materialBack() ?? 0);
+      svg.append(node('line', { x1: r1(x - 22), y1: this.axisY - 14, x2: r1(x), y2: this.axisY, stroke: P.white, 'stroke-width': 0.8 }));
+      svg.append(node('text', { x: r1(x - 24), y: this.axisY - 15, 'text-anchor': 'end', 'font-family': FONT, 'font-size': 8.5, fill: P.white }, 'Butzen'));
+    }
     this.drawCaliper();
     this.drawBalloons();
     if (this.note) svg.append(node('text', { x: WIDTH / 2, y: 28, 'text-anchor': 'middle', 'font-family': FONT, 'font-size': 9, fill: P.white }, this.note));

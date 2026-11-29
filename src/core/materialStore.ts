@@ -1,3 +1,4 @@
+import type { SavedProfile } from '../cnc/stock';
 import { findMaterial } from '../data/materials';
 import {
   BAR_LENGTH,
@@ -27,6 +28,8 @@ export interface StockItem {
   /** Länge eines Stücks */
   length: number;
   count: number;
+  /** schon bearbeitetes vorderes Ende (Rest aus der Maschine) */
+  end?: SavedProfile;
 }
 
 export interface Delivery {
@@ -79,9 +82,13 @@ export class MaterialStore {
 
   // ------------------------------------------------------------ Bestand
 
-  add(materialId: string, diameter: number, length: number, count = 1): void {
+  add(materialId: string, diameter: number, length: number, count = 1, end?: SavedProfile): void {
     if (count <= 0) return;
-    const same = this.items.find((i) => i.materialId === materialId && i.diameter === diameter && i.length === length);
+    if (end) {
+      this.items.push({ id: this.nextId++, materialId, diameter, length, count, end });
+      return;
+    }
+    const same = this.items.find((i) => i.materialId === materialId && i.diameter === diameter && i.length === length && !i.end);
     if (same) same.count += count;
     else this.items.push({ id: this.nextId++, materialId, diameter, length, count });
   }
@@ -89,6 +96,15 @@ export class MaterialStore {
   private take(item: StockItem, count: number): void {
     item.count -= count;
     if (item.count <= 0) this.items = this.items.filter((i) => i !== item);
+  }
+
+  /** Stücke für einen Auftrag herausnehmen */
+  withdraw(itemId: number, count: number): StockItem | null {
+    const item = this.items.find((i) => i.id === itemId);
+    if (!item || !Number.isInteger(count) || count < 1 || count > item.count) return null;
+    const taken = { ...item, count };
+    this.take(item, count);
+    return taken;
   }
 
   /** lange Stücke, die einen Platz im Regal brauchen */
@@ -208,10 +224,12 @@ export function createStartStock(seed: number): MaterialStore {
   // T2 und T3 brauchen Ø 25 aus Automatenstahl
   store.add('11SMnPb30', 25, 1000 + Math.floor(random() * 10) * 100);
   const kinds = [
-    ['11SMnPb30', 30], ['S235JR', 30], ['C45', 25], ['C45', 30], ['C45', 40], ['EN-AW-6082', 25], ['EN-AW-6082', 30],
+    ['11SMnPb30', 30], ['C45', 25], ['C45', 30], ['C45', 40], ['EN-AW-6082', 25], ['EN-AW-6082', 30],
   ] as const;
+  // Material für die ersten beiden Anfragen von Hof Brinkmann (Ø 28 und Ø 27 aus S235JR)
+  store.add('S235JR', 30, 900 + Math.floor(random() * 8) * 100);
   const used = new Set<string>();
-  while (used.size < 3) {
+  while (used.size < 2) {
     const [materialId, diameter] = pick(random, kinds);
     if (used.has(`${materialId}${diameter}`)) continue;
     used.add(`${materialId}${diameter}`);

@@ -3,6 +3,9 @@ import type { ToolTable, WorkOffsets } from '../cnc/toolTable';
 import type { MachineData } from '../data/machines';
 import { MINUTES_PER_SECOND, SHIFT_MINUTES, START_MONEY } from '../data/shift';
 import { createStartStock, MaterialStore, type Delivery, type MaterialQuery, type StoreResult } from './materialStore';
+import { StockProfile } from '../cnc/stock';
+import { OrderBook, type Order } from './orders';
+import { DrawingArchive } from './drawings';
 import { GameClock, type GameSpeed } from './clock';
 import { Economy } from './economy';
 import type { SaveData } from './save';
@@ -10,6 +13,9 @@ import { addProduct, plateType, startPlates, type Plates, type PlateType } from 
 import { findTool, replaceCuttingEdge } from '../cnc/toolTable';
 import { ACTION_MINUTES } from '../data/setupCosts';
 import { findProduct } from '../data/toolShop';
+import { findPart } from '../data/parts';
+import { MIN_PIECE } from '../cnc/supply';
+import { partMaxDiameter } from './orders';
 
 /**
  * Das laufende Spiel: Uhr, Kasse und Maschine. Reines TypeScript ohne Grafik.
@@ -22,6 +28,14 @@ export class Game {
   readonly materials: MaterialStore;
   /** Ersatzplatten je Sorte */
   readonly plates: Plates;
+  readonly orders: OrderBook;
+  readonly drawings: DrawingArchive;
+  readonly seed: number;
+  /** Auftrag, der gerade fertig wurde (für die Meldung) */
+  justCompleted: Order | null = null;
+  /** Auftrag, dessen Material an der Maschine liegt */
+  private attached: Order | null = null;
+  private lastDay: number;
   /** Lieferungen, die noch nicht gemeldet wurden */
   arrivals: Delivery[] = [];
   speed: GameSpeed = 1;
@@ -34,12 +48,23 @@ export class Game {
     this.economy = new Economy(save?.balance ?? START_MONEY, save?.entries.map((e) => ({ ...e })));
     this.player = save?.player ? { ...save.player } : null;
     this.session = new MachineSession(machine, tables.toolTable, tables.workOffsets);
-    this.materials = save?.materials ? new MaterialStore(save.materials) : createStartStock(seed);
+    this.seed = save?.seed ?? seed;
+    this.lastDay = this.clock.day;
+    this.orders = new OrderBook(this.seed, save?.orders);
+    this.drawings = new DrawingArchive(save?.drawings);
+    if (this.orders.onMachine) this.drawings.register(this.orders.onMachine);
+    if (save?.zeros) this.session.loadZeros(save.zeros);
+    this.materials = save?.materials ? new MaterialStore(save.materials) : createStartStock(this.seed);
     this.plates = save?.plates ? { ...save.plates } : startPlates(tables.toolTable);
     this.session.onTime = (minutes) => {
       if (this.operating) this.bookTime(minutes);
     };
     this.session.onCost = (label, euros) => this.economy.book(this.clock.day, label, -euros);
+    this.session.onPart = (inspection, finished) => this.partDone(inspection.trulyBad, finished);
+    this.session.onScrap = () => {
+      if (this.attached) this.attached.scrap++;
+    };
+    if (!save?.orders) this.orders.startFirstDay(this.clock.day);
   }
 
   get atMachine(): boolean {
@@ -87,7 +112,116 @@ export class Game {
 
   /** Morgens um 6: Lieferungen einlagern */
   private newDay(): void {
+    for (; this.lastDay < this.clock.day; this.lastDay++) this.orders.startDay(this.lastDay + 1);
     this.arrivals.push(...this.materials.receive(this.clock.day));
+  }
+
+  // ------------------------------------------------------------ Aufträge
+
+  /** Material aus dem Lager einem Auftrag zuweisen. */
+  assignMaterial(orderId: number, itemId: number, count: number): StoreResult {
+    const order = this.orders.find(orderId);
+    const part = order ? findPart(order.partId) : undefined;
+    const item = this.materials.items.find((i) => i.id === itemId);
+    if (!order || !part || order.status !== 'angenommen') return { ok: false, message: 'Diesem Auftrag lässt sich gerade kein Material zuweisen.' };
+    if (!item) return { ok: false, message: 'Dieses Stück gibt es nicht mehr.' };
+    if (item.materialId !== part.material) return { ok: false, message: 'Der Kunde verlangt einen anderen Werkstoff.' };
+    if (item.diameter < partMaxDiameter(part)) return { ok: false, message: `Zu dünn: Das Teil hat Ø ${partMaxDiameter(part)}.` };
+    if (order.supply && order.supply.diameter !== item.diameter) return { ok: false, message: `Für diesen Auftrag liegt schon Ø ${order.supply.diameter} bereit. Nimm denselben Durchmesser oder leg das Material zurück.` };
+    const taken = this.materials.withdraw(itemId, count);
+    if (!taken) return { ok: false, message: 'So viele Stücke sind nicht da.' };
+    order.supply ??= { materialId: item.materialId, diameter: item.diameter, pieces: [] };
+    order.supply.pieces.push({ length: taken.length, count: taken.count, ...(taken.end ? { end: taken.end } : {}) });
+    return { ok: true, message: `${taken.count} × ${taken.length} mm Ø ${taken.diameter} für ${order.number} reserviert.` };
+  }
+
+  /** Zugewiesenes Material zurück ins Lager legen. */
+  returnMaterial(order: Order): void {
+    if (!order.supply) return;
+    for (const p of order.supply.pieces) if (p.length >= MIN_PIECE) this.materials.add(order.supply.materialId, order.supply.diameter, p.length, p.count, p.end);
+    order.supply = null;
+  }
+
+  /** Auftrag an die Maschine geben. */
+  startOrder(orderId: number): StoreResult {
+    const order = this.orders.find(orderId);
+    if (!order || order.status !== 'angenommen') return { ok: false, message: 'Dieser Auftrag lässt sich gerade nicht starten.' };
+    if (!order.supply || order.supply.pieces.length === 0) return { ok: false, message: 'Reserviere zuerst Material.' };
+    const busy = this.orders.onMachine;
+    if (busy) return { ok: false, message: `${this.session.machine.shortName} ist durch ${busy.number} belegt.` };
+    order.status = 'maschine';
+    order.machineId = this.session.machine.id;
+    this.drawings.register(order);
+    order.begun = false;
+    return { ok: true, message: `${order.number} ist freigegeben für ${this.session.machine.shortName}.` };
+  }
+
+  /** Auftrag an der Maschine abbrechen: Material zurück ins Lager, fertige und halbe Teile bleiben. */
+  abortOrder(): StoreResult {
+    const order = this.orders.onMachine;
+    if (!order) return { ok: false, message: 'An der Maschine läuft kein Auftrag.' };
+    this.detach();
+    this.returnMaterial(order);
+    order.status = 'angenommen';
+    order.machineId = null;
+    order.begun = false;
+    return { ok: true, message: `${order.number} ist unterbrochen. ${order.parts.length} von ${order.quantity} Teilen sind fertig.` };
+  }
+
+  /** Vor dem Bedienen: Gehört das Programm zum Auftrag an der Maschine, kommt dessen Material ans Futter. */
+  prepareJob(partId: string): void {
+    const order = this.orders.onMachine;
+    if (order && order.partId === partId && order.supply) {
+      if (this.attached !== order) {
+        this.detach();
+        this.session.setSupply(order.supply);
+        this.session.setHalfParts(order.partId, order.half.flatMap((h) => {
+          const stock = StockProfile.loadEnd(h.profile);
+          return stock ? [{ stock, allowance: h.allowance }] : [];
+        }));
+        this.attached = order;
+      }
+      order.begun = true;
+      return;
+    }
+    this.detach();
+  }
+
+  get attachedOrder(): Order | null {
+    return this.attached;
+  }
+
+  /** Stand der halben Teile in den Auftrag schreiben (zum Speichern) */
+  syncOrder(): void {
+    const order = this.attached;
+    if (!order) return;
+    order.half = this.session.halfPartsOf(order.partId).map((h) => ({ profile: h.stock.saveWhole(), allowance: h.allowance }));
+  }
+
+  private detach(): void {
+    if (!this.attached) {
+      this.session.setSupply(null);
+      return;
+    }
+    this.syncOrder();
+    this.session.setSupply(null);
+    this.attached = null;
+  }
+
+  private partDone(bad: string[], finished: boolean): void {
+    const order = this.attached;
+    if (!order || !finished) return;
+    order.parts.push({ ok: bad.length === 0, bad: [...bad] });
+    if (order.parts.length < order.quantity) return;
+    // letztes Teil: Auftrag fertig, das Restmaterial verlässt die Maschine
+    order.status = 'fertig';
+    order.finishedDay = this.clock.day;
+    order.machineId = null;
+    this.attached = null;
+    order.half = [];
+    this.session.setSupply(null);
+    this.returnMaterial(order);
+    this.justCompleted = order;
   }
 
   // ------------------------------------------------------------ Einkauf und Lager

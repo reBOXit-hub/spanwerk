@@ -85,8 +85,10 @@ function hullInterval(hull: Hull | null, z: number): [number, number] | null {
 /** Rauheit von unbearbeitetem Material (Ra in µm) und von fertig vorgegebenen Konturen */
 const RAW_SURFACE = 12.5;
 const MACHINED_SURFACE = 1.6;
+/** Dünnere und kürzere Zapfen an einer Stirn gelten als Butzen (mm) */
+const NUB_LIMIT = { radius: 1.1, length: 1.5 } as const;
 
-/** Gespeichertes Profil von vorne nach hinten: je Lauf Anzahl Scheiben, Außenradius, Ra */
+/** Gespeichertes Profil von vorne nach hinten: Ra vorne, Ra hinten, dann je Lauf Anzahl Scheiben, Außenradius, Ra */
 export type SavedProfile = number[];
 
 export class StockProfile {
@@ -208,6 +210,13 @@ export class StockProfile {
     }
   }
 
+  /** Lose Stücke, die nicht mehr am Futter hängen (Butzen, Ringe), fallen weg. */
+  dropLoose(): void {
+    this.breakNecks(0.4);
+    const loose = this.pieces()[1];
+    if (loose) this.dropFrom(loose.first);
+  }
+
   /** Vorderes Ende eines anderen Profils übernehmen (Planfläche an Planfläche). */
   copyEnd(other: StockProfile): this {
     let to = this.frontIndex();
@@ -240,24 +249,37 @@ export class StockProfile {
     }
     const face = this.faceRa('vorne') ?? RAW_SURFACE;
     if (last < 0 && face >= RAW_SURFACE - 1e-3) return null;
-    const runs: SavedProfile = [Math.round(face * 100) / 100];
-    for (let i = front; i >= Math.max(0, last); i--) {
+    return this.saveRange(front, Math.max(0, last));
+  }
+
+  /** Ganzes Teil zum Speichern (Vollmaterial, zusammenhängend) */
+  saveWhole(): SavedProfile {
+    const front = this.frontIndex();
+    let back = front;
+    while (back > 0 && this.segs[back - 1]!.length > 0) back--;
+    return this.saveRange(front, Math.max(0, back));
+  }
+
+  private saveRange(front: number, back: number): SavedProfile {
+    const cents = (v: number | null) => Math.round((v ?? RAW_SURFACE) * 100) / 100;
+    const runs: SavedProfile = [cents(this.faceRa('vorne')), cents(this.faceRa('hinten'))];
+    for (let i = front; i >= back && i >= 0; i--) {
       const r = Math.round(this.segs[i]!.at(-1)! * 1000) / 1000;
       const ra = Math.round(this.ra[i]! * 100) / 100;
       const n = runs.length;
-      if (n > 3 && runs[n - 2] === r && runs[n - 1] === ra) runs[n - 3]!++;
+      if (n > 4 && runs[n - 2] === r && runs[n - 1] === ra) runs[n - 3]!++;
       else runs.push(1, r, ra);
     }
     return runs;
   }
 
-  /** Gegenstück zu saveEnd: vorderes Ende als eigenes Profil mit Planfläche bei z = 0 */
+  /** Gegenstück zu saveEnd und saveWhole: eigenes Profil mit Planfläche bei z = 0 */
   static loadEnd(saved: SavedProfile, dz = 0.01): StockProfile | null {
-    const count = saved.slice(1).reduce((sum, v, i) => (i % 3 === 0 ? sum + v : sum), 0);
+    const count = saved.slice(2).reduce((sum, v, i) => (i % 3 === 0 ? sum + v : sum), 0);
     if (count < 1) return null;
     const segs: Intervals[] = [];
     const ra: number[] = [];
-    for (let k = 1; k + 2 < saved.length + 0; k += 3) {
+    for (let k = 2; k + 2 < saved.length; k += 3) {
       for (let n = 0; n < saved[k]!; n++) {
         segs.push([0, saved[k + 1]!]);
         ra.push(saved[k + 2]!);
@@ -265,7 +287,7 @@ export class StockProfile {
     }
     segs.reverse();
     ra.reverse();
-    return StockProfile.fromSlices(-segs.length * dz, dz, segs).withSurface(Float32Array.from(ra), saved[0]!, RAW_SURFACE);
+    return StockProfile.fromSlices(-segs.length * dz, dz, segs).withSurface(Float32Array.from(ra), saved[0]!, saved[1]!);
   }
 
   /** Ra der Außenfläche bei z in µm */
@@ -283,6 +305,45 @@ export class StockProfile {
     const next = i - step;
     if (next < 0 || next >= this.count) return side === 'vorne' ? this.frontRa : this.backRa;
     return this.ra[next]!;
+  }
+
+  /** Länge eines dünnen Butzens an der Stirn (mm), 0 = keiner */
+  nub(side: 'vorne' | 'hinten'): number {
+    const step = side === 'vorne' ? -1 : 1;
+    let i = side === 'vorne' ? this.count - 1 : 0;
+    while (i >= 0 && i < this.count && this.segs[i]!.length === 0) i += step;
+    const tip = this.segs[i]?.at(-1);
+    if (tip === undefined || tip > NUB_LIMIT.radius) return 0;
+    const reach = Math.round(NUB_LIMIT.length / this.dz);
+    for (let k = 1; k <= reach; k++) {
+      const r = this.segs[i + step * k]?.at(-1);
+      if (r === undefined) return 0;
+      if (r >= tip + 1.5) return k * this.dz;
+    }
+    return 0;
+  }
+
+  /** Planfläche vorne bzw. hinten, ohne einen Butzen mitzuzählen */
+  faceFront(): number | null {
+    const front = this.materialFront();
+    return front === null ? null : front - this.nub('vorne');
+  }
+
+  faceBack(): number | null {
+    const back = this.materialBack();
+    return back === null ? null : back + this.nub('hinten');
+  }
+
+  /** Dasselbe Teil mit einem Butzen an der Rückseite (Bruch beim Abstechen) */
+  withBackNub(radius: number, length: number): StockProfile {
+    let first = 0;
+    while (first < this.count && this.segs[first]!.length === 0) first++;
+    const extra = Math.round(length / this.dz);
+    const segs: Intervals[] = [...Array.from({ length: extra }, () => [0, radius]), ...this.segs.slice(first).map((s) => [...s])];
+    const ra = new Float32Array(segs.length).fill(RAW_SURFACE);
+    ra.set(this.ra.slice(first), extra);
+    const back = this.faceRa('hinten') ?? RAW_SURFACE;
+    return StockProfile.fromSlices(this.zStart + (first - extra) * this.dz, this.dz, segs).withSurface(ra, this.frontRa, back);
   }
 
   /** Stirnfläche vorne wurde abgesägt: Ra der Nachbarscheibe zurücksetzen */

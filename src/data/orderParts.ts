@@ -10,9 +10,11 @@ const SPECS: readonly PartSpec[] = [
     difficulty: 4,
     sections: [
       { diameter: 20, length: 22, fit: 'h11', ra: 1.6 },
-      { diameter: 27, length: 8 },
+      { diameter: 27, length: 10 },
+      { diameter: 16, length: 10 },
     ],
     chamferFront: 1,
+    chamferBack: 1,
     groove: { section: 0, offset: 4, width: 3, diameter: 18 },
   },
   {
@@ -26,6 +28,7 @@ const SPECS: readonly PartSpec[] = [
       { diameter: 27, length: 8 },
     ],
     chamferFront: 1.5,
+    chamferBack: 1,
   },
   {
     id: 'hb-0008',
@@ -35,6 +38,7 @@ const SPECS: readonly PartSpec[] = [
     difficulty: 1,
     sections: [{ diameter: 28, length: 18 }],
     chamferFront: 1,
+    chamferBack: 1,
   },
   {
     id: 'kb-0110',
@@ -72,6 +76,7 @@ const SPECS: readonly PartSpec[] = [
       { diameter: 14, length: 5, ra: 0.8 },
     ],
     chamferFront: 0.5,
+    chamferBack: 0.5,
     generalRa: 1.6,
   },
 ];

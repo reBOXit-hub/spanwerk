@@ -90,6 +90,8 @@ const LEVEL_STEP = 12;
 const TOP_SPACE = 22;
 /** Abstand der Durchmessermaße, die neben dem Teil stehen */
 const SIDE_STEP = 13;
+/** So weit läuft die Hinweislinie einer Fase höchstens zur Seite */
+const LEADER_RUN = 14;
 
 const fmt = (value: number, digits = 2) => formatDecimal(value, digits);
 
@@ -217,7 +219,10 @@ export function layoutDrawing(part: PartDefinition): DrawingLayout {
   const toRight = (d: PartDimension) => (d.z ?? 0) >= widest || outline.at(-1)!.diameter >= maxDiameter - 4;
   const scale = chooseScale(length, maxDiameter, (s) => packLengths(lengthDims, zFront, s).reduce((m, l) => Math.max(m, l.level + 1), 0), (s) => {
     const out = diameterDims.filter((d) => isOutside(d, s));
-    return 40 + 2 * SIDE_STEP * Math.max(out.filter(toRight).length, out.filter((d) => !toRight(d)).length);
+    const beside = 40 + 2 * SIDE_STEP * Math.max(out.filter(toRight).length, out.filter((d) => !toRight(d)).length);
+    // Platz für die Fasentexte links und rechts
+    const chamferText = Math.max(0, ...part.dimensions.filter((d) => d.kind === 'chamfer').map((d) => dimensionText(d).length * CHAR_WIDTH));
+    return Math.max(beside, chamferText > 0 ? 2 * (LEADER_RUN + chamferText + 2) - 20 : 0);
   });
 
   const partWidth = length * scale;
@@ -324,7 +329,7 @@ export function layoutDrawing(part: PartDefinition): DrawingLayout {
     const towardsFront = (a.z + b.z) / 2 > (zFront + zBack) / 2;
     const dir = towardsFront ? 1 : -1;
     const rise = Math.max(8, tip.y - (AREA.y + 9));
-    const knee = { x: tip.x + dir * rise, y: tip.y - rise };
+    const knee = { x: tip.x + dir * Math.min(rise, LEADER_RUN), y: tip.y - rise };
     const text = dimensionText(dimension);
     const shelf = text.length * CHAR_WIDTH + 2;
     const end = { x: knee.x + dir * shelf, y: knee.y };

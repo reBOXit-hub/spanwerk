@@ -17,7 +17,7 @@ import { findPart } from '../src/data/parts';
 const TOOLS = ['SCHRUPPER_80', 'SCHLICHTER_35', 'ABSTECHER_3'];
 
 function jobT2(): MachineJob {
-  return { id: 't2', program: createTutorialT2(), materialId: EXAMPLE_MATERIAL_ID, part: findPart('anschlagbolzen'), setup: 1 };
+  return { id: 't2', program: createTutorialT2(), materialId: EXAMPLE_MATERIAL_ID, part: findPart('anschlagbolzen') };
 }
 
 /** Tür auf, Futter anklicken, passende Ausspannlänge, Tür zu */
@@ -209,14 +209,18 @@ describe('Werkstück-Nullpunkt', () => {
     expect(s.clampBlank('stange', 37).ok).toBe(false); // Tür zu
     ok(s.toggleDoor());
     expect(s.clampBlank('stange', 2).ok).toBe(false);
-    expect(s.clampBlank('gesaegt', 48).ok).toBe(false); // nur 51 mm lang
     ok(s.clampBlank('stange', 37));
     // der Auto-Nullpunkt hängt an den Backen und gilt auch bei anderer Länge weiter
     ok(s.setZeroAuto());
     ok(s.clampBlank('stange', 40));
-    expect(s.zero!.clampId).toBe(s.clamp!.id);
-    ok(s.clampBlank('gesaegt', 40));
-    expect(s.zero!.clampId).not.toBe(s.clamp!.id);
+    expect(s.zeroHint).toBeNull();
+    // anders gespannt: gesetzt bleibt gesetzt, es kommt nur ein Hinweis
+    ok(s.clampBlank('gesaegt'));
+    expect(s.zeroState).toBe('ok');
+    expect(s.zeroHint).toContain('Neu gespannt');
+    const items = s.checklist();
+    expect(items.find((c) => c.text.startsWith('Nullpunkt'))!.ok).toBe(true);
+    expect(items.find((c) => c.hint)!.ok).toBe(true);
   });
 
   it('erklärt ein zu weit ausgespanntes Rohteil', () => {
@@ -329,7 +333,7 @@ describe('Programm einfahren', () => {
     expect(measureFeature(inspection, part, 'diameter')!.status).toBe('passend');
     expect(measureFeature(inspection, part, 'length')!.reading).toBeCloseTo(30, 1);
     expect(s.released).toBe(false);
-    expect(s.decide('verwendet')).toBe(true);
+    expect(s.decide('fertig')).toBe(true);
   }, 30000);
 
   it('lässt ein fehlerhaftes Programm crashen und nennt den Schritt', () => {
@@ -448,7 +452,7 @@ describe('Programm einfahren', () => {
 
   it('fertigt T3 in zwei Aufspannungen, die zweite von Hand angekratzt', () => {
     const part = findPart('distanzbolzen')!;
-    const s = session({ id: 's1', program: createTutorialT3Setup1(), materialId: EXAMPLE_MATERIAL_ID, part, setup: 1 });
+    const s = session({ id: 's1', program: createTutorialT3Setup1(), materialId: EXAMPLE_MATERIAL_ID, part });
     setUp(s);
     ok(s.setMode('AUTO'));
     s.single = 'aus';
@@ -460,12 +464,13 @@ describe('Programm einfahren', () => {
     const lengthRow = measureFeature(s.inspection!, part, 'length')!;
     expect(plannedAllowance(lengthRow)).toBe(0.5);
     expect(measuredAllowance(s.inspection!)).toBeCloseTo(0.5, 1);
-    s.decide('verwendet');
+    expect(s.inspection!.next.finished).toBe(false);
+    s.decide('spannung1');
     expect(s.halfPartCount('distanzbolzen')).toBe(1);
 
     ok(s.setMode('JOG'));
     s.door = 'zu';
-    s.loadJob({ id: 's2', program: createTutorialT3Setup2(), materialId: EXAMPLE_MATERIAL_ID, part, setup: 2 });
+    s.loadJob({ id: 's2', program: createTutorialT3Setup2(), materialId: EXAMPLE_MATERIAL_ID, part });
     expect(s.clamp).toBeNull();
     clampBlankByHand(s);
     expect(s.clamp!.kind).toBe('halbfertig');
@@ -499,7 +504,7 @@ describe('Programm einfahren', () => {
     ok(s.toggleDoor());
     expect(s.ncStart().ok).toBe(false);
     ok(s.toggleDoor());
-    s.decide('verwendet');
+    s.decide('fertig');
     expect(s.clamp!.remainder).toBe(false);
     ok(s.clampBlank('stange', 37));
     ok(s.toggleDoor());
@@ -514,7 +519,7 @@ describe('Programm einfahren', () => {
     ok(s.ncStart());
     s.update(0.1);
     expect(s.run!.state).toBe('laeuft');
-    expect(s.decide('verwendet')).toBe(true);
+    expect(s.decide('fertig')).toBe(true);
     expect(s.parts).toHaveLength(2);
   }, 60000);
 });
@@ -616,8 +621,11 @@ describe('Stange und Abtrennen', () => {
     ok(s.sawOff());
     expect(s.clamp!.remainder).toBe(true);
     expect(s.inspection!.stock.materialBack()).toBeCloseTo(-(front - 4), 1);
-    expect(s.inspection!.trulyBad).toContain('length');
+    // zu lang: Heinz schlägt die 2. Spannung vor, als fertiges Teil wäre es schlecht
+    expect(s.inspection!.next.finished).toBe(false);
     expect(s.clamp!.stock.materialFront()).toBeCloseTo(2, 1);
+    s.decide('fertig');
+    expect(s.parts[0]!.trulyBad).toContain('length');
   }, 30000);
 
   it('nimmt Material aus dem Auftrag und legt die Reste zurück', () => {
@@ -688,9 +696,101 @@ describe('Aufspannungen frei wählen', () => {
     const simple = findPart('anschlagbolzen')!;
     const raw = dimensionsForSetup(simple, 1, 2).find((d) => d.id === 'length')!;
     expect(raw).toMatchObject({ nominal: 30.5, finishedNominal: 30 });
-    expect(setup2Outline(simple)[0]).toEqual({ z: 0.5, diameter: 20 });
-    const s = session({ ...jobT2(), setups: 2 });
-    expect(s.setups).toBe(2);
+    // Butzen, dann die Planfläche mit Aufmaß
+    expect(setup2Outline(simple)[0]).toEqual({ z: 1.1, diameter: 1.5 });
+    expect(setup2Outline(simple)[2]).toEqual({ z: 0.5, diameter: 20 });
+  });
+});
+
+describe('Nullpunkt je Programm', () => {
+  it('bleibt nach dem Setzen gesetzt und gehört zum Programm', () => {
+    const s = session();
+    expect(s.zeroState).toBe('fehlt');
+    clampBlankByHand(s);
+    ok(s.setZeroAuto());
+    expect(s.zeroState).toBe('ok');
+    // ein zweites Programm überschreibt G54, das erste merkt es
+    s.loadJob({ ...jobT2(), id: 'zwei' });
+    expect(s.zeroState).toBe('fehlt');
+    ok(s.setZeroAuto());
+    s.loadJob(jobT2());
+    expect(s.zeroState).toBe('fremd');
+    expect(s.checklist().some((c) => !c.ok && c.text.includes('zuletzt für'))).toBe(true);
+    ok(s.setZeroAuto());
+    expect(s.zeroState).toBe('ok');
+    // anderes ZB: nur ein Hinweis
+    const job = jobT2();
+    job.program.header.ZB -= 2;
+    s.loadJob(job);
+    expect(s.zeroState).toBe('ok');
+    expect(s.zeroHint).toContain('ZB');
+  });
+
+  it('übersteht Speichern und Laden', () => {
+    const s = session();
+    clampBlankByHand(s);
+    ok(s.setZeroAuto());
+    const again = session();
+    again.loadZeros(JSON.parse(JSON.stringify(s.saveZeros())));
+    again.workOffsets = s.workOffsets;
+    expect(again.zeroState).toBe('ok');
+    clampBlankByHand(again);
+    expect(again.zeroHint).toBeNull();
+  });
+});
+
+describe('Einlegen gegen den Anschlag', () => {
+  it('legt gesägte Stücke ohne Ausspannlänge ein, auch das nächste sitzt gleich', () => {
+    const s = session();
+    const supply = { materialId: EXAMPLE_MATERIAL_ID, diameter: 25, pieces: [{ length: 60, count: 2 }] };
+    s.setSupply(supply);
+    s.loadJob(jobT2());
+    ok(s.toggleDoor());
+    ok(s.clampBlank('gesaegt'));
+    expect(s.clamp!.protrusion).toBeCloseTo(s.requiredProtrusion, 6);
+    const front = s.clamp!.stock.materialFront()!;
+    s.clamp!.remainder = true;
+    s.clamp!.touched = true;
+    ok(s.clampBlank('gesaegt'));
+    expect(s.clamp!.stock.materialFront()).toBeCloseTo(front, 6);
+  });
+
+  it('wechselt mit demselben Stück zwischen Einlegen und Stange', () => {
+    const s = session();
+    const supply = { materialId: EXAMPLE_MATERIAL_ID, diameter: 25, pieces: [{ length: 300, count: 1 }] };
+    s.setSupply(supply);
+    s.loadJob(jobT2());
+    ok(s.toggleDoor());
+    ok(s.clampBlank('gesaegt'));
+    ok(s.clampBlank('stange', 37));
+    expect(s.clamp!.kind).toBe('stange');
+    ok(s.clampBlank('gesaegt'));
+    expect(s.clamp!.kind).toBe('gesaegt');
+    s.releaseMaterial();
+    expect(supply.pieces).toEqual([{ length: 300, count: 1 }]);
+  });
+
+  it('sagt, wenn das Programm mehr Länge will als das Teil hat', () => {
+    const s = session();
+    s.setSupply({ materialId: EXAMPLE_MATERIAL_ID, diameter: 25, pieces: [{ length: 30, count: 1 }] });
+    s.loadJob(jobT2());
+    ok(s.toggleDoor());
+    const result = s.clampBlank('gesaegt');
+    expect(result.ok).toBe(true);
+    expect(result.message).toContain('Prüf ZB');
+    expect(s.clamp!.protrusion).toBe(25);
+  });
+
+  it('rechnet die 2. Spannung mit dem wirklichen Halbteil', () => {
+    const part = findPart('distanzbolzen')!;
+    const s = session({ id: 's2', program: createTutorialT3Setup2(), materialId: EXAMPLE_MATERIAL_ID, part });
+    expect(s.clampKinds).toEqual(['halbfertig']);
+    expect(s.halfBlank(part).materialFront()).toBeCloseTo(1.1, 2);
+    const own = StockProfile.fromOutline([{ z: 0, diameter: 18 }, { z: -1, diameter: 20 }, { z: -41, diameter: 20 }]);
+    s.setHalfParts(part.id, [{ stock: own, allowance: 1 }]);
+    const blank = s.halfBlank(part);
+    expect(blank.faceFront()).toBeCloseTo(1, 1);
+    expect(blank.faceBack()).toBeCloseTo(-40, 1);
   });
 });
 
@@ -721,6 +821,7 @@ describe('Werkstück und Prüfprotokoll', () => {
     expect(thick.trulyBad).toEqual(['diameter']);
     good.decision = 'verwendet';
     thick.decision = 'verwendet';
+    good.finished = thick.finished = true;
     expect(thick.rows.every((row) => row.reading === null)).toBe(true);
     const lot = summarizeLot([good, thick]);
     expect(lot).toMatchObject({ used: 2, scrap: 0, unchecked: 2 });

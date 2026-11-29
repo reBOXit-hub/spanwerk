@@ -1,0 +1,252 @@
+import type { MachineSupply } from '../cnc/supply';
+import type { SavedProfile } from '../cnc/stock';
+import { generatedPartId } from '../cnc/partGenerator';
+import type { ToolTable } from '../cnc/toolTable';
+import { CUSTOMERS, findCustomer, type CustomerData } from '../data/customers';
+import { findMaterial } from '../data/materials';
+import { findPart, type PartDefinition } from '../data/parts';
+import { DIAMETERS, MATERIAL_PRICES } from '../data/prices';
+import { roundMass } from './materialStore';
+import { createRandom, pick } from './random';
+import { usualSetups } from '../cnc/workpiece';
+import { findMachine } from '../data/machines';
+
+/** Aufträge und E-Mails (Konzept Abschnitt 5). Geliefert und abgerechnet wird am Versandtisch. */
+export type OrderStatus = 'anfrage' | 'angenommen' | 'maschine' | 'fertig' | 'abgelehnt' | 'verfallen';
+
+export interface OrderPart {
+  ok: boolean;
+  /** Merkmale außerhalb der Toleranz (der Spieler sieht sie erst bei der Abnahme) */
+  bad: string[];
+}
+
+export interface HalfPart {
+  profile: SavedProfile;
+  allowance: number | null;
+}
+
+export interface Order {
+  id: number;
+  /** Auftragsnummer, z. B. „A-1003“ */
+  number: string;
+  customerId: string;
+  partId: string;
+  quantity: number;
+  /** € je Stück */
+  price: number;
+  createdDay: number;
+  /** Liefertermin: dieser Tag, Schichtende */
+  dueDay: number;
+  /** letzter Tag, an dem die Anfrage noch gilt */
+  validUntil: number;
+  /** Eilzuschlag (Anteil) bei Lieferung bis zu diesem Tag */
+  rush: { day: number; bonus: number } | null;
+  status: OrderStatus;
+  /** Tag, an dem das letzte Teil fertig wurde */
+  finishedDay: number | null;
+  /** zugewiesenes Material */
+  supply: MachineSupply | null;
+  machineId: string | null;
+  /** Es wurde schon daran gearbeitet */
+  begun: boolean;
+  parts: OrderPart[];
+  half: HalfPart[];
+  scrap: number;
+}
+
+export interface Mail {
+  id: number;
+  day: number;
+  from: string;
+  subject: string;
+  text: string;
+  orderId: number | null;
+  read: boolean;
+}
+
+export interface OrderBookData {
+  orders: Order[];
+  mails: Mail[];
+  reputation: number;
+}
+
+/** So viele offene Anfragen liegen höchstens im Postfach. */
+const MAX_OPEN = 5;
+/** Mindestzugabe am Durchmesser (mm) */
+const MIN_STOCK = 2;
+
+export function partMaxDiameter(part: PartDefinition): number {
+  return Math.max(...part.outline.map((p) => p.diameter));
+}
+
+export function partLength(part: PartDefinition): number {
+  return -Math.min(...part.outline.map((p) => p.z));
+}
+
+/** Übliches Rohmaterial: nächster Lagerdurchmesser mit etwas Zugabe */
+export function usualDiameter(part: PartDefinition): number {
+  const max = partMaxDiameter(part);
+  return DIAMETERS.find((d) => d >= max + MIN_STOCK) ?? DIAMETERS.at(-1)!;
+}
+
+/** Preis je Stück nach der Stückkostenrechnung (Konzept Abschnitt 14) plus Gewinn */
+export function estimatePrice(part: PartDefinition, quantity: number): number {
+  const two = usualSetups(part) === 2;
+  const sections = part.dimensions.filter((d) => /^d\d+$/.test(d.id) || d.id === 'diameter').length;
+  const material = findMaterial(part.material);
+  const mass = roundMass(usualDiameter(part), partLength(part) + 6, material?.density ?? 7.85);
+  const matCost = mass * (MATERIAL_PRICES[part.material] ?? 3) * 1.1;
+  const setupTime = two ? 65 : 45;
+  const pieceTime = 4 + 1.2 * sections + (part.grooveWidth ? 1.5 : 0) + (two ? 5 : 0);
+  const cost = matCost + setupTime / quantity + pieceTime + 1.5;
+  return Math.round(cost * (1.45 + 0.08 * part.difficulty) * 2) / 2;
+}
+
+/** Was der Werkstatt für dieses Teil fehlt (Machbarkeit im Lernmodus, Tipps von Heinz) */
+export function missingTools(part: PartDefinition, table: ToolTable): string[] {
+  const missing: string[] = [];
+  if (!table.tools.some((t) => t.kind === 'drehen-aussen')) missing.push('Dir fehlt ein Drehmeißel für außen.');
+  if (!table.tools.some((t) => t.kind === 'abstecher')) missing.push('Dir fehlt ein Abstechwerkzeug.');
+  const width = part.grooveWidth;
+  if (width && !table.tools.some((t) => t.kind === 'abstecher' && t.cuttingWidth <= width + 1e-9)) {
+    missing.push(`Für den Einstich brauchst du ein Stechwerkzeug mit höchstens ${String(width).replace('.', ',')} mm Breite.`);
+  }
+  return missing;
+}
+
+/** Wie viele Teile ein Stück Material etwa hergibt */
+export function partsFromPiece(part: PartDefinition, pieceLength: number, throughSpindle: boolean): number {
+  const need = partLength(part);
+  // Abstich 3 mm, Planaufmaß 1 mm, zuletzt bleibt ein Spannrest
+  if (throughSpindle && pieceLength > need + 30) return Math.max(0, Math.floor((pieceLength - 18) / (need + 4.5)));
+  return pieceLength >= need + 9 ? 1 : 0;
+}
+
+export class OrderBook {
+  orders: Order[] = [];
+  mails: Mail[] = [];
+  reputation = 0;
+  private nextOrder = 1;
+  private nextMail = 1;
+
+  constructor(
+    private readonly seed: number,
+    saved?: OrderBookData | null,
+  ) {
+    if (!saved) return;
+    this.orders = structuredClone(saved.orders);
+    this.mails = structuredClone(saved.mails);
+    this.reputation = saved.reputation;
+    this.nextOrder = Math.max(0, ...this.orders.map((o) => o.id)) + 1;
+    this.nextMail = Math.max(0, ...this.mails.map((m) => m.id)) + 1;
+  }
+
+  find(id: number): Order | undefined {
+    return this.orders.find((o) => o.id === id);
+  }
+
+  get unread(): number {
+    return this.mails.filter((m) => !m.read).length;
+  }
+
+  /** Angenommene und laufende Aufträge (Quests), dringende zuerst */
+  get active(): Order[] {
+    return this.orders.filter((o) => o.status === 'angenommen' || o.status === 'maschine' || o.status === 'fertig').sort((a, b) => a.dueDay - b.dueDay || a.id - b.id);
+  }
+
+  get onMachine(): Order | null {
+    return this.orders.find((o) => o.status === 'maschine') ?? null;
+  }
+
+  // ------------------------------------------------------------ Anfragen
+
+  /** Erster Morgen: zwei einfache Anfragen und ein Gruß von Heinz */
+  startFirstDay(day: number): void {
+    this.addMail(day, 'Meister Heinz', 'Viel Glück, Chef!', 'Da ist sie also, deine Werkstatt. Nimm eine Anfrage an, teil im ERP Material und Maschine zu, dann schreib das Programm. Wenn was klemmt: Ich wohn nebenan.', null);
+    const farm = findCustomer('brinkmann')!;
+    const random = createRandom(this.seed + 11);
+    this.addInquiry(day, farm, 'hb-0008', 2, random);
+    this.addInquiry(day, farm, 'hb-0017', 3, random);
+  }
+
+  /** Jeden Morgen um 6: alte Anfragen verfallen, neue kommen rein. */
+  startDay(day: number): void {
+    for (const o of this.orders) if (o.status === 'anfrage' && day > o.validUntil) o.status = 'verfallen';
+    const random = createRandom(this.seed + day * 977);
+    const open = this.orders.filter((o) => o.status === 'anfrage').length;
+    const wanted = 1 + (random() < 0.5 ? 1 : 0) + (this.reputation >= 2 && random() < 0.5 ? 1 : 0);
+    const customers = CUSTOMERS.filter((c) => c.reputation <= this.reputation);
+    for (let i = 0; i < Math.min(wanted, MAX_OPEN - open); i++) {
+      const customer = pick(random, customers);
+      // Wer oft abgelehnt wird, fragt seltener an
+      const refused = this.orders.filter((o) => o.customerId === customer.id && (o.status === 'abgelehnt' || o.status === 'verfallen')).length;
+      const done = this.orders.filter((o) => o.customerId === customer.id && o.status === 'fertig').length;
+      if (refused > done + 3 && random() < 0.6) continue;
+      const [lo, hi] = customer.levels;
+      const level = lo + Math.floor(random() * (hi - lo + 1));
+      const partId = random() < 0.5 ? pick(random, customer.parts) : generatedPartId(level, Math.floor(random() * 1e6));
+      const [qLo, qHi] = customer.quantity;
+      this.addInquiry(day, customer, partId, qLo + Math.floor(random() * (qHi - qLo + 1)), random);
+    }
+  }
+
+  private addInquiry(day: number, customer: CustomerData, partId: string, quantity: number, random: () => number): Order | null {
+    const part = findPart(partId);
+    if (!part) return null;
+    const price = estimatePrice(part, quantity);
+    const dueDay = day + 2 + Math.floor(random() * 2) + Math.floor(quantity / 3) + (part.setup2StockOutline ? 1 : 0);
+    const id = this.nextOrder++;
+    const rush = random() < 0.35 && dueDay - day >= 3 ? { day: dueDay - 2, bonus: 0.3 } : null;
+    const order: Order = {
+      id, number: `A-${1000 + id}`, customerId: customer.id, partId, quantity, price, createdDay: day, dueDay, validUntil: day + 1, rush,
+      status: 'anfrage', finishedDay: null, supply: null, machineId: null, begun: false, parts: [], half: [], scrap: 0,
+    };
+    this.orders.push(order);
+    const pieces = quantity === 1 ? 'ein Stück' : `${quantity} Stück`;
+    this.addMail(
+      day,
+      customer.name,
+      `Anfrage ${part.name}, Zeichnung ${part.drawingNumber}, ${quantity} Stk.`,
+      `${pick(random, customer.greetings)}\n\nBitte um Fertigung von ${pieces} ${part.name} laut Zeichnung ${part.drawingNumber}, Werkstoff ${findMaterial(part.material)?.name ?? part.material}, Lieferung bis Tag ${dueDay}. Die Zeichnung hängt an.\n\nMit freundlichen Grüßen\n${customer.contact}\n${customer.name} · ${customer.email}`,
+      id,
+    );
+    return order;
+  }
+
+  addMail(day: number, from: string, subject: string, text: string, orderId: number | null): void {
+    this.mails.push({ id: this.nextMail++, day, from, subject, text, orderId, read: false });
+    if (this.mails.length > 80) this.mails.splice(0, this.mails.length - 80);
+  }
+
+  accept(id: number): boolean {
+    const order = this.find(id);
+    if (order?.status !== 'anfrage') return false;
+    order.status = 'angenommen';
+    return true;
+  }
+
+  reject(id: number): boolean {
+    const order = this.find(id);
+    if (order?.status !== 'anfrage') return false;
+    order.status = 'abgelehnt';
+    return true;
+  }
+
+  /** Kurzer Stand für Quest und ERP */
+  statusText(order: Order): string {
+    switch (order.status) {
+      case 'anfrage':
+        return 'offen';
+      case 'angenommen':
+        return order.supply ? 'Arbeitsplatz offen' : order.parts.length > 0 ? 'unterbrochen, Material offen' : 'Material offen';
+      case 'maschine':
+        return findMachine(order.machineId)?.shortName ?? 'Maschine';
+      case 'fertig':
+        return 'versandbereit';
+      case 'abgelehnt':
+        return 'abgesagt';
+      default:
+        return 'abgelaufen';
+    }
+  }
+}

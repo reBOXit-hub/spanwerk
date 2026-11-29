@@ -304,6 +304,8 @@ export function simulateProgram(program: Program, options: SimulationOptions): S
       ? roughnessRa({ feed: move.feed, tool: cutter, material, toolOverhang: overhangFactor(cutter), vc: surfaceSpeed(move, (d) => effectiveRpm(move, d, h.S1, machine)) })
       : null;
     const hit = stock.sweep(move.from, move.to, shape, true, ra);
+    // beim Planen bleibt der Butzen vom Abstechen nicht in der Luft hängen
+    if (hit.removedArea > 1e-6 && program.steps[move.stepIndex]?.kind === 'abspanen') stock.dropLoose();
     if (stats && ra !== null && hit.removedArea > 1e-6) stats.ra = Math.max(stats.ra ?? 0, ra);
     const t = feedMoveTime(move, h.S1, machine);
     moveTimes.push(t);

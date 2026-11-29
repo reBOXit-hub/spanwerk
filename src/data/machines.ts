@@ -4,6 +4,8 @@
 export interface MachineData {
   id: string;
   name: string;
+  /** Kurzname für Aufträge und Tafeln */
+  shortName: string;
   /** größter Drehdurchmesser in mm */
   maxDiameter: number;
   /** größter Durchmesser, den das Futter spannt, in mm */
@@ -26,6 +28,7 @@ export interface MachineData {
 export const BAUER_DL180: MachineData = {
   id: 'BAUER_DL180',
   name: 'Bauer DL 180 (Bj. 1994)',
+  shortName: 'Bauer DL 180',
   maxDiameter: 180,
   maxClampDiameter: 160,
   spindleBore: 45,
@@ -44,3 +47,7 @@ export const JAWS = { length: 12, height: 4 } as const;
 export const JAW_DEPTH = JAWS.length;
 
 export const MACHINES: readonly MachineData[] = [BAUER_DL180];
+
+export function findMachine(id: string | null): MachineData | undefined {
+  return MACHINES.find((m) => m.id === id);
+}

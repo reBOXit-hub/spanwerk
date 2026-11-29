@@ -7,6 +7,7 @@ import {
   type EdgeTreatment,
   type Issue,
   type Program,
+  type ProgramHeader,
   type ProgramStep,
 } from '../cnc/program';
 import type { SimulationResult } from '../cnc/simulator';
@@ -15,8 +16,8 @@ import { EXAMPLE_MATERIAL_ID } from '../data/examplePrograms';
 import { findPart, type PartDefinition } from '../data/parts';
 import { measurePart } from '../cnc/measurement';
 import { measureSurfaces, surfacesForSetup } from '../cnc/surface';
-import { dimensionsForSetup, extractPart, turnAround } from '../cnc/workpiece';
-import { BAUER_DL180 } from '../data/machines';
+import { dimensionsForSetup, partedPart, turnAround } from '../cnc/workpiece';
+import { BAUER_DL180, JAW_DEPTH } from '../data/machines';
 import { findMaterial } from '../data/materials';
 import { ABSPANEN_HELP, HEADER_HELP } from '../data/texts';
 import type { ToolCatalog, ToolKind } from '../data/tools';
@@ -38,6 +39,10 @@ import { OffsetWindow, ToolPicker, type WindowHost } from './toolWindows';
 import type { MachineMode, MachineSession } from '../cnc/machineSession';
 import { formatMoney } from '../core/economy';
 import type { Game } from '../core/game';
+import { SETUP2_ALLOWANCE } from '../cnc/partBuilder';
+import { partLength, partMaxDiameter, usualDiameter, type Order } from '../core/orders';
+import { suggestNext, summarizeLot } from '../cnc/inspection';
+import type { StockProfile } from '../cnc/stock';
 import { plateType } from '../core/toolStore';
 import type { MachineRenderer } from '../scenes/machineRenderer';
 import { MACHINE_CSS } from './machineStyles';
@@ -56,7 +61,8 @@ export interface PreviewRequest {
   program: Program;
   materialId: string;
   partId: string;
-  setup: 1 | 2;
+  /** Halbteil aus der 1. Spannung statt des Rohteils im Kopf */
+  initialStock: StockProfile | undefined;
   tutorial: boolean;
   /** hervorgehobener Schritt (Index) oder Programmkopf */
   focusStep: FocusTarget;
@@ -73,7 +79,7 @@ export type SimCommand = 'toggle' | 'slower' | 'faster' | 'finish' | 'restart' |
 export interface TestbenchEvents {
   /** Vorschau zeichnen; liefert das Simulationsergebnis für Meldungen zurück */
   preview(request: PreviewRequest): SimulationResult;
-  startSimulation(program: Program, materialId: string, partId: string, setup: 1 | 2): void;
+  startSimulation(program: Program, materialId: string, partId: string, initialStock: StockProfile | undefined): void;
   simCommand(command: SimCommand): void;
   leaveSimulation(): void;
   /** Maschinenansicht betreten (true) oder verlassen (false) */
@@ -152,6 +158,7 @@ const HEADER_FIELDS: readonly FieldSpec[] = [
     options: [
       { value: 'zylinder', label: 'Zylinder' },
       { value: 'rohr', label: 'Rohr' },
+      { value: 'halbteil', label: 'Halbteil' },
     ],
   },
   { key: 'XA', label: 'XA', title: 'Außen-Ø', kind: 'number', unit: 'mm Ø' },
@@ -305,8 +312,6 @@ export class TestbenchUI {
   private program: Program;
   private materialId: string;
   private partId: string;
-  private setup: 1 | 2;
-  private setups: 1 | 2;
   private tutorial: boolean;
   private activeProgramId: string;
   private managerPrograms: ManagedProgram[];
@@ -343,8 +348,6 @@ export class TestbenchUI {
     this.program = initial.program;
     this.materialId = findMaterial(initial.materialId) ? initial.materialId : EXAMPLE_MATERIAL_ID;
     this.partId = initial.partId;
-    this.setup = initial.setup === 2 ? 2 : 1;
-    this.setups = initial.setups === 2 || this.setup === 2 ? 2 : 1;
     this.tutorial = initial.tutorial ?? true;
     this.activeProgramId = initial.activeProgramId;
     this.managerPrograms = initial.managerPrograms;
@@ -587,14 +590,16 @@ export class TestbenchUI {
     if (!this.lastPreview?.valid) {
       measurements.append(el('div', 'dt-issue fehler', 'Programm zuerst fehlerfrei simulieren.'));
     } else {
-      // Seite 2 liegt umgedreht in der Maschine; verglichen wird in der Lage der Zeichnung
-      const raw = extractPart(this.lastPreview.stock)?.stock ?? this.lastPreview.stock;
-      const stock = this.setup === 2 ? turnAround(raw) : raw;
-      const shown = { ...part, dimensions: dimensionsForSetup(part, this.setup, this.setups) };
+      // In der 2. Spannung liegt das Teil umgedreht in der Maschine; verglichen wird in der Lage der Zeichnung
+      const raw = partedPart(this.lastPreview.stock)?.stock ?? this.lastPreview.stock;
+      const second = this.program.header.blank === 'halbteil';
+      const stock = second ? turnAround(raw) : raw;
+      const setups = second || suggestNext(part, stock).finished ? 1 : 2;
+      const shown = { ...part, dimensions: dimensionsForSetup(part, 1, setups) };
       const results = measurePart(shown, stock);
-      for (const s of measureSurfaces(surfacesForSetup(part, this.setup, this.setups), stock)) {
+      for (const s of measureSurfaces(surfacesForSetup(part, 1, setups), stock)) {
         const row = el('div', 'dt-measurement-row');
-        row.append(el('span', undefined, s.surface.label), el('span', undefined, `Ra ${s.ra === null ? '—' : num(s.ra, 1)} · höchstens ${num(s.surface.ra, 1)} µm`), el('b', s.ok ? 'dt-measure-passend' : 'dt-measure-uebermass', s.ok ? 'OK' : 'zu rau'));
+        row.append(el('span', undefined, s.surface.label), el('span', undefined, `Ra ${s.ra === null ? '—' : num(s.ra, 1)} · höchstens ${num(s.surface.ra, 1)} µm`), el('b', s.ok ? 'dt-measure-passend' : 'dt-measure-uebermass', s.ok ? 'OK' : s.nub ? 'Butzen' : 'zu rau'));
         surfaceRows.push(row);
       }
       for (const result of results) {
@@ -667,7 +672,7 @@ export class TestbenchUI {
     this.status.replaceChildren(
       el('b', undefined, 'DIALOG-T'),
       document.createTextNode(
-        `  │  ${area}  │  ${this.program.name}  │  ${part?.name ?? 'Freies Programm'} · ${this.setups === 1 ? 'eine Aufspannung' : `Seite ${this.setup} von 2`}  │  ${material?.name ?? '?'}`,
+        `  │  ${area}  │  ${this.program.name}  │  ${part?.name ?? 'Freies Programm'}${this.program.header.blank === 'halbteil' ? ' · Halbteil' : ''}  │  ${material?.name ?? '?'}${this.game.attachedOrder && this.mode === 'machine' ? `  │  ${this.game.attachedOrder.number}: ${this.game.attachedOrder.parts.length}/${this.game.attachedOrder.quantity}` : ''}`,
       ),
     );
     const leave = el('button', 'dt-leave', '◂ Werkstatt');
@@ -685,8 +690,48 @@ export class TestbenchUI {
     this.renderMachineKeys();
   }
 
+  /** Das letzte Teil ist angenommen: Auftrag fertig */
+  private showCompleted(order: Order): void {
+    const part = findPart(order.partId);
+    const onTime = this.game.clock.day <= order.dueDay;
+    const unchecked = summarizeLot(this.session.parts).unchecked;
+    const box = el('div', 'mc-dialog mc-clamp mc-done');
+    const row = (label: string, value: string, cls = '') => {
+      const line = el('div', 'mc-line');
+      line.append(el('span', undefined, label), el('b', cls, value));
+      return line;
+    };
+    const buttons = el('div', 'mc-buttons');
+    const button = (label: string, action: () => void) => {
+      const b = el('button', 'mc-button', label);
+      b.type = 'button';
+      b.addEventListener('click', () => {
+        box.remove();
+        action();
+      });
+      return b;
+    };
+    buttons.append(button('Zur Werkstatt', () => this.toWorkshop()), button('An der Maschine bleiben', () => {}));
+    box.append(
+      el('div', 'mc-dialog-title', `Auftrag ${order.number} ist fertig!`),
+      row('Teil', `${order.quantity} × ${part?.name ?? ''}`),
+      row('Fertige Teile', `${order.parts.length} von ${order.quantity}`, 'mc-ok'),
+      row('Liefertermin', onTime ? `Tag ${order.dueDay}, du bist pünktlich` : `war Tag ${order.dueDay}, du bist zu spät`, onTime ? 'mc-ok' : 'mc-bad'),
+      row('Nicht ganz geprüft', unchecked === 0 ? 'keins' : `${unchecked} Teile`, unchecked === 0 ? 'mc-ok' : 'mc-bad'),
+      row('Ausschuss', String(order.scrap)),
+      el('div', 'mc-dim', 'Das Restmaterial liegt wieder im Lager, die Maschine ist frei. Verschickt wird am Versandtisch.'),
+      buttons,
+    );
+    this.root.insertBefore(box, this.softkeyBar);
+  }
+
   /** Uhr und Konto in der Statuszeile nachführen */
   updateClock(): void {
+    const done = this.game.justCompleted;
+    if (done) {
+      this.game.justCompleted = null;
+      this.showCompleted(done);
+    }
     const { clock, economy } = this.game;
     const key = `Tag ${clock.day} · ${clock.text} · ${formatMoney(economy.balance)}`;
     if (key === this.clockKey) return;
@@ -816,6 +861,13 @@ export class TestbenchUI {
       this.closeResultWindow();
       this.events.leaveSimulation();
     }
+    const pending = this.session.inspection;
+    if (pending && pending.partId !== this.partId) {
+      // Sonst ginge das Teil auf dem Messplatz verloren
+      this.planNote = `Auf dem Messplatz liegt noch ein Teil (${findPart(pending.partId)?.name ?? '?'}). Öffne ein Programm dazu und entscheide zuerst darüber.`;
+      if (this.mode === 'plan') this.renderPlan();
+      return;
+    }
     this.offsetWindow?.element.remove();
     this.offsetWindow = null;
     this.offsetFromMachine = false;
@@ -827,13 +879,12 @@ export class TestbenchUI {
     this.events.machineView(true);
     this.setViewLabels([]);
     this.session.setTables(this.machineSetup.toolTable, this.machineSetup.workOffsets);
+    this.game.prepareJob(this.partId);
     this.session.loadJob({
       id: this.activeProgramId,
       program: this.program,
       materialId: this.materialId,
       part: findPart(this.partId),
-      setup: this.setup,
-      setups: this.setups,
     });
     this.machineUi.show(mode);
     this.machineUi.refreshAll();
@@ -862,8 +913,6 @@ export class TestbenchUI {
         program: this.program,
         materialId: this.materialId,
         partId: this.partId,
-        setup: this.setup,
-        setups: this.setups,
         tutorial: this.tutorial,
         folder: this.managerPrograms[current]!.folder,
       };
@@ -872,8 +921,6 @@ export class TestbenchUI {
       program: this.program,
       materialId: this.materialId,
       partId: this.partId,
-      setup: this.setup,
-      setups: this.setups,
       tutorial: this.tutorial,
       activeProgramId: this.activeProgramId,
       managerPrograms: this.managerPrograms,
@@ -898,7 +945,7 @@ export class TestbenchUI {
       program: this.program,
       materialId: this.materialId,
       partId: this.partId,
-      setup: this.setup,
+      initialStock: this.initialStock(this.program),
       tutorial: this.tutorial,
       focusStep: this.focusTargetOfSelection(),
       focusField: null,
@@ -929,7 +976,7 @@ export class TestbenchUI {
     };
 
     const h = this.program.header;
-    const blankText = h.blank === 'rohr' ? `Rohr Ø${num(h.XA)}/Ø${num(h.XI)}` : `Zylinder Ø${num(h.XA)}`;
+    const blankText = h.blank === 'halbteil' ? `Halbteil Ø${num(h.XA)}` : h.blank === 'rohr' ? `Rohr Ø${num(h.XA)}/Ø${num(h.XI)}` : `Zylinder Ø${num(h.XA)}`;
     addRow(-1, 'P', 'Programmkopf', `${h.workOffset} · ${blankText} · ZA ${num(h.ZA)} · ZI ${num(h.ZI)} · ZB ${num(h.ZB)}`,
       result.issues.filter((i) => i.step === 'kopf'));
     this.program.steps.forEach((step, i) => {
@@ -1200,6 +1247,9 @@ export class TestbenchUI {
       {
         setSoftkeys: (keys, vertical) => this.setSoftkeys(keys, vertical),
         activeId: () => this.activeProgramId,
+        drawings: this.game.drawings,
+        directory: () => this.game.drawings.directory(this.game.orders.orders),
+        blankFor: (partId) => this.blankFor(partId, 1),
         close: () => this.closeProgramManager(),
         open: (file) => this.activateManagedProgram(file),
         changed: (library) => {
@@ -1208,8 +1258,8 @@ export class TestbenchUI {
           const active = this.managerPrograms.find((file) => file.id === this.activeProgramId);
           if (active) {
             this.program.name = active.program.name;
-            this.setup = active.setup;
-            this.setups = active.setups;
+            this.partId = active.partId;
+            this.materialId = active.materialId;
           }
           this.changed();
           this.renderStatus();
@@ -1218,6 +1268,36 @@ export class TestbenchUI {
       { programs: this.managerPrograms, folders: this.folders },
     );
     this.root.insertBefore(this.manager.element, this.softkeyBar);
+  }
+
+  /** Startwerte für den Programmkopf: Rohteil aus dem zugewiesenen Material, sonst das übliche */
+  private blankFor(partId: string, side: 1 | 2): Partial<ProgramHeader> {
+    const part = findPart(partId);
+    if (!part) return {};
+    const order = this.game.orders.active.find((o) => o.partId === partId && o.supply);
+    if (side === 2) {
+      // umgedreht gespannt: am vorderen Absatz von Seite 1, Null an der fertigen Planfläche
+      const first = part.dimensions.find((d) => d.id === 'l1');
+      const grip = Math.min(JAW_DEPTH, first && (first.zFrom ?? 0) > -0.01 ? first.nominal : JAW_DEPTH);
+      const length = partLength(part);
+      const XA2 = partMaxDiameter(part);
+      return { workOffset: 'G55', XA: XA2, ZA: SETUP2_ALLOWANCE, ZB: -(length - grip), ZI: -length, XRA: XA2 + 6, XT: Math.max(100, XA2 + 60) };
+    }
+    const XA = order?.supply?.diameter ?? Math.max(usualDiameter(part), Math.ceil(partMaxDiameter(part)));
+    const ZB = -(Math.ceil(partLength(part)) + 8);
+    return { workOffset: 'G54', XA, ZA: 1, ZB, ZI: ZB - (XA > BAUER_DL180.spindleBore ? JAW_DEPTH : 20), XRA: XA + 6, XT: Math.max(100, XA + 60) };
+  }
+
+  /** Rohteil eines Programms: das Halbteil aus der 1. Spannung oder (undefined) wie im Kopf */
+  private initialStock(program: Program): StockProfile | undefined {
+    const part = findPart(this.partId);
+    return program.header.blank === 'halbteil' && part ? this.session.halfBlank(part) : undefined;
+  }
+
+  /** Anderes Rohteil im Programmkopf gewählt: passende Maße vorschlagen */
+  private fillBlank(blank: string): void {
+    const values = this.blankFor(this.partId, blank === 'halbteil' ? 2 : 1);
+    for (const [key, value] of Object.entries(values)) this.draft[key] = typeof value === 'number' ? num(value) : String(value);
   }
 
   private dropManager(): void {
@@ -1230,8 +1310,6 @@ export class TestbenchUI {
     this.program = structuredClone(file.program);
     this.materialId = file.materialId;
     this.partId = file.partId;
-    this.setup = file.setup;
-    this.setups = file.setups;
     this.tutorial = file.tutorial;
     this.selected = -1;
     this.markAnchor = null;
@@ -1386,10 +1464,12 @@ export class TestbenchUI {
         }
         select.value = this.draft[f.key] ?? '';
         select.addEventListener('change', () => {
+          const before = this.draft[f.key];
           this.draft[f.key] = select.value;
           if (f.key === 'operation') {
             this.draft.B = select.value === 'einstechen' ? '3' : '0';
           }
+          if (f.key === 'blank' && (before === 'halbteil' || select.value === 'halbteil')) this.fillBlank(select.value);
           // Auswahl kann andere Felder (de)aktivieren oder Beschriftungen ändern
           this.renderMask(f.key);
         });
@@ -1503,7 +1583,7 @@ export class TestbenchUI {
       program,
       materialId: this.materialId,
       partId: this.partId,
-      setup: this.setup,
+      initialStock: this.initialStock(program),
       tutorial: this.tutorial,
       focusStep: this.maskTarget(),
       focusField: this.focusField,
@@ -1576,7 +1656,7 @@ export class TestbenchUI {
   // ------------------------------------------------------------ Simulation
 
   private startSimulation(): void {
-    this.events.startSimulation(this.program, this.materialId, this.partId, this.setup);
+    this.events.startSimulation(this.program, this.materialId, this.partId, this.initialStock(this.program));
   }
 
   /** Wird von der Szene aufgerufen, wenn die Simulation beginnt. */
@@ -1685,7 +1765,7 @@ export class TestbenchUI {
     };
     const tiles = el('div', 'dt-tiles');
     tiles.append(
-      tile('Gesamtzeit', formatTime(result.totalTime), crash ? 'bis zum Crash' : 'je Teil (Seite 1)'),
+      tile('Gesamtzeit', formatTime(result.totalTime), crash ? 'bis zum Crash' : 'je Teil'),
       tile('Hauptzeit', `${num(cutting * 60, 1)} s`, 'Vorschub (Span)', result.totalTime > 0 ? cutting / result.totalTime : 0),
       tile('Nebenzeit', `${num(idle * 60, 1)} s`, 'Eilgang + Werkzeugwechsel', result.totalTime > 0 ? idle / result.totalTime : 0),
       tile('Pc max', `${num(maxPower, 2)} kW`, `von ${num(BAUER_DL180.powerKw, 1)} kW Spindelleistung`, powerShare, maxPower > BAUER_DL180.powerKw),

@@ -1,5 +1,5 @@
 import { formatDecimal } from '../core/decimal';
-import { BAUER_DL180, type MachineData } from '../data/machines';
+import { BAUER_DL180, JAW_DEPTH, type MachineData } from '../data/machines';
 import { TOOL_CATALOG, type ToolCatalog } from '../data/tools';
 
 /**
@@ -246,6 +246,10 @@ export function validateProgram(
     head('hinweis', 'S1', `Die ${machine.name} schafft höchstens ${machine.maxRpm} 1/min. Mehr Drehzahl gibt es nicht.`);
   }
   if (h.XA > machine.maxDiameter) head('fehler', 'XA', `Das Rohteil ist zu groß für die Maschine (max. Ø ${machine.maxDiameter}).`);
+  else if (h.XA > machine.maxClampDiameter) head('fehler', 'XA', `Das Futter spannt höchstens Ø ${machine.maxClampDiameter}.`);
+  else if (h.XA > machine.spindleBore && h.ZB - h.ZI > JAW_DEPTH + 1e-6) {
+    head('warnung', 'ZI', `Ø ${fmt(h.XA)} passt nicht durch den Spindeldurchlass (Ø ${machine.spindleBore}). Im Futter ist nur ${JAW_DEPTH} mm Platz: ZI höchstens ${fmt(h.ZB - JAW_DEPTH)}.`);
+  }
   if (h.ZA - h.ZI > machine.maxLength) head('fehler', 'ZI', `Das Rohteil ist zu lang für die Maschine (max. ${machine.maxLength} mm).`);
 
   program.steps.forEach((step, index) => {

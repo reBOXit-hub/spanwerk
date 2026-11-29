@@ -37,7 +37,7 @@ export class InspectionBench {
   private readonly scale: number;
   private readonly left: number;
   private readonly axisY = 96;
-  private note = 'Klicke auf das Teil: Zylinder = Durchmesser, Stirnseite = Länge, Kante = Fase.';
+  private note = 'Klick aufs Teil: Zylinder = Ø, Stirn und Schulter = Länge, Kante = Fase';
 
   constructor(
     private readonly inspection: PartInspection,
@@ -159,8 +159,13 @@ export class InspectionBench {
       const back = stock.materialBack() ?? 0;
       const applied = row !== null && reading !== null;
       const y = 168;
-      const xl = applied ? this.x(back) : 60;
-      const xr = applied ? this.x(0) : 60 + 26;
+      const zRight = row?.dimension.zFrom ?? 0;
+      const zLeft = row?.dimension.zTo ?? back;
+      // über alles: an den Stirnseiten; Absatz: an der Schulter
+      const right = applied && zRight < -0.01 ? zRight : 0;
+      const left = applied && reading !== null && zLeft > back + 1 ? right - reading : back;
+      const xl = applied ? this.x(left) : 60;
+      const xr = applied ? this.x(right) : 60 + 26;
       const top = applied ? this.axisY + 2 : y - 34;
       // waagerecht unter dem Teil, Schnäbel greifen von unten an die Stirnseiten
       part(xl - 14, y, Math.max(150, xr - xl + 90), 10);
@@ -185,7 +190,7 @@ export class InspectionBench {
       display(Math.min(WIDTH - 220, railX + 4), Math.min(HEIGHT - 44, yb + 14));
       return;
     }
-    // Fase: Breite an der Kante
+    // Fase oder Einstich: Breite von oben
     const x = this.x(z);
     const width = reading * this.scale;
     const y = this.y(this.inspection.stock.maxRadius());

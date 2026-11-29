@@ -5,7 +5,7 @@ import type { Game } from '../core/game';
 import type { StockItem } from '../core/materialStore';
 import { plateType, productPlate, type PlateType } from '../core/toolStore';
 import { findMaterial } from '../data/materials';
-import { BLANK_LENGTH, RACK_CAPACITY } from '../data/prices';
+import { RACK_CAPACITY, RACK_LENGTH } from '../data/prices';
 import { TOOL_PRODUCTS } from '../data/toolShop';
 import { el } from './dom';
 import { toolIcon } from './toolIcons';
@@ -68,7 +68,7 @@ export function selectInput(options: readonly (readonly [string, string])[], val
 
 const mm = (v: number) => `${formatDecimal(v, 1)} mm`;
 
-/** Säge-Formular zu einer Stange */
+/** Säge-Formular zu einem Stück */
 function sawForm(game: Game, item: StockItem, done: (message: string, ok: boolean) => void): HTMLElement {
   const box = el('div', 'pc-card');
   let length = '45';
@@ -76,7 +76,7 @@ function sawForm(game: Game, item: StockItem, done: (message: string, ok: boolea
   const info = el('div', 'pc-dim');
   const update = () => {
     const l = parseDecimal(length);
-    info.textContent = l === null ? '' : `Aus ${mm(item.length)} gehen höchstens ${game.materials.piecesPerBar(item.length, l)} Stück (2 mm Verlust und 2 min je Schnitt).`;
+    info.textContent = l === null ? '' : `Aus ${mm(item.length)} gehen höchstens ${game.materials.piecesFrom(item.length, l)} Stück (2 mm Verlust und 2 min je Schnitt).`;
   };
   const row = el('div', 'pc-row');
   row.append(
@@ -88,7 +88,7 @@ function sawForm(game: Game, item: StockItem, done: (message: string, ok: boolea
     }, 'go'),
     uiButton('Abbrechen', () => done('', true)),
   );
-  box.append(el('b', undefined, `Scheiben sägen: ${findMaterial(item.materialId)?.name} Ø ${item.diameter} (${BLANK_LENGTH.min}–${BLANK_LENGTH.max} mm)`), row, info);
+  box.append(el('b', undefined, `Sägen: ${findMaterial(item.materialId)?.name} Ø ${item.diameter} × ${mm(item.length)}`), row, info);
   update();
   return box;
 }
@@ -109,12 +109,12 @@ export function materialView(game: Game, options: { buy?: (materialId: string, d
     const rows = items.map((i) => {
       const m = findMaterial(i.materialId);
       const actions = el('span', 'pc-row');
-      if (i.form === 'stange') actions.append(uiButton('Sägen', () => { sawing = i.id; note = ''; draw(); }));
+      actions.append(uiButton('Sägen', () => { sawing = i.id; note = ''; draw(); }));
       if (options.buy) actions.append(uiButton('Nachkaufen', () => options.buy!(i.materialId, i.diameter)));
-      return [m?.name ?? i.materialId, m?.group ?? '', `Ø ${i.diameter}`, i.form === 'stange' ? 'Stange' : 'Scheibe', mm(i.length), `${i.count} Stück`, actions];
+      return [m?.name ?? i.materialId, m?.group ?? '', `Ø ${i.diameter}`, mm(i.length), `${i.count} Stück`, actions];
     });
-    const nodes: Node[] = [table(['Werkstoff', 'Gruppe', 'Ø', 'Form', 'Länge', 'Bestand', ''], rows, search ? 'Nichts davon auf Lager.' : 'Das Lager ist leer.')];
-    const item = game.materials.items.find((i) => i.id === sawing && i.form === 'stange');
+    const nodes: Node[] = [table(['Werkstoff', 'Gruppe', 'Ø', 'Länge', 'Bestand', ''], rows, search ? 'Nichts davon auf Lager.' : 'Das Lager ist leer.')];
+    const item = game.materials.items.find((i) => i.id === sawing);
     if (item) {
       nodes.unshift(sawForm(game, item, (message, ok) => {
         note = message;
@@ -127,15 +127,15 @@ export function materialView(game: Game, options: { buy?: (materialId: string, d
     if (note) nodes.unshift(el('div', good ? 'pc-good' : 'pc-bad', note));
     const open = game.materials.deliveries;
     if (open.length > 0) {
-      nodes.push(el('div', 'pc-sub', 'Unterwegs'), table(['Werkstoff', 'Ø', 'Form', 'Länge', 'Menge', 'Lieferung'],
-        open.map((d) => [findMaterial(d.materialId)?.name ?? d.materialId, `Ø ${d.diameter}`, d.form === 'stange' ? 'Stange' : 'Scheibe', mm(d.length), `${d.count} Stück`, `Tag ${d.day}, 6 Uhr`]), ''));
+      nodes.push(el('div', 'pc-sub', 'Unterwegs'), table(['Werkstoff', 'Ø', 'Länge', 'Menge', 'Lieferung'],
+        open.map((d) => [findMaterial(d.materialId)?.name ?? d.materialId, `Ø ${d.diameter}`, mm(d.length), `${d.count} Stück`, `Tag ${d.day}, 6 Uhr`]), ''));
     }
     list.replaceChildren(...nodes);
   };
   const bar = el('div', 'pc-row');
   const input = textInput('', (v) => { search = v; draw(); }, 140);
   input.placeholder = 'z. B. C45 30';
-  bar.append(field('Suchen', input), el('span', 'pc-dim', `Regal: ${game.materials.barCount} von ${RACK_CAPACITY} Stangen`));
+  bar.append(field('Suchen', input), el('span', 'pc-dim', `Regal: ${game.materials.rackCount} von ${RACK_CAPACITY} Plätzen (ab ${RACK_LENGTH} mm)`));
   root.append(bar, list);
   draw();
   return root;

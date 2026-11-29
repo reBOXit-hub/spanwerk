@@ -9,7 +9,10 @@ import { hash01 } from './toolTruth';
  * der Spannbacken, das Werkstück ragt nach rechts (+z) heraus.
  */
 
-/** stange = am Anschlag (Nullpunkt automatisch), gesaegt/halbfertig = von Hand ankratzen */
+/**
+ * stange = durch das Spindelrohr am Anschlag (Nullpunkt automatisch),
+ * gesaegt/halbfertig = Stück im Futter, von Hand ankratzen
+ */
 export type BlankKind = 'stange' | 'gesaegt' | 'halbfertig';
 
 export interface Clamp {
@@ -33,8 +36,8 @@ export interface Clamp {
 }
 
 export const BLANK_LABEL: Readonly<Record<BlankKind, string>> = {
-  stange: 'Stange',
-  gesaegt: 'gesägtes Stück',
+  stange: 'durch das Spindelrohr',
+  gesaegt: 'kurzes Stück im Futter',
   halbfertig: 'halbfertiges Teil (Seite 2)',
 };
 
@@ -120,6 +123,7 @@ export function extractPart(stock: StockProfile): MadePart | null {
   let separated = false;
   for (let i = back - 1; i >= 0 && !separated; i--) separated = stock.intervalsAt(i).length > 0;
   const part = stock.section(back, front);
+  if (!separated) part.markSawnBack();
   return { stock: part.shifted(-part.zEnd), separated };
 }
 

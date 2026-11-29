@@ -13,6 +13,8 @@ import {
 } from '../cnc/programLibrary';
 import { BAUER_DL180 } from '../data/machines';
 import { findMaterial, MATERIALS } from '../data/materials';
+import { generatedPartId } from '../cnc/partGenerator';
+import { ORDER_PARTS } from '../data/orderParts';
 import { findPart, TUTORIAL_PARTS } from '../data/parts';
 import { el, EMPTY, NO_KEYS, type Softkey } from './dom';
 import type { ManagedProgram } from './testbenchStorage';
@@ -279,7 +281,7 @@ export class ProgramManager {
     row.type = 'button';
     const part = findPart(file.partId);
     const steps = file.program.steps.length;
-    row.append(el('span', 'dt-manager-info', `${part ? part.name : 'frei'} · ${findMaterial(file.materialId)?.name ?? '?'} · ${steps} ${steps === 1 ? 'Schritt' : 'Schritte'}`));
+    row.append(el('span', 'dt-manager-info', `${part ? `${part.drawingNumber} ${part.name}` : 'frei'} · ${findMaterial(file.materialId)?.name ?? '?'} · ${steps} ${steps === 1 ? 'Schritt' : 'Schritte'}`));
     row.classList.toggle('dt-selected', file.id === this.selectedId);
     row.classList.toggle('dt-cut', this.clipboard?.action === 'cut' && this.clipboard.file.id === file.id);
     // Das Neuzeichnen verschluckt den Doppelklick des Browsers, darum selbst erkennen
@@ -335,8 +337,14 @@ export class ProgramManager {
       const part = findPart(form.partId);
       grid.append(
         label('Zeichnung'),
-        select([['', 'keine (freies Programm)'], ...TUTORIAL_PARTS.filter((p) => p.dimensions.length > 0).map((p) => [p.id, `${p.name} ${p.drawingNumber}`] as const)], form.partId, (v) => {
-          form.partId = v;
+        select([
+          ['', 'keine (freies Programm)'],
+          ...[...TUTORIAL_PARTS.filter((p) => p.dimensions.length > 0), ...ORDER_PARTS].map((p) => [p.id, `${p.drawingNumber} ${p.name}`] as const),
+          ...[1, 2, 3, 4, 5].map((level) => [`neu:${level}`, `Übungsteil Stufe ${level} (Zufall)`] as const),
+          ...(form.partId.startsWith('gen:') && part ? [[form.partId, `${part.drawingNumber} ${part.name}`] as const] : []),
+        ], form.partId, (v) => {
+          // ein Zufallsteil bekommt gleich seine feste Kennung
+          form.partId = v.startsWith('neu:') ? generatedPartId(Number(v.slice(4)), Math.floor(Math.random() * 1e6)) : v;
         }),
         el('span', 'dt-unit', ''),
         label('Werkstoff'),

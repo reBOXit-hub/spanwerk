@@ -5,6 +5,7 @@ import { TOOL_CATALOG, type ToolCatalog, type ToolData } from '../data/tools';
 import { cuttingPower, cuttingSpeed, spindleSpeed, theoreticalRoughness } from './formulas';
 import { hasErrors, validateProgram, type Issue, type Program } from './program';
 import { StockProfile } from './stock';
+import { roughnessRa, surfaceSpeed } from './surface';
 import { generateToolpath, type Move, type PathPoint, type Toolpath } from './toolpath';
 import { buildToolShape, circleShape, cuttingCapacity, type ToolShape } from './toolShape';
 
@@ -42,6 +43,8 @@ export interface StepStats {
   maxAp: number;
   /** theoretische Rautiefe Rt in µm (nur beim Schlichten) */
   roughness: number | null;
+  /** erwarteter Mittenrauwert Ra in µm mit scharfer Schneide */
+  ra: number | null;
   /** abgetragene Fläche im Z-R-Schnitt, mm² (0 = nichts zerspant) */
   removedArea: number;
 }
@@ -178,6 +181,7 @@ export function simulateProgram(program: Program, options: SimulationOptions): S
       roughness: step.kind === 'abspanen' && step.machining === 'schlichten' && tool
         ? theoreticalRoughness(step.F, tool.noseRadius)
         : null,
+      ra: null,
       removedArea: 0,
     };
   });
@@ -262,7 +266,12 @@ export function simulateProgram(program: Program, options: SimulationOptions): S
     }
 
     stepHadFeed.add(move.stepIndex);
-    const hit = stock.sweep(move.from, move.to, shape, true);
+    const cutter = move.toolId ? tools.get(move.toolId) : undefined;
+    const ra = cutter
+      ? roughnessRa({ feed: move.feed, tool: cutter, material, vc: surfaceSpeed(move, (d) => effectiveRpm(move, d, h.S1, machine)) })
+      : null;
+    const hit = stock.sweep(move.from, move.to, shape, true, ra);
+    if (stats && ra !== null && hit.removedArea > 1e-6) stats.ra = Math.max(stats.ra ?? 0, ra);
     const t = feedMoveTime(move, h.S1, machine);
     moveTimes.push(t);
     if (!stats) {

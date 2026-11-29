@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createFolder, deleteFolder, emptyProgram, movedPath, normalizeFolders, renameFolder } from '../src/cnc/programLibrary';
-import { hasErrors, validateProgram } from '../src/cnc/program';
+import { createDefaultHeader, hasErrors, validateProgram } from '../src/cnc/program';
 import { createDefaultToolTable, createDefaultWorkOffsets, findTool, validateToolEntry } from '../src/cnc/toolTable';
 import { Game } from '../src/core/game';
 import { createStartStock, matchesMaterial, MaterialStore, roundMass, type MaterialQuery } from '../src/core/materialStore';
@@ -13,7 +13,7 @@ import { START_MONEY } from '../src/data/shift';
 import { findProduct, TOOL_PRODUCTS } from '../src/data/toolShop';
 
 const newGame = () => new Game(BAUER_DL180, { toolTable: createDefaultToolTable(8, () => 0.4), workOffsets: createDefaultWorkOffsets() }, null, 7);
-const bar = (more: Partial<MaterialQuery> = {}): MaterialQuery => ({ materialId: 'C45', diameter: 30, form: 'stange', length: 0, count: 1, mode: 'morgen', ...more });
+const bar = (more: Partial<MaterialQuery> = {}): MaterialQuery => ({ materialId: 'C45', diameter: 30, length: 3000, count: 1, mode: 'morgen', ...more });
 
 describe('Materiallager', () => {
   it('rechnet das Gewicht wie im Konzept: Ø 30 Stahl etwa 5,55 kg je Meter', () => {
@@ -31,27 +31,36 @@ describe('Materiallager', () => {
     expect(store.offer(bar({ mode: 'sofort' })).total).toBeCloseTo(normal * 1.4, 1);
     expect(store.offer(bar({ mode: 'grossmenge' })).problem).toContain('50 kg');
     expect(store.offer(bar({ mode: 'grossmenge', count: 4 })).total).toBeCloseTo(normal * 4 * 0.85, 1);
-    expect(store.offer(bar({ count: RACK_CAPACITY + 1 })).problem).toContain('regal');
+    expect(store.offer(bar({ count: RACK_CAPACITY + 1 })).problem).toContain('Regal');
     expect(store.offer(bar({ count: 1.5 })).problem).not.toBeNull();
-    expect(store.offer(bar({ form: 'scheibe', length: Number.NaN })).problem).not.toBeNull();
+    expect(store.offer(bar({ length: Number.NaN })).problem).not.toBeNull();
   });
 
   it('sägt Scheiben mit 2 mm Verlust und legt den Rest zurück', () => {
     const store = new MaterialStore();
-    store.add('C45', 30, 'stange', 1000);
+    store.add('C45', 30, 1000);
     const id = store.items[0]!.id;
-    expect(store.piecesPerBar(1000, 48)).toBe(20);
+    expect(store.piecesFrom(1000, 48)).toBe(20);
     expect(store.saw(id, 48, 21).ok).toBe(false);
     const result = store.saw(id, 48, 5);
     expect(result).toMatchObject({ ok: true, minutes: 10 });
     expect(store.items).toEqual(expect.arrayContaining([
-      expect.objectContaining({ form: 'scheibe', length: 48, count: 5 }),
-      expect.objectContaining({ form: 'stange', length: 750, count: 1 }),
+      expect.objectContaining({ length: 48, count: 5 }),
+      expect.objectContaining({ length: 750, count: 1 }),
     ]));
-    // kurzer Rest ist Schrott
-    const rest = store.items.find((i) => i.form === 'stange')!;
-    expect(store.saw(rest.id, 48, 14).ok).toBe(true);
-    expect(store.barCount).toBe(0);
+    // auch gesägte Stücke lassen sich weiter sägen; ganz kurze Reste sind Schrott
+    const piece = store.items.find((i) => i.length === 48)!;
+    expect(store.saw(piece.id, 48, 1).ok).toBe(false);
+    expect(store.saw(piece.id, 20, 1).ok).toBe(true);
+    expect(store.items).toEqual(expect.arrayContaining([
+      expect.objectContaining({ length: 48, count: 4 }),
+      expect.objectContaining({ length: 20, count: 1 }),
+      expect.objectContaining({ length: 26, count: 1 }),
+    ]));
+    const small = store.items.find((i) => i.length === 26)!;
+    expect(store.saw(small.id, 12, 1).ok).toBe(true);
+    expect(store.items.some((i) => i.length === 12)).toBe(true);
+    expect(store.rackCount).toBe(1);
   });
 
   it('findet Material nach Name, Nummer und Durchmesser', () => {
@@ -74,12 +83,12 @@ describe('Materiallager', () => {
 describe('Einkauf', () => {
   it('liefert bestelltes Material am nächsten Morgen', () => {
     const game = newGame();
-    const before = game.materials.barCount;
+    const before = game.materials.rackCount;
     expect(game.buyMaterial(bar({ count: 2 })).ok).toBe(true);
     expect(game.economy.balance).toBeLessThan(START_MONEY);
-    expect(game.materials.barCount).toBe(before);
+    expect(game.materials.rackCount).toBe(before);
     game.startNextDay();
-    expect(game.materials.barCount).toBe(before + 2);
+    expect(game.materials.rackCount).toBe(before + 2);
     expect(game.arrivals).toHaveLength(1);
   });
 
@@ -125,13 +134,45 @@ describe('Einkauf', () => {
 
   it('sägt auf Zeit und speichert das Lager', () => {
     const game = newGame();
-    const item = game.materials.items.find((i) => i.form === 'stange')!;
+    const item = game.materials.items.find((i) => i.length > 500)!;
     expect(game.sawBlanks(item.id, 45, 3).ok).toBe(true);
     expect(game.clock.text).toBe('06:06');
     game.buyMaterial(bar());
     const save = parseSave(JSON.stringify(createSave(game)))!;
     const loaded = new Game(BAUER_DL180, { toolTable: game.session.toolTable, workOffsets: game.session.workOffsets }, save);
     expect(createSave(loaded)).toEqual(createSave(game));
+  });
+});
+
+describe('Futter und Spindeldurchlass', () => {
+  const job = (XA: number, ZI: number) => ({
+    id: `d${XA}`, materialId: 'C45', part: undefined, setup: 1 as const,
+    program: { name: 'X', header: { ...createDefaultHeader(), XA, ZI, ZB: -30, XRA: XA + 5, XT: XA + 40 }, steps: [] },
+  });
+
+  it('schiebt dünnes Material durchs Spindelrohr, dickes nur bis zur Backenbreite', () => {
+    const s = newGame().session;
+    s.loadJob(job(45, -200));
+    expect(s.clampKinds).toEqual(['stange', 'gesaegt']);
+    expect(s.minProtrusion('gesaegt')).toBe(5);
+    s.loadJob(job(50, -200));
+    expect(s.clampKinds).toEqual(['gesaegt']);
+    s.toggleDoor();
+    expect(s.clampBlank('stange', 31).ok).toBe(false);
+    // 201 mm lang, 12 mm Backen: mindestens 189 mm stehen heraus
+    expect(s.minProtrusion('gesaegt')).toBe(189);
+    expect(s.clampBlank('gesaegt', 31).ok).toBe(false);
+    expect(s.clampBlank('gesaegt', 189).ok).toBe(true);
+    s.loadJob(job(50, -42));
+    expect(s.clampBlank('gesaegt', 31).ok).toBe(true);
+  });
+
+  it('warnt schon im Programmkopf', () => {
+    const issues = (XA: number, ZI: number) => validateProgram(job(XA, ZI).program).filter((i) => i.severity !== 'hinweis');
+    expect(issues(45, -200)).toEqual([]);
+    expect(issues(50, -42)).toEqual([]);
+    expect(issues(50, -60)[0]).toMatchObject({ severity: 'warnung', field: 'ZI' });
+    expect(issues(170, -42)[0]).toMatchObject({ severity: 'fehler', field: 'XA' });
   });
 });
 

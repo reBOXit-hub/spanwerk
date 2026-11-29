@@ -31,6 +31,8 @@ export interface SweepResult {
 
 /** Abtrag unter dieser Länge (mm) zählt nicht als Berührung. */
 export const TOUCH_TOLERANCE = 1e-6;
+/** Erst ab diesem Abtrag (mm) entsteht eine neue Oberfläche. */
+const SURFACE_TOLERANCE = 1e-4;
 
 type Intervals = number[];
 
@@ -73,12 +75,21 @@ function hullInterval(hull: Hull | null, z: number): [number, number] | null {
   return lo === null || hi === null ? null : [lo, hi];
 }
 
+/** Rauheit von unbearbeitetem Material (Ra in µm) und von fertig vorgegebenen Konturen */
+const RAW_SURFACE = 12.5;
+const MACHINED_SURFACE = 1.6;
+
 export class StockProfile {
   readonly zStart: number;
   readonly zEnd: number;
   readonly dz: number;
   readonly count: number;
   private segs: Intervals[];
+  /** Ra je Scheibe in µm: wie das Werkzeug die Außenfläche (oder eine weggedrehte Stirn) hinterlassen hat */
+  private ra: Float32Array;
+  /** Ra der Stirnflächen, wenn die Nachbarscheiben nicht mehr dazugehören */
+  private frontRa = RAW_SURFACE;
+  private backRa = RAW_SURFACE;
 
   constructor(zStart: number, zEnd: number, outerRadius: number, innerRadius: number, dz = 0.01) {
     this.zStart = zStart;
@@ -86,6 +97,7 @@ export class StockProfile {
     this.dz = dz;
     this.count = Math.max(1, Math.round((zEnd - zStart) / dz));
     this.segs = Array.from({ length: this.count }, () => (outerRadius > innerRadius ? [innerRadius, outerRadius] : []));
+    this.ra = new Float32Array(this.count).fill(RAW_SURFACE);
   }
 
   /** Rohteil laut Programmkopf: von ZI bis ZA, Ø XA (bei Rohr innen Ø XI). */
@@ -111,28 +123,42 @@ export class StockProfile {
       }
       return [];
     });
+    stock.ra.fill(MACHINED_SURFACE);
+    stock.frontRa = MACHINED_SURFACE;
+    stock.backRa = MACHINED_SURFACE;
     return stock;
   }
 
   clone(): StockProfile {
     const copy = new StockProfile(this.zStart, this.zEnd, 0, 0, this.dz);
     copy.segs = this.segs.map((s) => [...s]);
-    return copy;
+    return copy.withSurface(this.ra.slice(), this.frontRa, this.backRa);
+  }
+
+  private withSurface(ra: Float32Array, front: number, back: number): StockProfile {
+    this.ra = ra;
+    this.frontRa = front;
+    this.backRa = back;
+    return this;
   }
 
   /** Dasselbe Profil, um dz in Z verschoben. */
   shifted(dz: number): StockProfile {
-    return StockProfile.fromSlices(this.zStart + dz, this.dz, this.segs.map((s) => [...s]));
+    return StockProfile.fromSlices(this.zStart + dz, this.dz, this.segs.map((s) => [...s])).withSurface(this.ra.slice(), this.frontRa, this.backRa);
   }
 
   /** Teilstück der Scheiben first … last (einschließlich). */
   section(first: number, last: number): StockProfile {
-    return StockProfile.fromSlices(this.zStart + first * this.dz, this.dz, this.segs.slice(first, last + 1).map((s) => [...s]));
+    return StockProfile.fromSlices(this.zStart + first * this.dz, this.dz, this.segs.slice(first, last + 1).map((s) => [...s])).withSurface(
+      this.ra.slice(first, last + 1),
+      last + 1 < this.count ? this.ra[last + 1]! : this.frontRa,
+      first > 0 ? this.ra[first - 1]! : this.backRa,
+    );
   }
 
   /** Umgespanntes Teil: an Z0 gespiegelt, hinten wird vorne. */
   mirrored(): StockProfile {
-    return StockProfile.fromSlices(-this.zEnd, this.dz, this.segs.map((s) => [...s]).reverse());
+    return StockProfile.fromSlices(-this.zEnd, this.dz, this.segs.map((s) => [...s]).reverse()).withSurface(this.ra.slice().reverse(), this.backRa, this.frontRa);
   }
 
   /** Alles ab Scheibe `first` entfernen (das abgestochene Teil fällt weg). */
@@ -144,6 +170,28 @@ export class StockProfile {
     const copy = new StockProfile(zStart, zStart + segs.length * dz, 0, 0, dz);
     copy.segs = segs;
     return copy;
+  }
+
+  /** Ra der Außenfläche bei z in µm */
+  raAt(z: number): number {
+    const i = this.indexAt(z);
+    return i < 0 ? RAW_SURFACE : this.ra[i]!;
+  }
+
+  /** Ra der Stirnfläche vorne (+z) oder hinten in µm, null = kein Material */
+  faceRa(side: 'vorne' | 'hinten'): number | null {
+    const step = side === 'vorne' ? -1 : 1;
+    let i = side === 'vorne' ? this.count - 1 : 0;
+    while (i >= 0 && i < this.count && this.segs[i]!.length === 0) i += step;
+    if (i < 0 || i >= this.count) return null;
+    const next = i - step;
+    if (next < 0 || next >= this.count) return side === 'vorne' ? this.frontRa : this.backRa;
+    return this.ra[next]!;
+  }
+
+  /** Stirnfläche hinten wurde abgesägt */
+  markSawnBack(): void {
+    this.backRa = RAW_SURFACE;
   }
 
   /** Z-Mitte der Scheibe i */
@@ -202,9 +250,9 @@ export class StockProfile {
 
   /**
    * Fährt das Werkzeug (Rundungsmittelpunkt von `from` nach `to`) durchs Material.
-   * Mit apply = false wird nur geprüft, nichts abgetragen.
+   * Mit apply = false wird nur geprüft, nichts abgetragen. ra = Rauheit, die der Schnitt hinterlässt.
    */
-  sweep(from: PathPoint, to: PathPoint, shape: ToolShape, apply = true): SweepResult {
+  sweep(from: PathPoint, to: PathPoint, shape: ToolShape, apply = true, ra: number | null = null): SweepResult {
     const rho = shape.noseRadius;
     const cutHull = sweepPolygon(shape.cutting, from, to);
     const bodyHull = sweepPolygon(shape.body, from, to);
@@ -248,7 +296,10 @@ export class StockProfile {
       if (body && after.length > 0) {
         bodyContact = Math.max(bodyContact, overlap(after, body[0], body[1]));
       }
-      if (apply) this.segs[i] = after;
+      if (apply) {
+        this.segs[i] = after;
+        if (ra !== null && removed > SURFACE_TOLERANCE) this.ra[i] = ra;
+      }
     }
 
     const touchedWidth = firstTouched < 0 ? 0 : (lastTouched - firstTouched + 1) * this.dz;

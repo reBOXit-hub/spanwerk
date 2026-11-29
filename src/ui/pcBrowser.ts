@@ -2,7 +2,7 @@ import { PALETTE as P } from '../art/palette';
 import { formatMoney } from '../core/economy';
 import { formatDecimal, parseDecimal } from '../core/decimal';
 import type { Game } from '../core/game';
-import { matchesMaterial, type MaterialQuery, type StockForm } from '../core/materialStore';
+import { matchesMaterial, type MaterialQuery } from '../core/materialStore';
 import { findMaterial, MATERIALS } from '../data/materials';
 import { BAR_LENGTH, DELIVERIES, DIAMETERS, MATERIAL_PRICES, type DeliveryMode } from '../data/prices';
 import { TOOL_PRODUCTS, type ToolCategory } from '../data/toolShop';
@@ -72,8 +72,8 @@ export class PcBrowser {
   private site: Site = 'erp';
   private erpTab: 'material' | 'werkzeuge' | 'konto' = 'material';
   private note: { text: string; ok: boolean } | null = null;
-  private query: MaterialQuery = { materialId: '11SMnPb30', diameter: 25, form: 'stange', length: 45, count: 1, mode: 'morgen' };
-  private lengthText = '45';
+  private query: MaterialQuery = { materialId: '11SMnPb30', diameter: 25, length: BAR_LENGTH, count: 1, mode: 'morgen' };
+  private lengthText = String(BAR_LENGTH);
   private countText = '1';
   private materialSearch = '';
   private category: ToolCategory = 'Drehen außen';
@@ -171,10 +171,11 @@ export class PcBrowser {
     const list = el('div');
     const draw = () => {
       const found = MATERIALS.filter((m) => matchesMaterial(m.id, null, this.materialSearch.replace(/\b\d{1,3}\b/g, '')));
-      list.replaceChildren(table(['Werkstoff', 'Nummer', 'Gruppe', 'Zerspanbarkeit', 'Stangen', 'Scheiben', ''], found.map((m) => {
+      list.replaceChildren(table(['Werkstoff', 'Nummer', 'Gruppe', 'Zerspanbarkeit', 'Stück', 'Gesamtlänge', ''], found.map((m) => {
         const items = this.game.materials.items.filter((i) => i.materialId === m.id);
-        const sum = (form: StockForm) => String(items.filter((i) => i.form === form).reduce((n, i) => n + i.count, 0));
-        return [m.name, m.number, m.group, m.machinability, sum('stange'), sum('scheibe'), uiButton('Kaufen', () => this.buyMaterial(m.id, this.query.diameter))];
+        const pieces = items.reduce((n, i) => n + i.count, 0);
+        const total = items.reduce((n, i) => n + i.count * i.length, 0);
+        return [m.name, m.number, m.group, m.machinability, String(pieces), pieces > 0 ? `${formatDecimal(total / 1000, 2)} m` : '–', uiButton('Kaufen', () => this.buyMaterial(m.id, this.query.diameter))];
       }), 'Kein Werkstoff gefunden.'));
     };
     const input = textInput(this.materialSearch, (v) => {
@@ -220,17 +221,21 @@ export class PcBrowser {
     form.append(
       field('Werkstoff', selectInput(MATERIALS.map((m) => [m.id, `${m.name} (${m.group})`] as const), q.materialId, (v) => { q.materialId = v; redraw(); })),
       field('Durchmesser', selectInput(DIAMETERS.map((d) => [String(d), `Ø ${d}`] as const), String(q.diameter), (v) => { q.diameter = Number(v); redraw(); }), 'mm'),
-      field('Form', selectInput([['stange', `Stange ${BAR_LENGTH / 1000} m`], ['scheibe', 'Scheibe, gesägt']], q.form, (v) => { q.form = v as StockForm; redraw(); })),
     );
-    if (q.form === 'scheibe') form.append(field('Länge', textInput(this.lengthText, (v) => { this.lengthText = v; update(); }), 'mm'));
+    const length = el('div', 'pc-row');
+    length.append(field('Länge', textInput(this.lengthText, (v) => { this.lengthText = v; update(); }, 50), 'mm'));
+    for (const l of [BAR_LENGTH, 1000, 50]) {
+      length.append(uiButton(l >= 1000 ? `${l / 1000} m` : `${l} mm`, () => { this.lengthText = String(l); redraw(); }));
+    }
     form.append(
+      length,
       field('Stück', textInput(this.countText, (v) => { this.countText = v; update(); }, 40)),
       field('Lieferung', selectInput(Object.entries(DELIVERIES).map(([id, d]) => [id, d.label] as const), q.mode, (v) => { q.mode = v as DeliveryMode; redraw(); })),
     );
     const m = findMaterial(q.materialId)!;
     const stock = this.game.materials.items.filter((i) => i.materialId === q.materialId && i.diameter === q.diameter);
     const right = el('div');
-    right.append(result, el('div', 'pc-dim', `Auf Lager: ${stock.length === 0 ? 'nichts davon' : stock.map((i) => `${i.count} × ${i.form === 'stange' ? 'Stange' : 'Scheibe'} ${i.length} mm`).join(', ')}`));
+    right.append(result, el('div', 'pc-dim', `Auf Lager: ${stock.length === 0 ? 'nichts davon' : stock.map((i) => `${i.count} × ${i.length} mm`).join(', ')}`));
     const left = el('div');
     left.append(form, el('div', 'pc-dim', `${m.name} (${m.number}): ${m.machinability} zerspanbar, ${m.note}.`));
     const cols = el('div', 'pc-cols');

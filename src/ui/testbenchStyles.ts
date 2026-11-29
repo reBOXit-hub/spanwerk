@@ -203,7 +203,7 @@ select.dt-input { padding:0; height:11px; }
 .dt-drawing-viewport:active { cursor:grabbing; }
 .dt-drawing-viewport svg { display:block; flex:none; height:100%; width:auto; max-width:none; transform-origin:center center;
   box-shadow:1px 1px 0 ${P.machineGrey}; }
-.dt-drawing-measurements { flex:none; padding:2px 1px 0; }
+.dt-drawing-measurements { flex:none; max-height:110px; overflow-y:auto; scrollbar-width:thin; padding:2px 1px 0; }
 .dt-measurement-row { display:grid; grid-template-columns:70px 1fr 64px; gap:4px; cursor:pointer;
   padding:1px 3px; border-bottom:1px solid ${P.screenLine}; }
 .dt-measurement-row.dt-dimension-selected { background:${P.screenLine}; }

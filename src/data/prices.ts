@@ -18,17 +18,18 @@ export const MATERIAL_PRICES: Readonly<Record<string, number>> = {
 export const DIAMETERS: readonly number[] = [10, 12, 16, 20, 25, 30, 32, 36, 40, 45, 50, 60, 70, 80, 100];
 /** Handelslänge einer Stange in mm */
 export const BAR_LENGTH = 3000;
-/** Zuschlag je gesägter Scheibe beim Händler in € */
+/** Zuschlag je Zuschnitt beim Händler in € (alles unter 3 m) */
 export const CUT_FEE = 1.5;
 /** Schnittverlust der Säge in mm und Zeit je Schnitt in min */
 export const SAW_KERF = 2;
 export const SAW_MINUTES = 2;
-/** Kürzere Stangenreste sind Schrott (mm) */
-export const MIN_REMNANT = 100;
-/** So viele Stangen (auch Reste) passen ins Regal */
+/** Kürzere Reste sind Schrott (mm) */
+export const MIN_REMNANT = 20;
+/** So viele lange Stücke passen ins Regal; kürzere liegen in Kisten */
 export const RACK_CAPACITY = 24;
-/** Längste und kürzeste Scheibe in mm */
-export const BLANK_LENGTH = { min: 10, max: 300 } as const;
+export const RACK_LENGTH = 500;
+/** Kürzestes und längstes Stück in mm */
+export const BLANK_LENGTH = { min: 10, max: BAR_LENGTH } as const;
 
 export type DeliveryMode = 'sofort' | 'morgen' | 'grossmenge';
 export interface DeliveryData {

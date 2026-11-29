@@ -145,6 +145,20 @@ export const MATERIALS: readonly MaterialData[] = [
   },
 ];
 
+/** Wie rau der Werkstoff beim Drehen wird (Faktor auf Ra, Spielwert) */
+export const SURFACE_FACTORS: Readonly<Record<string, number>> = {
+  '11SMnPb30': 1,
+  S235JR: 1.35,
+  C45: 1.15,
+  '42CrMo4': 1.1,
+  'X5CrNi18-10': 1.3,
+  'EN-AW-2007': 0.95,
+  'EN-AW-6082': 1.15,
+  CuZn39Pb3: 0.85,
+  'POM-C': 1.2,
+  Ti6Al4V: 1.25,
+};
+
 /** Farbe der Späne je Werkstoff (Konzept Abschnitt 16); nicht genannte sind stahlfarben. */
 export const CHIP_COLORS: Readonly<Record<string, string>> = {
   'EN-AW-2007': '#eef3f6',

@@ -1,6 +1,7 @@
 import type { PartDefinition, PartDimension } from '../data/parts';
 import { measurePart, type MeasurementResult, type MeasurementStatus } from './measurement';
 import type { StockProfile } from './stock';
+import { measureSurfaces, surfacesForSetup, type SurfaceResult } from './surface';
 import { dimensionsForSetup } from './workpiece';
 
 /**
@@ -27,6 +28,8 @@ export interface PartInspection {
   stock: StockProfile;
   rows: ProtocolRow[];
   decision: Decision;
+  /** Oberflächen: werden am Messplatz ohne Zutun erfasst */
+  surfaces: SurfaceResult[];
   /** Merkmale, die wirklich außerhalb der Toleranz liegen (der Spieler sieht das erst beim Messen) */
   trulyBad: string[];
 }
@@ -48,6 +51,7 @@ function measured(part: PartDefinition, setup: 1 | 2, stock: StockProfile): Meas
 
 export function createInspection(nr: number, part: PartDefinition, setup: 1 | 2, stock: StockProfile): PartInspection {
   const truth = measured(part, setup, stock);
+  const surfaces = measureSurfaces(surfacesForSetup(part, setup), stock);
   return {
     nr,
     partId: part.id,
@@ -55,7 +59,8 @@ export function createInspection(nr: number, part: PartDefinition, setup: 1 | 2,
     stock,
     rows: truth.map((t) => ({ dimension: t.dimension, lowerLimit: t.lowerLimit, upperLimit: t.upperLimit, reading: null, status: null })),
     decision: 'offen',
-    trulyBad: truth.filter((t) => t.actual === null || judge(caliperReading(t.actual), t.lowerLimit, t.upperLimit) !== 'passend').map((t) => t.dimension.id),
+    surfaces,
+    trulyBad: [...truth.filter((t) => t.actual === null || judge(caliperReading(t.actual), t.lowerLimit, t.upperLimit) !== 'passend').map((t) => t.dimension.id), ...surfaces.filter((s) => !s.ok).map((s) => s.surface.id)],
   };
 }
 
@@ -86,9 +91,24 @@ export function featureAt(inspection: PartInspection, z: number, r: number): str
     const z0 = row.dimension.z!;
     if (Math.abs(z - z0) <= row.dimension.nominal / 2 + 0.7 && Math.abs(r) > maxR * 0.6) return row.dimension.id;
   }
-  // Stirnflächen: Länge über alles
-  const edge = Math.max(1.2, (front - back) * 0.05);
-  if (z > front - edge || z < back + edge) return rows.find((row) => row.dimension.kind === 'length')?.dimension.id ?? null;
+  // Einstich: über dem Grund die Breite, am Grund der Durchmesser
+  for (const row of rows) {
+    const d = row.dimension;
+    if (d.kind !== 'groove' || d.z === undefined || Math.abs(z - d.z) > d.nominal / 2) continue;
+    if (Math.abs(r) > (stock.outerRadiusAt(d.z) ?? 0)) return d.id;
+    const bottom = rows.find((other) => other.dimension.kind === 'diameter' && other.dimension.z === d.z);
+    if (bottom) return bottom.dimension.id;
+  }
+  // Schultern und Stirnflächen: das Längenmaß, das dort endet; an den Enden die Länge über alles
+  const edge = Math.max(1, (front - back) * 0.04);
+  const lengths = rows.filter((row) => row.dimension.kind === 'length');
+  const total = lengths.reduce<ProtocolRow | null>((best, row) => (!best || row.dimension.nominal > best.dimension.nominal ? row : best), null);
+  if (z > front - edge || z < back + edge) return total?.dimension.id ?? null;
+  for (const row of lengths) {
+    if (row === total) continue;
+    const ends = [row.dimension.zFrom ?? 0, row.dimension.zTo ?? 0];
+    if (ends.some((e) => e < front - edge && e > back + edge && Math.abs(z - e) < edge)) return row.dimension.id;
+  }
   let best: string | null = null;
   let distance = Number.POSITIVE_INFINITY;
   const here = stock.diameterAt(z);

@@ -109,6 +109,13 @@ export function renderPartDrawing(part: PartDefinition, options: DrawingOptions)
     drawing.append(group);
   }
 
+  for (const surface of layout.surfaces) {
+    // die allgemeine Angabe steht unten auf dem Blatt und fehlt im kleinen Ausschnitt
+    for (const l of surface.lines) drawing.append(line(l, NARROW, INK));
+    const t = surface.text;
+    drawing.append(node('text', { x: r(t.x), y: r(t.y), 'font-family': 'monospace', 'font-size': 8, fill: INK, stroke: '#ffffff', 'stroke-width': 2, 'paint-order': 'stroke' }, t.text));
+  }
+
   if (!options.cropToPart) {
     for (const cell of layout.titleBlock) {
       drawing.append(node('rect', { x: cell.x, y: cell.y, width: cell.width, height: cell.height, fill: 'none', stroke: INK, 'stroke-width': NARROW }));

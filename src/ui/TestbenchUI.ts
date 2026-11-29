@@ -14,6 +14,8 @@ import { formatDecimal, parseDecimal } from '../core/decimal';
 import { EXAMPLE_MATERIAL_ID } from '../data/examplePrograms';
 import { findPart, type PartDefinition } from '../data/parts';
 import { measurePart } from '../cnc/measurement';
+import { measureSurfaces, surfacesForSetup } from '../cnc/surface';
+import { dimensionsForSetup, extractPart, turnAround } from '../cnc/workpiece';
 import { BAUER_DL180 } from '../data/machines';
 import { findMaterial } from '../data/materials';
 import { ABSPANEN_HELP, HEADER_HELP } from '../data/texts';
@@ -574,11 +576,20 @@ export class TestbenchUI {
 
     const measurements = el('div', 'dt-drawing-measurements');
     measurements.append(el('div', 'dt-title', 'Prüfmaße · simuliertes Ergebnis'));
+    const surfaceRows: HTMLElement[] = [];
     if (!this.lastPreview?.valid) {
       measurements.append(el('div', 'dt-issue fehler', 'Programm zuerst fehlerfrei simulieren.'));
     } else {
-      const cutoff = [...this.program.steps].reverse().find((step) => step.kind === 'stechen' && step.operation === 'abstechen');
-      const results = measurePart(part, this.lastPreview.stock, cutoff?.Z0);
+      // Seite 2 liegt umgedreht in der Maschine; verglichen wird in der Lage der Zeichnung
+      const raw = extractPart(this.lastPreview.stock)?.stock ?? this.lastPreview.stock;
+      const stock = this.setup === 2 ? turnAround(raw) : raw;
+      const shown = { ...part, dimensions: dimensionsForSetup(part, this.setup) };
+      const results = measurePart(shown, stock);
+      for (const s of measureSurfaces(surfacesForSetup(part, this.setup), stock)) {
+        const row = el('div', 'dt-measurement-row');
+        row.append(el('span', undefined, s.surface.label), el('span', undefined, `Ra ${s.ra === null ? '—' : num(s.ra, 1)} · höchstens ${num(s.surface.ra, 1)} µm`), el('b', s.ok ? 'dt-measure-passend' : 'dt-measure-uebermass', s.ok ? 'OK' : 'zu rau'));
+        surfaceRows.push(row);
+      }
       for (const result of results) {
         const row = el('div', 'dt-measurement-row');
         row.dataset.dimension = result.dimension.id;
@@ -609,7 +620,9 @@ export class TestbenchUI {
         measurements.append(row);
       }
     }
+    measurements.append(...surfaceRows);
     const hint = el('div', 'dt-tutorial-hint', part.tutorialHint);
+    hint.hidden = part.tutorialHint === '';
     window.append(heading, controls, viewport, measurements, hint);
     viewport.append(drawing);
     this.clipboardWindow = window;
@@ -1672,7 +1685,7 @@ export class TestbenchUI {
     const longest = Math.max(1e-9, ...ran.map((s) => s.cuttingTime + s.idleTime));
     const table = el('table', 'dt-steps');
     const head = el('tr');
-    for (const h of ['Schritt', '', 'Zeit', 'ap mm', 'Pc kW', 'Rt µm']) head.append(el('th', undefined, h));
+    for (const h of ['Schritt', '', 'Zeit', 'ap mm', 'Pc kW', 'Rt µm', 'Ra µm']) head.append(el('th', undefined, h));
     table.append(head);
     for (const s of ran) {
       const step = this.program.steps[s.stepIndex];
@@ -1693,6 +1706,7 @@ export class TestbenchUI {
         el('td', undefined, crash && s.stepIndex === crash.stepIndex ? 'CRASH' : num(s.maxAp, 2)),
         el('td', s.maxPower > BAUER_DL180.powerKw ? 'dt-mark-fehler' : undefined, num(s.maxPower, 2)),
         el('td', undefined, s.roughness === null ? '–' : num(s.roughness, 1)),
+        el('td', undefined, s.ra === null ? '–' : num(s.ra, 1)),
       );
       table.append(tr);
     }

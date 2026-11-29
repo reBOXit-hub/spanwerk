@@ -142,7 +142,7 @@ export class Game {
     return { ok: true, message: `${toolId}: neue Platte eingesetzt (noch ${this.plateCount(type.key)} im Lager). Vermiss das Werkzeug neu.` };
   }
 
-  /** Scheiben sägen; die Zeit läuft auf der Uhr. */
+  /** Material zersägen; die Zeit läuft auf der Uhr. */
   sawBlanks(itemId: number, length: number, count: number): StoreResult {
     const result = this.materials.saw(itemId, length, count);
     if (!result.ok) return result;

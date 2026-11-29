@@ -163,7 +163,7 @@ Jedes Teil kommt als technische Zeichnung, die das Spiel aus Bauteildaten erzeug
 ### Woher die Teile kommen
 
 - **Handgemachte Teile** für Tutorial, Story-Aufträge und besondere Kunden.
-- **Teilegenerator** für Zufallsaufträge: Er setzt fertigbare Teile aus Bausteinen zusammen (Zylinder, Absatz, Fase, Radius, Einstich, Gewinde, Bohrung), passend zur Schwierigkeit und zu deinen freigeschalteten Werkzeugen.
+- **Teilegenerator** für Zufallsaufträge: Er setzt fertigbare Teile aus Bausteinen zusammen (Zylinder, Absatz, Fase, Radius, Einstich, Gewinde, Bohrung), passend zur Schwierigkeit und zu deinen freigeschalteten Werkzeugen. Gleiche Schwierigkeit und gleicher Startwert ergeben dasselbe Teil. Bis M7 bestehen die Teile aus Absätzen, Fasen und Einstichen; im Programm-Manager gibt es sie auch als Übungsteile.
 - **Teile als Datendateien (JSON):** So kannst du später eigene Teile ergänzen (Modding).
 
 ### Beispielteile nach Schwierigkeit
@@ -199,7 +199,7 @@ Die Schnittwerte sind Spiel-Richtwerte zum Balancing, angelehnt an übliche Hers
 
 ### Rohteil wählen
 
-- **Formen:** Rundmaterial als 3-m-Stange oder Zuschnitt, Rohr, später Sechskant.
+- **Formen:** Rundmaterial in beliebiger Länge bis 3 m, ohne Trennung in Stangen und Scheiben: Jedes Stück, auch ein schon gesägtes, lässt sich weiter sägen. Rohr und Sechskant später.
 - **Lagerdurchmesser:** 10, 12, 16, 20, 25, 30, 32, 36, 40, 45, 50, 60, 70, 80, 100 mm.
 - **Faustregel (Lernmodus):** Rohteil-Ø = größter Fertig-Ø + 2 bis 5 mm; Länge = Fertiglänge + 2 × Planaufmaß (je ca. 1 mm).
 - **Zu klein:** Die Simulation meldet „Rohteil zu klein“, das Teil ist nicht fertigbar.
@@ -217,8 +217,8 @@ m = \frac{\pi}{4} \cdot d^2 \cdot L \cdot \rho
 Beispiel: Rundstahl Ø 30 mm wiegt bei ρ = 7,85 g/cm³ etwa 5,55 kg pro Meter.
 
 - Lieferung sofort (+40 %), am nächsten Morgen (Normalpreis) oder als Großmenge (−15 %, 3 Tage).
-- Die Säge am Materiallager schneidet Stangen zu Scheiben; das kostet 2 min und 2 mm Schnittverlust je Schnitt. Reste ab 100 mm kommen zurück ins Regal.
-- Das Stangenregal hat Platz für 24 Stangen. Gesägte Scheiben kann man auch fertig kaufen (1,50 € je Stück Zuschlag); Großmenge gibt es ab 50 kg.
+- Die Säge am Materiallager zersägt jedes Stück; das kostet 2 min und 2 mm Schnittverlust je Schnitt. Reste ab 20 mm bleiben im Lager.
+- Das Regal hat Platz für 24 lange Stücke (ab 500 mm). Zuschnitte kann man auch fertig kaufen (1,50 € je Stück Zuschlag); Großmenge gibt es ab 50 kg.
 - Gekauft wird am Büro-PC im Browser. Das ERP zeigt Bestand, Lieferungen und Konto; die Suche findet alle Werkstoffe und führt zum Händler.
 - Späne sammelst du im Container und verkaufst sie als Schrott; Messingspäne bringen am meisten.
 
@@ -295,6 +295,7 @@ P_c = \frac{a_p \cdot f \cdot v_c \cdot k_c}{60\,000}
 
 Pc ist die Schnittleistung in kW, ap die Schnitttiefe in mm, f der Vorschub in mm/U, vc die Schnittgeschwindigkeit in m/min und kc die spezifische Schnittkraft in N/mm². Beispiel C45 mit ap = 3 mm, f = 0,3 mm/U, vc = 180 m/min und kc ≈ 2.000 N/mm²: Pc ≈ 5,4 kW, für die alte DL 180 schon nah am Limit.
 
+- **Spannen:** Zwei Durchmesser zählen: der größte, den das Futter spannt (DL 180: 160 mm), und der Spindeldurchlass (DL 180: 45 mm). Bis zum Spindeldurchlass geht Material durch das Spindelrohr und steckt beliebig tief; Dickeres steckt höchstens so tief, wie die Backen breit sind.
 - **Genauigkeit:** Alte Maschinen streuen stärker und wandern beim Warmlaufen (Wärmegang); neue halten engere Toleranzen.
 - **Nebenzeiten:** Eilgang, Werkzeugwechsel und Spannen bestimmen, wie viel Zeit ohne Span vergeht.
 - **Zustand 0–100 %:** sinkt mit Betriebsstunden und Crashs; Wartung (Öl, Filter, Schmierung) hält ihn hoch; unter 30 % drohen Ausfälle.
@@ -390,6 +391,8 @@ t_h = \frac{L}{n \cdot f}
 
 th in min, L Vorschubweg in mm. Mit L = 50 mm, n = 2.000 1/min und f = 0,25 mm/U dauert ein Schnitt 0,1 min, also 6 s.
 
+Mittenrauwert im Spiel: Ra ≈ Rt / 4, mal Faktoren für Werkstoff, zu kleine Schnittgeschwindigkeit (bis 2,5), Verschleiß (bis 1,8), Kühlung und Ausspannung über 3 × Ø. Mit f = 0,1 mm/U und rε = 0,4 mm ergibt das etwa Ra 0,8; die Maschine schafft höchstens Ra 0,3. Unbearbeitetes Material hat Ra 12,5.
+
 Folgen im Spiel:
 
 - **Spanform:** Falscher Spanformer oder zu kleiner Vorschub erzeugt Wirrspäne, die sich ums Teil wickeln; du musst sie von Hand entfernen, sonst gibt es Kratzer.
@@ -436,11 +439,12 @@ Zwei Welten: Die Simulation kennt nur, was die Steuerung glaubt (Werkzeuglängen
 | Innenmessschraube | 0,01 mm | Bohrungen bis H7 | 250 € |
 | Grenzlehrdorn, Grenzrachenlehre | Gut/Ausschuss | schnelle Serienprüfung | 60 € je Maß |
 | Gewindelehrdorn, Gewindelehrring | Gut/Ausschuss | Gewinde | 80 € |
-| Rauheitsmessgerät | Ra/Rz | Oberflächen | 1.800 € |
 | Koordinatenmessmaschine | 0,001 mm | Prüfprotokolle, Zertifikate | 60.000 € |
 
 - **Messen als Minispiel:** Das Teil liegt am Messplatz; ein Klick auf ein Merkmal setzt den Messschieber an, zeigt das Maß und ob es in der Toleranz liegt. Nonius-Training später.
 - **Messunsicherheit:** Das Messmittel muss deutlich genauer sein als die Toleranz (Faustregel: höchstens ein Zehntel davon). Wer eine h7-Passung mit dem Messschieber prüft, trifft Fehlentscheidungen.
+- **Oberflächen** (Mantel- und Planflächen) erfasst der Messplatz automatisch, ohne eigene Messung; sie stehen mit Soll und Ist im Protokoll. Ob ein Teil gut ist, hängt nur an Maßen und Oberflächen, nicht daran, wie es entstanden ist.
+- **Absätze und Einstiche:** Ein Klick auf eine Schulter misst die Absatzlänge, ein Klick in den Einstich Breite oder Grund-Ø. Seite 2 wird in der Lage der Zeichnung gemessen.
 - **Aufmaß für Seite 2:** Nach Seite 1 ist das Teil um das Aufmaß länger. Das Protokoll weist es eigens aus (Zwischenmaß, Fertigmaß, gemessenes Aufmaß) und Heinz erklärt es; der gemessene Wert erscheint beim Ankratzen von Seite 2.
 - **Prüfprotokoll:** Ist-Werte je gemessenem Merkmal mit Ampel. Man darf auch ungemessen bestätigen; schlechte Teile, die so durchrutschen, führen später zu Qualitätsmeldungen.
 - **Übermaß** lässt sich nacharbeiten (Schlichtschnitt wiederholen), **Untermaß** ist Ausschuss.

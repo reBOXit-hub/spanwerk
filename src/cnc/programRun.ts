@@ -6,6 +6,7 @@ import { cuttingPower, cuttingSpeed } from './formulas';
 import type { Program } from './program';
 import { CRASH_DEPTH, cuttingDiameter, effectiveRpm, feedRateAt, rapidMoveTime } from './simulator';
 import type { StockProfile } from './stock';
+import { roughnessRa, surfaceSpeed } from './surface';
 import { buildToolShape, type ToolShape } from './toolShape';
 import { generateToolpath, type Move, type PathPoint } from './toolpath';
 import type { ToolEntry } from './toolTable';
@@ -95,6 +96,8 @@ export interface RunConfig {
   shiftOf(tool: ToolEntry): PathPoint;
   /** Werkzeug und Lage, aus der gestartet wird (null = kein Werkzeug eingewechselt) */
   start: { toolId: string; phys: PathPoint } | null;
+  /** Ausspannlänge geteilt durch Durchmesser (Rattern) */
+  overhang?: number;
 }
 
 interface RunMove extends Move {
@@ -414,7 +417,8 @@ export class ProgramRun {
     const shape = move.toolId ? this.shapes.get(move.toolId) : undefined;
     if (!tool || !shape || !mayTouch(a, b, shape, bounds.front, bounds.maxR)) return false;
     const { stock, machine, material, program } = this.config;
-    const hit = stock.sweep(a, b, shape, true);
+    const ra = this.surfaceOf(move, tool);
+    const hit = stock.sweep(a, b, shape, true, ra);
     if (hit.bodyContact > CRASH_DEPTH) {
       this.fail('tiefe', move, b, override);
       return true;
@@ -452,6 +456,19 @@ export class ProgramRun {
       return true;
     }
     return false;
+  }
+
+  /** Rauheit, die diese Bewegung hinterlässt */
+  private surfaceOf(move: RunMove, tool: ToolEntry): number {
+    const { machine, material, program } = this.config;
+    return roughnessRa({
+      feed: move.feed,
+      tool,
+      material,
+      vc: surfaceSpeed(move, (d) => effectiveRpm(move, d, program.header.S1, machine)),
+      wear: tool.wear + (this.wearAdded.get(tool.id)?.wear ?? 0),
+      overhang: this.config.overhang,
+    });
   }
 
   /** Schnitttiefe, gemittelt über die letzten AP_WINDOW Millimeter dieser Bewegung */

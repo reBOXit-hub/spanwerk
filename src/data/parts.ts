@@ -1,3 +1,6 @@
+import { ORDER_PARTS } from './orderParts';
+import { generatePart, parseGeneratedId } from '../cnc/partGenerator';
+
 export interface PartOutlinePoint {
   z: number;
   diameter: number;
@@ -6,7 +9,8 @@ export interface PartOutlinePoint {
 export interface PartDimension {
   id: string;
   label: string;
-  kind: 'diameter' | 'length' | 'chamfer';
+  /** groove = Breite eines Einstichs */
+  kind: 'diameter' | 'length' | 'chamfer' | 'groove';
   nominal: number;
   lowerDeviation: number;
   upperDeviation: number;
@@ -18,6 +22,20 @@ export interface PartDimension {
   recommendedInstrument: string;
   /** Zwischenmaß: Darin steckt noch Aufmaß für die zweite Seite; fertig wird es dieses Maß. */
   finishedNominal?: number;
+}
+
+/** Geforderte Oberfläche */
+export interface PartSurface {
+  id: string;
+  label: string;
+  kind: 'mantel' | 'stirn-vorne' | 'stirn-hinten';
+  /** größter erlaubter Ra in µm */
+  ra: number;
+  /** Mantelfläche: Bereich in Z */
+  zFrom?: number;
+  zTo?: number;
+  /** besser als die allgemeine Angabe, steht eigens auf der Zeichnung */
+  special?: boolean;
 }
 
 export interface PartDefinition {
@@ -32,6 +50,13 @@ export interface PartDefinition {
   dimensions: readonly PartDimension[];
   /** Zwischenmaße nach der ersten Aufspannung (fehlt, wenn das Teil danach fertig ist) */
   setup1Dimensions?: readonly PartDimension[];
+  /** geforderte Oberflächen; fehlen bei reinen Übungsteilen */
+  surfaces?: readonly PartSurface[];
+  setup1Surfaces?: readonly PartSurface[];
+  /** allgemeine Oberflächenangabe Ra in µm */
+  generalRa?: number;
+  /** Breite des Einstichs: so schmal muss das Stechwerkzeug sein */
+  grooveWidth?: number | null;
   tutorialHint: string;
 }
 
@@ -100,6 +125,18 @@ export const TUTORIAL_PARTS: readonly PartDefinition[] = [
   },
 ];
 
+const generated = new Map<string, PartDefinition>();
+
+/** Teil nach Kennung; erzeugte Teile („gen:…“) entstehen aus ihrer Kennung neu. */
 export function findPart(id: string): PartDefinition | undefined {
-  return TUTORIAL_PARTS.find((part) => part.id === id);
+  const known = TUTORIAL_PARTS.find((part) => part.id === id) ?? ORDER_PARTS.find((part) => part.id === id);
+  if (known) return known;
+  const gen = parseGeneratedId(id);
+  if (!gen) return undefined;
+  let part = generated.get(id);
+  if (!part) {
+    part = generatePart(gen.difficulty, gen.seed);
+    generated.set(id, part);
+  }
+  return part;
 }

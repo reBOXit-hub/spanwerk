@@ -28,6 +28,7 @@ export const MACHINE_CSS = `
 .mc-line { display:flex; justify-content:space-between; white-space:nowrap; color:${P.screenDim}; }
 .mc-line b { color:${P.screenText}; font-weight:normal; }
 .mc-line .hot { color:${P.alarm}; font-weight:bold; }
+.mc-display.bench { overflow-y:auto; scrollbar-width:thin; }
 .mc-display.bench .mc-pos, .mc-display.bench .mc-line { display:none; }
 .mc-sub { margin-top:3px; padding-top:2px; border-top:1px solid ${P.screenLine}; }
 .mc-title { color:${P.warnYellow}; font-weight:bold; }

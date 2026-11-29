@@ -63,7 +63,7 @@ export function parseSave(text: string | null): SaveData | null {
 function parseMaterials(value: unknown): SaveData['materials'] {
   if (!isRecord(value) || !Array.isArray(value.items) || !Array.isArray(value.deliveries)) return null;
   const piece = (v: unknown): v is Record<string, unknown> =>
-    isRecord(v) && typeof v.materialId === 'string' && isNumber(v.diameter) && (v.form === 'stange' || v.form === 'scheibe') && isNumber(v.length) && isNumber(v.count) && v.count > 0;
+    isRecord(v) && typeof v.materialId === 'string' && isNumber(v.diameter) && isNumber(v.length) && isNumber(v.count) && v.count > 0;
   return {
     items: value.items.filter((v) => piece(v) && isNumber(v.id)) as StockItem[],
     deliveries: value.deliveries.filter((v) => piece(v) && isNumber(v.day)) as Delivery[],

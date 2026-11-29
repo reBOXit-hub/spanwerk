@@ -1,5 +1,5 @@
 import { formatDecimal } from '../core/decimal';
-import type { MachineData } from '../data/machines';
+import { JAW_DEPTH, type MachineData } from '../data/machines';
 import { findMaterial, type MaterialData } from '../data/materials';
 import type { PartDefinition } from '../data/parts';
 import {
@@ -697,9 +697,22 @@ export class MachineSession {
     return this.job ? requiredProtrusion(this.job.program.header) : 0;
   }
 
+  /** Passt das Rohteil durch den Spindeldurchlass? */
+  get fitsSpindle(): boolean {
+    return this.job === null || this.job.program.header.XA <= this.machine.spindleBore;
+  }
+
+  /** Kürzeste mögliche Ausspannlänge: Dickes Material steckt nur so tief, wie die Backen breit sind. */
+  minProtrusion(kind: BlankKind): number {
+    const length = this.blankLength(kind);
+    if (length === null || this.fitsSpindle) return 5;
+    return Math.max(5, Math.round((length - JAW_DEPTH) * 100) / 100);
+  }
+
   /** Was beim Klick aufs Futter gespannt werden kann */
   get clampKinds(): BlankKind[] {
-    return this.job?.setup === 2 ? ['halbfertig'] : ['stange', 'gesaegt'];
+    if (this.job?.setup === 2) return ['halbfertig'];
+    return this.fitsSpindle ? ['stange', 'gesaegt'] : ['gesaegt'];
   }
 
   /** Steckt im Futter etwas, das man mit der Hand herausnimmt (statt neu zu spannen)? */
@@ -714,7 +727,7 @@ export class MachineSession {
 
   /** Kommt das Rohteil von der Stange? Dann liegt sie auch bei leerem Futter in der Spindel. */
   get barInSpindle(): boolean {
-    return this.job?.setup === 1 && this.lastClamp?.kind !== 'gesaegt';
+    return this.job?.setup === 1 && this.fitsSpindle && this.lastClamp?.kind !== 'gesaegt';
   }
 
   /** Länge des einzulegenden Teils in mm (null = Stange) */
@@ -741,6 +754,8 @@ export class MachineSession {
     if (this.partInChuck) return { ok: false, message: 'Im Futter steckt noch ein bearbeitetes Teil. Nimm es zuerst heraus.' };
     if ((kind === 'halbfertig') !== (this.job.setup === 2)) return { ok: false, message: 'Das passt nicht zu dieser Aufspannung.' };
     const h = this.job.program.header;
+    if (h.XA > this.machine.maxClampDiameter) return { ok: false, message: `Das Futter spannt höchstens Ø ${this.machine.maxClampDiameter}.` };
+    if (!this.clampKinds.includes(kind)) return { ok: false, message: `Ø ${fmt(h.XA)} passt nicht durch den Spindeldurchlass (Ø ${this.machine.spindleBore}). Spann ein gesägtes Stück.` };
     if (!Number.isFinite(protrusion) || protrusion < 5) return { ok: false, message: 'Die Ausspannlänge muss mindestens 5 mm sein.' };
     if (protrusion > this.machine.maxLength) return { ok: false, message: `Mehr als ${this.machine.maxLength} mm passen nicht in die Maschine.` };
     const last = this.lastClamp;
@@ -751,6 +766,9 @@ export class MachineSession {
     const length = this.blankLength(kind) ?? 0;
     if (kind !== 'stange' && protrusion > length - 5) {
       return { ok: false, message: `Das Teil ist nur ${fmt(length, 1)} mm lang. Es müssen mindestens 5 mm in den Backen stecken.` };
+    }
+    if (kind !== 'stange' && protrusion < this.minProtrusion(kind) - 1e-9) {
+      return { ok: false, message: `Ø ${fmt(h.XA)} passt nicht durch das Spindelrohr: Das Stück steckt höchstens ${JAW_DEPTH} mm tief, es müssen mindestens ${fmt(this.minProtrusion(kind), 1)} mm herausstehen.` };
     }
     const id = keepsZero && this.zero ? this.zero.clampId : this.nextClampId++;
     if (half) {
@@ -799,7 +817,9 @@ export class MachineSession {
       if (!part && this.partComplete) this.released = true;
       return { ok: true, message: 'Teil entnommen. Für dieses Programm gibt es keine Prüfmaße.', part: made };
     }
-    this.inspection = createInspection(this.parts.length + 1, part, this.job.setup, made.stock);
+    // Seite 2 wurde umgedreht gespannt; gemessen wird in der Lage der Zeichnung
+    const asDrawn = this.job.setup === 2 ? turnAround(made.stock) : made.stock;
+    this.inspection = createInspection(this.parts.length + 1, part, this.job.setup, asDrawn);
     return {
       ok: true,
       part: made,
@@ -1011,6 +1031,7 @@ export class MachineSession {
       material,
       stock: this.clamp.stock,
       jaws: this.clamp.jaws,
+      overhang: this.clamp.protrusion / Math.max(1, this.clamp.gripDiameter),
       shiftOf: (t) => this.shiftOf(t),
       start: tool ? { toolId: tool.id, phys: this.centerFor(tool, this.pos) } : null,
     });

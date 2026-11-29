@@ -1002,7 +1002,8 @@ export class MachineUI {
     const s = this.session;
     const required = s.requiredProtrusion;
     const length = s.blankLength(this.clampDraft.kind);
-    const min = required - Math.floor(Math.max(0, required - 5) / 0.5) * 0.5;
+    const low = s.minProtrusion(this.clampDraft.kind);
+    const min = required - Math.floor((required - low) / 0.5 + 1e-9) * 0.5;
     const wanted = length === null ? Math.max(60, required * 1.6) : length - 5;
     return { min, max: min + Math.max(1, Math.floor((wanted - min) / 0.5)) * 0.5 };
   }
@@ -1063,7 +1064,8 @@ export class MachineUI {
     row.append(kind, value);
     const note = half
       ? owned > 0 ? `${owned} eigene Teile von Seite 1 liegen bereit.` : 'Noch kein eigenes Teil von Seite 1: Heinz leiht dir ein Musterteil.'
-      : draft.kind === 'stange' ? 'Zieh die Stange mit dem Schieber heraus.' : 'Schieb das Stück bis zur gewünschten Länge.';
+      : draft.kind === 'stange' ? 'Zieh das Material mit dem Schieber aus dem Spindelrohr.'
+        : s.fitsSpindle ? 'Schieb das Stück bis zur gewünschten Länge ins Futter.' : `Dicker als der Spindeldurchlass (Ø ${s.machine.spindleBore}): Es steckt höchstens so tief, wie die Backen breit sind.`;
     box.append(
       el('div', 'mc-dialog-title', `Rohteil spannen · Ø ${num(h.XA)} · ${s.material?.name ?? ''}`),
       row,
@@ -1176,7 +1178,7 @@ export class MachineUI {
       const d = row.dimension;
       const tolerance = -d.lowerDeviation === d.upperDeviation ? `±${num(d.upperDeviation, 2)}` : `+${num(d.upperDeviation, 2)}/${num(d.lowerDeviation, 2)}`;
       tr.append(
-        el('td', undefined, d.kind === 'diameter' ? 'Ø' : d.kind === 'length' ? 'Länge' : d.id.includes('back') ? 'Fase hi.' : 'Fase vo.'),
+        el('td', undefined, d.kind === 'diameter' ? 'Ø' : d.kind === 'length' ? 'Länge' : d.kind === 'groove' ? 'Einstich' : d.id.includes('back') ? 'Fase hi.' : 'Fase vo.'),
         el('td', undefined, `${num(d.nominal, 2)} ${tolerance}`),
         el('td', undefined, row.reading === null ? '–' : fixed(row.reading, 2)),
         el('td', row.status === null ? 'mc-dim' : good ? 'mc-ok' : 'mc-bad', row.status === null ? 'offen' : STATUS_TEXT[row.status]),
@@ -1196,6 +1198,17 @@ export class MachineUI {
         table.append(extra);
       }
     }
+    for (const s of inspection.surfaces) {
+      const tr = el('tr');
+      tr.append(
+        el('td', undefined, `Ra ${s.surface.kind === 'mantel' ? s.surface.label : s.surface.kind === 'stirn-vorne' ? 'vorne' : 'hinten'}`),
+        el('td', undefined, `≤ ${num(s.surface.ra, 1)}`),
+        el('td', undefined, s.ra === null ? '–' : fixed(s.ra, 1)),
+        el('td', s.ok ? 'mc-ok' : 'mc-bad', s.ok ? 'OK' : 'zu rau'),
+      );
+      table.append(tr);
+    }
+    const rough = inspection.surfaces.find((s) => !s.ok);
     const open = inspection.rows.filter((row) => row.status === null).length;
     const notes: HTMLElement[] = [];
     const lengthRow = inspection.rows.find((row) => plannedAllowance(row) !== null);
@@ -1213,11 +1226,12 @@ export class MachineUI {
       if (worst.status === 'uebermass') notes.push(el('div', 'mc-dim', 'Übermaß könnte man nacharbeiten, Untermaß ist Ausschuss.'));
     } else if (worst) {
       notes.push(el('div', 'mc-bad', 'Maß liegt außerhalb der Toleranz.'));
-    } else if (open === 0) {
-      notes.push(el('div', 'mc-ok', 'Alle Maße in der Toleranz.'));
+    } else if (open === 0 && !rough) {
+      notes.push(el('div', 'mc-ok', 'Alle Maße und Oberflächen passen.'));
     } else {
       notes.push(el('div', 'mc-dim', `${open} Maße offen. Ungeprüft verwenden geht, aber Fehler merkt dann erst der Kunde.`));
     }
+    if (rough) notes.push(el('div', 'mc-bad', `${rough.surface.label}: zu rau. Kleinerer Vorschub, größerer Eckenradius, passende Schnittgeschwindigkeit oder frische Platte helfen.`));
     this.sub.replaceChildren(el('div', 'mc-title', `Prüfprotokoll · Teil ${inspection.nr}`), table, ...notes);
   }
 

@@ -1,4 +1,7 @@
-import { MIN_PIECE } from '../cnc/supply';
+import { parseMachine, type SavedMachine } from '../cnc/machineState';
+import { normalizeToolTable, normalizeWorkOffsets, type ToolTable, type WorkOffsets } from '../cnc/toolTable';
+import { BAUER_DL180 } from '../data/machines';
+import { DIFFICULTIES, type DifficultyId } from '../data/difficulty';
 import { SHIFT_END, SHIFT_START } from '../data/shift';
 import { MAX_REPUTATION } from '../data/shipping';
 import type { MoneyEntry } from './economy';
@@ -9,12 +12,34 @@ import type { SavedZeros } from '../cnc/machineSession';
 import type { DrawingData, DrawingEntry } from './drawings';
 import type { Upkeep } from '../cnc/upkeep';
 import type { Plates } from './toolStore';
+import { copyLibrary, parseLibrary, type TestbenchState } from './programStore';
+import { parseTutorial, type TutorialData } from './tutorialState';
 
-/** Automatischer Spielstand. Speicherplätze, Export und Import folgen in M5. */
-export const SAVE_VERSION = 1;
+/**
+ * Spielstand. Version 1 (M4) kannte weder Programme noch Werkzeuge noch den Zustand der Maschine;
+ * die fehlenden Angaben sind beim Laden null und werden mit Startwerten gefüllt.
+ */
+export const SAVE_VERSION = 2;
+/** Längster Firmenname */
+export const MAX_COMPANY = 28;
+export const DEFAULT_COMPANY = 'Garagenwerkstatt';
 
 export interface SaveData {
   version: number;
+  company: string;
+  difficulty: DifficultyId;
+  /** echte Spielzeit in Sekunden */
+  playSeconds: number;
+  /** Zeitpunkt des Speicherns (ms seit 1970) */
+  savedAt: number;
+  /** Werkzeugtabelle, Nullpunkte, Programme und Maschine; null bei Spielständen vor M5 */
+  toolTable: ToolTable | null;
+  workOffsets: WorkOffsets | null;
+  library: TestbenchState | null;
+  machine: SavedMachine | null;
+  /** Auftrag, dessen Material an der Maschine liegt */
+  attachedId: number | null;
+  tutorial: TutorialData | null;
   day: number;
   minute: number;
   balance: number;
@@ -32,9 +57,19 @@ export interface SaveData {
   seed: number | null;
 }
 
-export function createSave(game: Game): SaveData {
+export function createSave(game: Game, savedAt = Date.now()): SaveData {
   return {
     version: SAVE_VERSION,
+    company: game.company,
+    difficulty: game.difficulty.id,
+    playSeconds: Math.round(game.playSeconds),
+    savedAt,
+    toolTable: structuredClone(game.session.toolTable),
+    workOffsets: structuredClone(game.session.workOffsets),
+    library: copyLibrary(game.library),
+    machine: game.session.saveState(),
+    attachedId: game.attachedOrder?.id ?? null,
+    tutorial: structuredClone(game.tutorial),
     day: game.clock.day,
     minute: game.clock.minute,
     balance: game.economy.balance,
@@ -50,18 +85,9 @@ export function createSave(game: Game): SaveData {
   };
 }
 
-/** Aufträge samt dem Material, das gerade in der Maschine steckt */
 function saveOrders(game: Game): OrderBookData {
   game.syncOrder();
-  const data = structuredClone({ orders: game.orders.orders, mails: game.orders.mails, reputation: game.orders.reputation });
-  const attached = game.attachedOrder;
-  const inside = attached ? game.session.materialInside() : null;
-  const copy = attached ? data.orders.find((o) => o.id === attached.id) : undefined;
-  if (copy?.supply && inside && inside.length >= MIN_PIECE) {
-    const end = inside.end?.saveEnd();
-    copy.supply.pieces.push({ length: Math.floor(inside.length * 10) / 10, count: 1, ...(end ? { end } : {}) });
-  }
-  return data;
+  return structuredClone({ orders: game.orders.orders, mails: game.orders.mails, reputation: game.orders.reputation });
 }
 
 const isNumber = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
@@ -76,12 +102,24 @@ export function parseSave(text: string | null): SaveData | null {
   } catch {
     return null;
   }
-  if (!isRecord(data) || data.version !== SAVE_VERSION) return null;
+  if (!isRecord(data) || (data.version !== 1 && data.version !== SAVE_VERSION)) return null;
   if (!isNumber(data.day) || data.day < 1 || !isNumber(data.minute) || !isNumber(data.balance)) return null;
   const entries = Array.isArray(data.entries) ? data.entries : [];
   const player = isRecord(data.player) && isNumber(data.player.x) && isNumber(data.player.y) ? { x: data.player.x, y: data.player.y } : null;
+  const zeros = parseZeros(data.zeros);
+  const machineZeros = isRecord(data.machine) ? parseZeros(data.machine.zeros) : null;
   return {
     version: SAVE_VERSION,
+    company: cleanCompany(data.company),
+    difficulty: DIFFICULTIES.find((d) => d.id === data.difficulty)?.id ?? 'lernmodus',
+    playSeconds: isNumber(data.playSeconds) ? Math.max(0, data.playSeconds) : 0,
+    savedAt: isNumber(data.savedAt) ? data.savedAt : 0,
+    toolTable: normalizeToolTable(data.toolTable, BAUER_DL180.turretSlots),
+    workOffsets: isRecord(data.workOffsets) ? normalizeWorkOffsets(data.workOffsets) : null,
+    library: parseLibrary(data.library),
+    machine: parseMachine(data.machine, machineZeros),
+    attachedId: isNumber(data.attachedId) ? data.attachedId : null,
+    tutorial: parseTutorial(data.tutorial),
     day: Math.floor(data.day),
     minute: Math.min(SHIFT_END, Math.max(SHIFT_START, data.minute)),
     balance: data.balance,
@@ -90,11 +128,17 @@ export function parseSave(text: string | null): SaveData | null {
     materials: parseMaterials(data.materials),
     orders: parseOrders(data.orders),
     drawings: parseDrawings(data.drawings),
-    zeros: parseZeros(data.zeros),
+    zeros,
     upkeep: parseUpkeep(data.upkeep),
     seed: isNumber(data.seed) ? data.seed : null,
     plates: isRecord(data.plates) ? (Object.fromEntries(Object.entries(data.plates).filter(([, n]) => isNumber(n) && n >= 0)) as Plates) : null,
   };
+}
+
+/** Firmenname: kurz, ohne Sonderzeichen am Rand; leer = Standardname */
+export function cleanCompany(value: unknown): string {
+  const name = typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, MAX_COMPANY) : '';
+  return name || DEFAULT_COMPANY;
 }
 
 const STATUSES = ['anfrage', 'angenommen', 'maschine', 'fertig', 'geliefert', 'abgelehnt', 'verfallen'];

@@ -4,6 +4,7 @@ import { formatDecimal } from '../core/decimal';
 import { formatMoney } from '../core/economy';
 import type { Game } from '../core/game';
 import { workshopTip } from '../core/tips';
+import type { PcView } from '../core/tutorial';
 import { findCustomer } from '../data/customers';
 import { findPart } from '../data/parts';
 import { el } from './dom';
@@ -12,6 +13,7 @@ import { PROGRESS_CSS, progressBar, progressText } from './orderProgress';
 import { UPKEEP_CSS } from './upkeepView';
 import { THEME_CSS } from './theme';
 import { PcBrowser, PC_CSS } from './pcBrowser';
+import { tipsAllowed } from './playSession';
 
 /** Anzeigen und Fenster der Werkstatt als HTML über dem Spielbild (interne Pixel, 640 × 360). */
 
@@ -57,6 +59,7 @@ const CSS = `
 
 export interface WorkshopUIHost {
   endShift(): void;
+  openMenu(): void;
 }
 
 export interface WorkshopLabel {
@@ -86,6 +89,9 @@ export class WorkshopUI {
   private readonly labels = el('div', 'ws-labels');
   private readonly hint = el('div', 'ws-hint');
   private window: HTMLElement | null = null;
+  /** Kennung des offenen Fensters (Platz in der Werkstatt) */
+  private windowId: string | null = null;
+  private pc: PcBrowser | null = null;
   private readonly toast = el('div', 'ws-toast');
   private toastUntil = 0;
   private readonly quests = el('div', 'ws-quests');
@@ -115,7 +121,9 @@ export class WorkshopUI {
     }
     const end = this.button('Feierabend', () => this.host.endShift());
     end.title = 'Den Tag beenden';
-    bar.append(this.day, this.clock, speeds, end, this.reputation, this.money);
+    const menu = this.button('☰ Menü', () => this.host.openMenu());
+    menu.title = 'Pausenmenü (Esc)';
+    bar.append(menu, this.day, this.clock, speeds, end, this.reputation, this.money);
     this.reputation.title = 'Ruf (0 bis 10): steigt mit pünktlichen, fehlerfreien Lieferungen';
     this.toast.hidden = true;
     this.root.append(this.labels, this.quests, this.tip, bar, this.hint, this.toast);
@@ -150,7 +158,13 @@ export class WorkshopUI {
     return b;
   }
 
+  /** Was gerade offen ist (fürs Tutorial) */
+  get view(): { window: string | null; pc: PcView | null } {
+    return { window: this.window ? (this.windowId ?? 'fenster') : null, pc: this.window && this.pc ? this.pc.view : null };
+  }
+
   setSpeed(speed: GameSpeed): void {
+    if (speed === 0 && this.game.speed !== 0) this.game.track('pause');
     this.game.speed = speed;
     this.update();
   }
@@ -176,7 +190,7 @@ export class WorkshopUI {
     // Heinz überlegt zweimal je Sekunde
     if (performance.now() - this.tipTime > 500) {
       this.tipTime = performance.now();
-      const text = workshopTip(this.game);
+      const text = tipsAllowed(this.game) ? workshopTip(this.game) : null;
       this.tip.hidden = text === null;
       if (text && this.tip.dataset.text !== text) {
         this.tip.dataset.text = text;
@@ -251,8 +265,10 @@ export class WorkshopUI {
     return this.window !== null;
   }
 
-  openWindow(title: string, body: readonly Node[], closeLabel: string, onClose: () => void = () => {}, wide = false, extra: readonly WindowButton[] = []): void {
+  openWindow(title: string, body: readonly Node[], closeLabel: string, onClose: () => void = () => {}, wide = false, extra: readonly WindowButton[] = [], id: string | null = null): void {
     this.window?.remove();
+    this.pc = null;
+    this.windowId = id;
     const win = el('div', wide ? 'ws-window wide' : 'ws-window');
     const content = el('div', 'ws-window-body');
     content.append(...body);
@@ -278,6 +294,8 @@ export class WorkshopUI {
     this.window?.remove();
     const pc = new PcBrowser(this.game, { close: () => this.closeWindow(), changed });
     this.window = pc.element;
+    this.windowId = 'buero';
+    this.pc = pc;
     this.onClose = changed;
     this.primary = null;
     this.root.append(pc.element);
@@ -294,6 +312,8 @@ export class WorkshopUI {
     const done = this.onClose;
     this.window?.remove();
     this.window = null;
+    this.windowId = null;
+    this.pc = null;
     this.onClose = null;
     this.primary = null;
     done?.();
@@ -313,6 +333,9 @@ export class WorkshopUI {
       [row('Einnahmen', formatMoney(income)), row('Ausgaben', formatMoney(expenses)), row('Kontostand', formatMoney(economy.balance)), row('Ruf', formatDecimal(this.game.orders.reputation, 2))],
       'Nächster Tag',
       onNext,
+      false,
+      [],
+      'feierabend',
     );
   }
 }

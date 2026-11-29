@@ -2,6 +2,7 @@ import { PALETTE as P } from '../art/palette';
 import { formatMoney } from '../core/economy';
 import { formatDecimal, parseDecimal } from '../core/decimal';
 import type { Game } from '../core/game';
+import type { PcView } from '../core/tutorial';
 import { matchesMaterial, type MaterialQuery } from '../core/materialStore';
 import { findMaterial, MATERIALS } from '../data/materials';
 import { BAR_LENGTH, DELIVERIES, DIAMETERS, MATERIAL_PRICES, type DeliveryMode } from '../data/prices';
@@ -112,6 +113,12 @@ export class PcBrowser {
     this.site = game.orders.unread > 0 ? 'post' : 'erp';
     this.orderId = game.orders.active[0]?.id ?? null;
     this.render();
+  }
+
+  /** Was gerade offen ist (fürs Tutorial) */
+  get view(): PcView {
+    const mail = this.game.orders.mails.find((m) => m.id === this.mailId);
+    return { site: this.site, erpTab: this.erpTab, mailOpen: mail !== undefined, mailOrder: mail?.orderId ?? null, orderId: this.orderId };
   }
 
   private go(site: Site): void {

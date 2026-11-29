@@ -8,6 +8,11 @@ export interface Softkey {
   active?: boolean;
 }
 
+/** Beschriftung ohne Zeilenumbrüche und Trennstriche, z. B. „Simu-\nlation“ → „Simulation“ (Kennung fürs Tutorial) */
+export function keyName(label: string): string {
+  return label.replace(/-\n(?=[a-zäöü])/g, '').replace(/-\n/g, '-').replace(/\n/g, ' ');
+}
+
 export const EMPTY: Softkey = { label: '' };
 /** acht leere Softkeys */
 export const NO_KEYS: Softkey[] = Array.from({ length: 8 }, () => EMPTY);

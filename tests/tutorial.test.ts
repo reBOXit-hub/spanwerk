@@ -1,0 +1,866 @@
+import { describe, expect, it } from 'vitest';
+import { HOME, PROBE, type MachineSession } from '../src/cnc/machineSession';
+import { createDefaultHeader, type Program, type ProgramHeader } from '../src/cnc/program';
+import { simulateProgram } from '../src/cnc/simulator';
+import { createDefaultToolTable, createDefaultWorkOffsets, findTool, updateTool } from '../src/cnc/toolTable';
+import { trueToolLengths } from '../src/cnc/toolTruth';
+import { caliperReading } from '../src/cnc/inspection';
+import { measurePart } from '../src/cnc/measurement';
+import { Game } from '../src/core/game';
+import { partLength, partMaxDiameter, usualDiameter } from '../src/core/orders';
+import { buildProgram, type ProgramTask } from '../src/core/programTasks';
+import { createSave, parseSave } from '../src/core/save';
+import { EMPTY_VIEW, MAX_SENTENCES, TIP_AFTER_MS, Tutorial, type ControlView, type StepContext, type UiView } from '../src/core/tutorial';
+import type { HelpLevel } from '../src/core/tutorialState';
+import { INTRO } from '../src/data/intro';
+import { LESSON_IDS } from '../src/data/lessonIds';
+import { LESSONS } from '../src/data/lessons';
+import { faceMove, probeMove } from '../src/data/lessons/helpers';
+import { BOLT, CAP_1, CAP_2, SPACER_1, SPACER_2 } from '../src/data/lessons/tasks';
+import { BAUER_DL180 } from '../src/data/machines';
+import { MECHANICS } from '../src/data/mechanics';
+import { findPart } from '../src/data/parts';
+
+// ------------------------------------------------------------------ Automatischer Spieler
+
+const PLAN: ControlView = {
+  mode: 'plan', menu: 'main', selected: -1, marking: false, copied: 0, clipboardOpen: false, mask: null, sim: null, manager: null, offset: null,
+  panel: 'start', tsm: { tool: '', rpm: '', dir: 'M3' }, toolPicker: false, dialog: null, clampLength: 0, bench: false, ruler: false, wheelAxis: 'Z', wheelStep: 0.01,
+};
+
+/** Spielt das Tutorial am Kern durch: macht, was die Oberfläche machen würde. */
+class Bot {
+  readonly game: Game;
+  tutorial: Tutorial;
+  time = 0;
+  ui: UiView = { ...EMPTY_VIEW };
+  /** gesehene Schritte */
+  readonly seen: string[] = [];
+  /** was dem Spieler gesagt wurde */
+  readonly told: string[] = [];
+
+  constructor(help: HelpLevel) {
+    this.game = new Game(BAUER_DL180, { toolTable: createDefaultToolTable(BAUER_DL180.turretSlots, () => 0.37), workOffsets: createDefaultWorkOffsets() }, null, 42, { company: 'Bot', difficulty: 'lernmodus', help });
+    this.tutorial = new Tutorial(this.game, LESSONS, () => this.time);
+  }
+
+  get s(): MachineSession {
+    return this.game.session;
+  }
+
+  // -------------------------------------------------- Wege
+
+  control(change: Partial<ControlView>): void {
+    this.ui = { place: 'steuerung', window: null, pc: null, control: { ...PLAN, ...(this.ui.control ?? {}), ...change } };
+  }
+
+  workshop(window: string | null = null): void {
+    if (this.ui.place === 'steuerung') this.game.leaveMachine();
+    this.ui = { place: 'werkstatt', window, pc: null, control: null };
+  }
+
+  pc(site: string, change: Partial<NonNullable<UiView['pc']>> = {}): void {
+    if (this.ui.place === 'steuerung') this.game.leaveMachine();
+    this.ui = { place: 'werkstatt', window: 'buero', control: null, pc: { site, erpTab: 'auftraege', mailOrder: null, mailOpen: false, orderId: null, ...change } };
+  }
+
+  toControl(): void {
+    if (this.ui.place === 'steuerung') return;
+    this.game.enterMachine();
+    this.control({ ...PLAN });
+  }
+
+  machine(mode: 'JOG' | 'AUTO'): void {
+    this.toControl();
+    const lib = this.game.library;
+    this.game.prepareJob(lib.partId);
+    this.s.loadJob({ id: lib.activeProgramId, program: lib.program, materialId: lib.materialId, part: findPart(lib.partId) });
+    if (this.s.mode !== mode) this.ok(this.s.setMode(mode));
+    this.control({ mode: 'machine', panel: 'start', dialog: null, bench: false });
+  }
+
+  plan(): void {
+    this.toControl();
+    this.control({ mode: 'plan', bench: false, manager: null, sim: null, offset: null });
+  }
+
+  ok(result: { ok: boolean; message?: string }): void {
+    expect(result.ok, `${this.tutorial.lesson?.id}/${this.tutorial.step?.id}: ${result.message}`).toBe(true);
+  }
+
+  door(state: 'zu' | 'offen'): void {
+    if (this.s.spindle.on && state === 'offen') this.s.reset();
+    if (this.s.door !== state) this.ok(this.s.toggleDoor());
+  }
+
+  // -------------------------------------------------- Handgriffe
+
+  clamp(kind: 'stange' | 'halbfertig' = 'stange'): void {
+    this.machine('JOG');
+    this.door('offen');
+    this.ok(this.s.clampBlank(kind, kind === 'stange' ? this.s.requiredProtrusion : undefined));
+    this.door('zu');
+  }
+
+  jog(axis: 'X' | 'Z', dir: 1 | -1, seconds: number): void {
+    this.s.jogKey = { axis, dir, rapid: false };
+    for (let t = 0; t < seconds && this.s.jogKey; t += 0.02) this.s.update(0.02);
+    this.s.jogKey = null;
+  }
+
+  probe(id: string): void {
+    const s = this.s;
+    s.override = 1;
+    this.machine('JOG');
+    s.pos = { x: HOME.x, z: HOME.z };
+    if (s.spindle.on) s.reset();
+    this.ok(s.applyTsm(id, null, 'M3'));
+    if (!s.probeOut) this.ok(s.startToolMeasure());
+    this.control({ panel: 'werkzeug' });
+    const truth = trueToolLengths(findTool(s.toolTable, id)!);
+    s.pos.z = (PROBE.zMin + PROBE.zMax) / 2 + truth.Z;
+    this.jog('X', -1, 20);
+    expect(s.probeTouched.X).toBe(true);
+    this.jog('X', 1, 0.5);
+    s.pos.z = PROBE.zMax + 20 + truth.Z;
+    s.pos.x = PROBE.rMin + PROBE.rMax + truth.X;
+    this.jog('Z', -1, 20);
+    expect(s.probeTouched.Z).toBe(true);
+    s.pos = { x: HOME.x, z: HOME.z };
+  }
+
+  /** Werkzeug vor die Planfläche: gap in mm, Schneide auf halbem Radius */
+  beforeFace(gapZ: number): void {
+    const s = this.s;
+    const real = s.realGap()!;
+    s.pos.z += gapZ - real.Z;
+    s.pos.x += 2 * (-s.clamp!.stock.maxRadius() / 2 - real.X);
+  }
+
+  scratch(): void {
+    this.beforeFace(1);
+    for (let i = 0; i < 400 && !this.s.contact; i++) this.s.handwheel('Z', -1, 0.01);
+    expect(this.s.contact).not.toBeNull();
+  }
+
+  zeroManual(): void {
+    const s = this.s;
+    s.override = 1;
+    this.machine('JOG');
+    s.pos = { x: HOME.x, z: HOME.z };
+    this.ok(s.applyTsm('SCHLICHTER_35', 1500, 'M3'));
+    this.scratch();
+    this.ok(s.setZeroManual(Math.round(((s.clamp!.knownAllowance ?? 0.5) - s.scratchDepth) * 100) / 100));
+    s.reset();
+    s.pos = { x: HOME.x, z: HOME.z };
+  }
+
+  runAll(): void {
+    const s = this.s;
+    s.tempo = 10;
+    s.override = 1;
+    for (let k = 0; k < 400; k++) {
+      if (s.run?.state !== 'laeuft') {
+        if (s.run?.state === 'fertig') break;
+        this.ok(s.ncStart());
+      }
+      for (let i = 0; i < 20000 && s.run?.state === 'laeuft'; i++) s.update(0.05);
+      expect(s.crash, s.crash?.explanation).toBeNull();
+    }
+    expect(s.run?.state).toBe('fertig');
+  }
+
+  takeOut(): void {
+    this.door('offen');
+    this.ok(this.s.takePart());
+  }
+
+  measureAll(): void {
+    const inspection = this.s.inspection!;
+    const part = findPart(inspection.partId)!;
+    const real = measurePart({ ...part, dimensions: inspection.rows.map((r) => r.dimension) }, inspection.stock);
+    inspection.rows.forEach((row, i) => {
+      const actual = real[i]!.actual;
+      expect(actual, `${row.dimension.label} nicht messbar`).not.toBeNull();
+      row.reading = caliperReading(actual!);
+      row.status = real[i]!.status;
+      expect(`${row.dimension.label} ${row.status}`).toContain('passend');
+      this.s.bookMeasurement(row.dimension.label);
+    });
+  }
+
+  // -------------------------------------------------- Programme
+
+  header(partId: string): ProgramHeader {
+    const part = findPart(partId)!;
+    const order = this.game.orders.active.find((o) => o.partId === partId && o.supply);
+    const XA = order?.supply?.diameter ?? Math.max(usualDiameter(part), Math.ceil(partMaxDiameter(part)));
+    const ZB = -(Math.ceil(partLength(part)) + 8);
+    return { ...createDefaultHeader(), XA, ZA: 1, ZB, ZI: ZB - 20, XRA: XA + 6 };
+  }
+
+  newProgram(name: string, partId: string): void {
+    const program: Program = { name, header: partId ? this.header(partId) : createDefaultHeader(), steps: [] };
+    const id = `bot-${name}`;
+    this.game.library.managerPrograms.push({ id, program, materialId: findPart(partId)?.material ?? '11SMnPb30', partId, tutorial: false, folder: 'Kunden' });
+    this.game.activateProgram(id);
+    this.game.track('programm-offen');
+  }
+
+  edit(change: (program: Program) => void): void {
+    const lib = this.game.library;
+    change(lib.program);
+    const file = lib.managerPrograms.find((f) => f.id === lib.activeProgramId)!;
+    file.program = structuredClone(lib.program);
+  }
+
+  fill(task: ProgramTask, count = task.steps.length): void {
+    this.edit((p) => {
+      const done = buildProgram(p.name, p.header, task);
+      p.header = done.header;
+      p.steps = done.steps.slice(0, count);
+    });
+    this.game.track('kopf-ok');
+  }
+
+  simulate(): void {
+    const { program, materialId } = this.game.library;
+    const result = simulateProgram(program, { materialId });
+    expect(result.issues.filter((i) => i.severity === 'fehler').map((i) => i.message)).toEqual([]);
+    expect(result.crash).toBeNull();
+    this.control({ mode: 'sim', sim: { done: true, valid: true } });
+    this.game.track('sim-gut');
+  }
+
+  // -------------------------------------------------- Schleife
+
+  tick(ms = 250): void {
+    this.time += ms;
+    this.tutorial.update(this.ui);
+  }
+
+  /** Spielt, bis die Lektion zu Ende ist (oder der Schritt `until` dran ist). */
+  play(lessonId: string, until = ''): void {
+    for (let i = 0; i < 400; i++) {
+      this.tick();
+      const card = this.tutorial.card();
+      if (!card || card.kind !== 'schritt' || this.tutorial.step?.id === until) return;
+      const id = this.tutorial.step!.id;
+      if (this.seen.at(-1) !== `${lessonId}/${id}`) {
+        this.seen.push(`${lessonId}/${id}`);
+        this.told.push(card.text);
+        continue;
+      }
+      if (card.done) continue;
+      if (card.canContinue) {
+        this.tutorial.next();
+        continue;
+      }
+      const act = ACTIONS[`${lessonId}/${id}`] ?? ACTIONS[id];
+      if (!act) throw new Error(`Der Bot weiß nicht, was bei ${lessonId}/${id} zu tun ist (${card.text}).`);
+      act(this);
+      this.tick(10);
+    }
+    throw new Error(`Lektion ${lessonId} hängt bei ${this.tutorial.step?.id}: ${JSON.stringify(this.tutorial.card())}`);
+  }
+}
+
+const order = (b: Bot) => b.game.orders.find(b.game.tutorial.order!)!;
+
+/** Was bei jedem Schritt zu tun ist, so wie es Heinz sagt */
+const ACTIONS: Readonly<Record<string, (b: Bot) => void>> = {
+  // Lektion 1
+  laufen: (b) => {
+    for (let i = 0; i < 3; i++) b.game.track('schritte');
+  },
+  benutzen: (b) => b.game.track('kaffee'),
+  lager: (b) => {
+    b.workshop('materiallager');
+    b.game.track('lager-offen');
+  },
+  wagen: (b) => {
+    b.workshop('werkzeugwagen');
+    b.game.track('wagen-offen');
+  },
+  tempo: (b) => {
+    b.workshop();
+    b.game.speed = 2;
+  },
+  pause: (b) => {
+    b.game.track('pause');
+    b.game.speed = 1;
+  },
+  speichern: (b) => b.game.track('gespeichert'),
+  // Lektion 2
+  hin: (b) => b.toControl(),
+  jog: (b) => b.machine('JOG'),
+  'tuer-auf': (b) => b.door('offen'),
+  'erster-span/spannen': (b) => b.ok(b.s.clampBlank('stange', 33)),
+  'tuer-zu': (b) => b.door('zu'),
+  tsm: (b) => b.ok(b.s.applyTsm('SCHRUPPER_80', 2000, 'M3')),
+  anfahren: (b) => b.beforeFace(8),
+  ankratzen: (b) => {
+    b.control({ wheelAxis: 'Z', wheelStep: 0.1 });
+    b.scratch();
+  },
+  'erster-span/regler': (b) => {
+    b.s.override = 0.3;
+  },
+  planen: (b) => {
+    const s = b.s;
+    b.jog('X', 1, 4);
+    for (let i = 0; i < 400 && s.realGap()!.X < 1; i++) s.handwheel('X', 1, 0.1);
+    s.handwheel('Z', -5, 0.1);
+    b.jog('X', -1, 8);
+    expect(s.crash, s.crash?.explanation).toBeNull();
+  },
+  'not-aus': (b) => b.s.emergencyStop(),
+  reset: (b) => b.ok(b.s.reset()),
+  freifahren: (b) => {
+    b.s.override = 1;
+    b.jog('X', 1, 4);
+    b.jog('Z', 1, 3);
+  },
+  // Lektion 3
+  taster: (b) => {
+    b.machine('JOG');
+    b.s.pos = { x: HOME.x, z: HOME.z };
+    b.ok(b.s.startToolMeasure());
+    b.control({ panel: 'werkzeug' });
+  },
+  'x-antasten': (b) => b.probe('SCHRUPPER_80'),
+  'z-antasten': (b) => b.probe('SCHRUPPER_80'),
+  'messen-SCHLICHTER_35': (b) => b.probe('SCHLICHTER_35'),
+  'messen-ABSTECHER_3': (b) => b.probe('ABSTECHER_3'),
+  fertig: (b) => {
+    b.s.endToolMeasure();
+    b.control({ panel: 'start' });
+  },
+  ofs: (b) => b.control({ mode: 'offset', offset: { tab: 'liste', row: 'P1', form: null } }),
+  zurueck: (b) => b.machine('JOG'),
+  rohteil: (b) => b.clamp(),
+  'einrichten/auto': (b) => b.ok(b.s.setZeroAuto()),
+  // Lektion 4
+  pm: (b) => {
+    b.toControl();
+    b.control({ mode: 'manager', manager: { form: null, partId: '', directory: false, generator: false, folder: 'Tutorials' } });
+  },
+  'programmieren/neu': (b) => {
+    b.newProgram('MEIN_BOLZEN', 'anschlagbolzen');
+    b.plan();
+  },
+  zeichnung: (b) => {
+    b.game.track('klemmbrett');
+    b.control({ clipboardOpen: true });
+  },
+  zu: (b) => b.control({ clipboardOpen: false }),
+  kopf: (b) => b.game.track('kopf-ok'),
+  ...Object.fromEntries([1, 2, 3, 4, 5].map((n) => [`zyklus-anschlagbolzen-${n}`, (b: Bot) => b.fill(BOLT, n)])),
+  simulation: (b) => b.simulate(),
+  // Lektion 5
+  'einfahren/spannen': (b) => b.clamp(),
+  werkzeuge: (b) => {
+    for (const id of ['SCHRUPPER_80', 'SCHLICHTER_35', 'ABSTECHER_3']) b.probe(id);
+    b.s.endToolMeasure();
+  },
+  nullpunkt: (b) => {
+    b.machine('JOG');
+    b.ok(b.s.setZeroAuto());
+  },
+  'einfahren/auto': (b) => b.machine('AUTO'),
+  einzelsatz: (b) => {
+    b.s.single = 'schritt';
+  },
+  regler: (b) => {
+    b.s.override = 0.3;
+  },
+  'einfahren/start': (b) => {
+    b.s.single = 'schritt';
+    b.ok(b.s.ncStart());
+    for (let i = 0; i < 20000 && b.s.run?.state === 'laeuft'; i++) b.s.update(0.05);
+  },
+  stopp: (b) => {
+    b.s.ncStop();
+    b.door('offen');
+  },
+  lineal: (b) => {
+    b.control({ ruler: true });
+    expect(b.s.readRuler('X')).not.toBeNull();
+    expect(b.s.readRuler('Z')).not.toBeNull();
+  },
+  weiter: (b) => {
+    b.control({ ruler: false });
+    b.door('zu');
+    b.ok(b.s.ncStart());
+  },
+  durchlauf: (b) => b.runAll(),
+  entnehmen: (b) => b.takeOut(),
+  messplatz: (b) => b.control({ bench: true }),
+  messen: (b) => b.measureAll(),
+  entscheiden: (b) => {
+    b.s.decide('fertig');
+    b.control({ bench: false });
+  },
+  korrektur: (b) => {
+    const t = findTool(b.s.toolTable, 'SCHLICHTER_35')!;
+    const r = updateTool(b.s.toolTable, { ...t, wearX: -0.02 });
+    if (r.ok) b.s.setTables(r.table, b.s.workOffsets);
+    b.control({ mode: 'offset', offset: { tab: 'verschleiss', row: 'P2', form: null } });
+  },
+  // Lektion 6
+  markieren: (b) => b.control({ mode: 'plan', copied: 5 }),
+  'zwei-spannungen/neu': (b) => {
+    b.newProgram('DISTANZ_S1', 'distanzbolzen');
+    b.plan();
+  },
+  einfuegen: (b) => b.edit((p) => {
+    p.steps = buildProgram('', p.header, BOLT).steps;
+  }),
+  anpassen: (b) => b.fill(SPACER_1),
+  sim1: (b) => {
+    b.plan();
+    b.simulate();
+  },
+  einrichten1: (b) => {
+    b.clamp();
+    if (b.s.zeroState !== 'ok') b.ok(b.s.setZeroAuto());
+  },
+  fahren1: (b) => {
+    b.machine('AUTO');
+    b.runAll();
+  },
+  entnehmen1: (b) => b.takeOut(),
+  messen1: (b) => {
+    b.control({ bench: true });
+    b.measureAll();
+  },
+  halb: (b) => {
+    b.s.decide('spannung1');
+    b.control({ bench: false });
+  },
+  neu2: (b) => {
+    b.newProgram('DISTANZ_S2', 'distanzbolzen');
+    b.plan();
+  },
+  kopf2: (b) => b.fill(SPACER_2, 0),
+  zyklen2: (b) => b.fill(SPACER_2),
+  'zwei-spannungen/sim2': (b) => {
+    b.plan();
+    b.simulate();
+  },
+  umspannen: (b) => b.clamp('halbfertig'),
+  'kratzen-vorbereiten': (b) => {
+    b.s.pos = { x: HOME.x, z: HOME.z };
+    b.ok(b.s.applyTsm('SCHLICHTER_35', 1500, 'M3'));
+    b.beforeFace(5);
+  },
+  nullpunkt2: (b) => b.zeroManual(),
+  fahren2: (b) => {
+    b.machine('AUTO');
+    b.runAll();
+  },
+  fertig2: (b) => {
+    if (!b.s.inspection) b.takeOut();
+    b.measureAll();
+    b.s.decide('fertig');
+  },
+  // Lektion 7
+  pc: (b) => b.pc('post'),
+  mail: (b) => b.pc('post', { mailOpen: true, mailOrder: order(b).id }),
+  annehmen: (b) => {
+    expect(b.game.orders.accept(order(b).id)).toBe(true);
+  },
+  erp: (b) => b.pc('erp', { orderId: order(b).id }),
+  reservieren: (b) => {
+    const bar = b.game.materials.items.find((i) => i.materialId === 'S235JR' && i.diameter === 30)!;
+    b.ok(b.game.assignMaterial(order(b).id, bar.id, 1));
+  },
+  freigeben: (b) => b.ok(b.game.startOrder(order(b).id)),
+  maschine: (b) => {
+    b.workshop();
+    b.toControl();
+  },
+  programm1: (b) => {
+    b.newProgram('KAPPE_S1', 'hb-0008');
+    b.plan();
+    b.fill(CAP_1);
+  },
+  erstteil: (b) => {
+    b.clamp();
+    b.ok(b.s.setZeroAuto());
+    b.machine('AUTO');
+    b.runAll();
+    b.takeOut();
+    b.measureAll();
+    b.s.decide('spannung1');
+  },
+  weggehen: (b) => {
+    b.clamp();
+    b.machine('AUTO');
+    b.s.single = 'aus';
+    b.ok(b.s.ncStart());
+    b.workshop();
+    for (let i = 0; i < 4000 && b.s.run?.state === 'laeuft'; i++) b.s.runUnattended(1);
+    expect(b.s.run?.state).toBe('fertig');
+  },
+  zweites: (b) => {
+    b.machine('AUTO');
+    b.takeOut();
+    b.measureAll();
+    b.s.decide('spannung1');
+  },
+  programm2: (b) => {
+    b.newProgram('KAPPE_S2', 'hb-0008');
+    b.plan();
+    b.fill(CAP_2);
+  },
+  'auftrag/sim2': (b) => {
+    b.plan();
+    b.simulate();
+  },
+  fertigstellen: (b) => {
+    for (let i = 0; i < 2; i++) {
+      b.clamp('halbfertig');
+      if (b.s.zeroState !== 'ok') b.zeroManual();
+      b.machine('AUTO');
+      b.runAll();
+      b.takeOut();
+      b.measureAll();
+      b.s.decide('fertig');
+      b.door('zu');
+    }
+  },
+  versand: (b) => {
+    b.workshop('versandtisch');
+    b.ok(b.game.shipOrder(order(b).id));
+  },
+  // Lektion 8
+  haendler: (b) => b.pc('werkzeug'),
+  platte: (b) => b.ok(b.game.buyPlates({ key: 'wsp-35-0.4', label: 'Wendeplatte', price: 15 }, 1)),
+  saege: (b) => {
+    b.workshop('saege');
+    const bar = b.game.materials.items.find((i) => i.length > 300)!;
+    b.ok(b.game.sawBlanks(bar.id, 60, 1));
+  },
+  wechseln: (b) => {
+    b.toControl();
+    b.control({ mode: 'offset', offset: { tab: 'verschleiss', row: 'P2', form: null } });
+    b.ok(b.game.changePlate('SCHLICHTER_35'));
+  },
+  'neu-vermessen': (b) => {
+    b.probe('SCHLICHTER_35');
+    b.s.endToolMeasure();
+  },
+  einstich: (b) => {
+    b.newProgram('FREI', '');
+    b.plan();
+    b.edit((p) => p.steps.push({ kind: 'stechen', operation: 'einstechen', tool: 'ABSTECHER_3', edge: 1, F: 0.08, speedMode: 'S', speed: 900, X1: 25, X2: 20, Z0: -10, B: 4, edges: [0, 1, 2, 3].map(() => ({ mode: 'none' as const, value: 0 })) as never }));
+  },
+  generator: (b) => {
+    b.game.drawings.generate(1, 5);
+  },
+  kss: (b) => {
+    b.workshop('werkbank');
+    b.ok(b.game.refillCoolant());
+  },
+  feierabend: (b) => b.game.startNextDay(),
+};
+
+function playAll(help: HelpLevel): Bot {
+  const bot = new Bot(help);
+  for (const id of LESSON_IDS) {
+    expect(bot.tutorial.lesson?.id).toBe(id);
+    if (id === 'auftrag' || id === 'rundgang' || id === 'betrieb') bot.workshop();
+    bot.play(id);
+    const card = bot.tutorial.card()!;
+    expect(card.kind, `${id} ${bot.tutorial.step?.id}`).toBe('geschafft');
+    expect(bot.game.tutorial.finished).toContain(id);
+    bot.tutorial.next();
+  }
+  return bot;
+}
+
+// ------------------------------------------------------------------ Durchspielen
+
+describe('Automatischer Spieler', () => {
+  for (const help of ['voll', 'normal', 'wenig'] as const) {
+    it(`schafft alle Lektionen mit Hilfe „${help}“ bis zum Spanführerschein`, () => {
+      const bot = playAll(help);
+      expect(bot.tutorial.card()?.kind).toBe('abschluss');
+      expect(bot.game.tutorial.certificate).toBe(true);
+      bot.tutorial.next();
+      expect(bot.tutorial.active).toBe(false);
+      // der Auftrag hat Geld und Ruf gebracht, die Musterprogramme liegen bereit
+      const o = order(bot);
+      expect(o.status).toBe('geliefert');
+      expect(o.parts.flatMap((p) => p.issues?.map((i) => i.text) ?? [])).toEqual([]);
+      expect(o.delivery).toMatchObject({ good: 2, bad: 0, late: false });
+      expect(bot.game.orders.reputation).toBeGreaterThan(0);
+      for (const id of ['t2-anschlagbolzen', 't3-distanzbolzen-s1', 't3-distanzbolzen-s2']) expect(bot.game.library.managerPrograms.some((f) => f.id === id)).toBe(true);
+      // ausführlich und normal bekommt man jeden Schritt zu sehen
+      if (help !== 'wenig') {
+        for (const lesson of LESSONS) for (const step of lesson.steps) expect(bot.seen, `${lesson.id}/${step.id}`).toContain(`${lesson.id}/${step.id}`);
+      }
+    }, 120000);
+  }
+
+  it('führt auch jede Lektion einzeln und ohne Vorkenntnisse durch', () => {
+    for (const id of ['erster-span', 'einrichten', 'programmieren', 'einfahren', 'zwei-spannungen', 'auftrag'] as const) {
+      const bot = new Bot('voll');
+      bot.tutorial.startLesson(id);
+      bot.workshop();
+      if (id !== 'erster-span' && id !== 'auftrag') bot.toControl();
+      // im Auftrag sind die Werkzeuge noch nicht vermessen, das holt der Bot vorher nach
+      if (id === 'auftrag' || id === 'zwei-spannungen') {
+        bot.toControl();
+        for (const t of ['SCHRUPPER_80', 'SCHLICHTER_35', 'ABSTECHER_3']) bot.probe(t);
+        bot.s.endToolMeasure();
+        if (id === 'auftrag') bot.workshop();
+        else bot.plan();
+      }
+      bot.play(id);
+      expect(bot.game.tutorial.finished, id).toContain(id);
+    }
+  }, 120000);
+
+  it('kommt nach Speichern und Laden mitten in der Lektion weiter', () => {
+    const bot = new Bot('voll');
+    bot.tutorial.startLesson('einfahren');
+    bot.toControl();
+    bot.play('einfahren', 'start');
+    expect(bot.tutorial.step?.id).toBe('start');
+    const save = parseSave(JSON.stringify(createSave(bot.game)))!;
+    const game = new Game(BAUER_DL180, { toolTable: createDefaultToolTable(BAUER_DL180.turretSlots), workOffsets: createDefaultWorkOffsets() }, save);
+    const tutorial = new Tutorial(game, LESSONS, () => 0);
+    expect(tutorial.lesson?.id).toBe('einfahren');
+    expect(tutorial.step?.id).toBe('start');
+    expect(game.session.clamp).not.toBeNull();
+
+    // genau zwischen zwei Lektionen: die Nachbesprechung kommt noch einmal, nicht die ganze Lektion
+    const first = new Bot('voll');
+    first.workshop();
+    first.play('rundgang');
+    expect(first.tutorial.card()!.kind).toBe('geschafft');
+    const again = new Game(BAUER_DL180, { toolTable: createDefaultToolTable(BAUER_DL180.turretSlots), workOffsets: createDefaultWorkOffsets() }, parseSave(JSON.stringify(createSave(first.game)))!);
+    const next = new Tutorial(again, LESSONS, () => 0);
+    expect(next.card()!.kind).toBe('geschafft');
+    next.next();
+    expect(next.lesson?.id).toBe('erster-span');
+  }, 60000);
+});
+
+// ------------------------------------------------------------------ Nur den Hinweisen folgen
+
+describe('Wer nur den Hinweisen folgt', () => {
+  const context = (bot: Bot): StepContext => ({ game: bot.game, ui: bot.ui, since: () => 0, memo: new Map() });
+  /** die markierte Achstaste kurz drücken */
+  const press = (bot: Bot, key: string) => {
+    const axis = key.at(-1) as 'X' | 'Z';
+    bot.jog(axis, key.includes('+') ? 1 : -1, 0.08);
+    expect(bot.s.crash, `${key}: ${bot.s.crash?.explanation}`).toBeNull();
+  };
+
+  it('vermisst alle Werkzeuge ohne Crash', () => {
+    const bot = new Bot('voll');
+    bot.machine('JOG');
+    for (const id of ['SCHRUPPER_80', 'SCHLICHTER_35', 'ABSTECHER_3']) {
+      bot.ok(bot.s.applyTsm(id, null, 'M3'));
+      bot.ok(bot.s.startToolMeasure());
+      for (let i = 0; i < 2000 && !findTool(bot.s.toolTable, id)!.measured; i++) press(bot, probeMove(context(bot))!.key);
+      expect(findTool(bot.s.toolTable, id)!.measured, id).toBe(true);
+      expect(probeMove(context(bot))).toBeNull();
+      bot.s.endToolMeasure();
+      bot.jog('X', 1, 4);
+      bot.jog('Z', 1, 4);
+    }
+  }, 60000);
+
+  it('fährt vor das Teil und kratzt es an', () => {
+    const bot = new Bot('voll');
+    bot.clamp();
+    bot.ok(bot.s.applyTsm('SCHRUPPER_80', 2000, 'M3'));
+    for (let i = 0; i < 2000; i++) {
+      const move = faceMove(context(bot));
+      if (!move) break;
+      press(bot, move.key);
+    }
+    expect(faceMove(context(bot))).toBeNull();
+    for (let i = 0; i < 400 && !bot.s.contact; i++) bot.s.handwheel('Z', -1, 0.1);
+    expect(bot.s.contact).not.toBeNull();
+    expect(bot.s.crash).toBeNull();
+    // und planen: abheben, zustellen, zur Mitte, immer was gerade leuchtet
+    const step = LESSONS[1]!.steps.find((x) => x.id === 'planen')!;
+    const front = bot.s.clamp!.stock.materialFront()!;
+    const c: StepContext = { ...context(bot), memo: new Map([['front', front]]) };
+    bot.s.override = 0.3;
+    for (let i = 0; i < 3000 && !step.done!(c); i++) {
+      const mark = (step.marks as (x: StepContext) => readonly string[])(c)[0]!;
+      if (mark.startsWith('panel:')) press(bot, mark);
+      else bot.s.handwheel('Z', -1, 0.1);
+    }
+    expect(step.done!(c)).toBe(true);
+    expect(bot.s.clamp!.stock.materialFront()!).toBeCloseTo(front - 0.5, 0);
+  });
+});
+
+// ------------------------------------------------------------------ Ablauf
+
+describe('Ablauf', () => {
+  it('holt verlorene Voraussetzungen nach und geht dann dort weiter', () => {
+    const bot = new Bot('voll');
+    bot.tutorial.startLesson('einfahren');
+    bot.toControl();
+    bot.play('einfahren', 'start');
+    expect(bot.tutorial.step?.id).toBe('start');
+    // jemand nimmt das Rohteil heraus
+    bot.s.clamp = null;
+    bot.tick();
+    expect(bot.tutorial.step?.id).toBe('spannen');
+    expect(bot.tutorial.card()!.advice).toContain('noch einmal');
+    bot.clamp();
+    bot.machine('AUTO');
+    bot.tick();
+    bot.tick(2000);
+    bot.tick(2000);
+    expect(bot.tutorial.step?.id).toBe('start');
+  }, 60000);
+
+  it('zeigt erst den Weg, wenn man am falschen Ort ist', () => {
+    const bot = new Bot('voll');
+    bot.tutorial.startLesson('programmieren');
+    bot.workshop();
+    bot.tick();
+    expect(bot.tutorial.card()!.text).toContain('Drehmaschine');
+    expect(bot.tutorial.card()!.marks).toEqual(['object:drehmaschine']);
+    bot.workshop('materiallager');
+    bot.tick();
+    expect(bot.tutorial.card()!.text).toContain('Esc');
+  });
+
+  it('hilft bei „normal“ erst nach 60 Sekunden oder auf Wunsch', () => {
+    const bot = new Bot('normal');
+    bot.workshop();
+    for (let i = 0; i < 4 && bot.tutorial.step?.id !== 'benutzen'; i++) {
+      bot.tick();
+      if (bot.tutorial.card()!.canContinue) bot.tutorial.next();
+      else ACTIONS[bot.tutorial.step!.id]?.(bot);
+      bot.tick();
+      bot.tick(2000);
+    }
+    expect(bot.tutorial.step?.id).toBe('benutzen');
+    bot.tick();
+    expect(bot.tutorial.card()!.marks).toEqual([]);
+    expect(bot.tutorial.card()!.canTip).toBe(true);
+    bot.tick(TIP_AFTER_MS + 1000);
+    bot.tick();
+    expect(bot.tutorial.card()!.tip).not.toBeNull();
+    expect(bot.tutorial.card()!.marks).toEqual(['object:kaffee']);
+  });
+
+  it('führt zum richtigen Programm zurück, wenn ein anderes geöffnet ist', () => {
+    const bot = new Bot('voll');
+    bot.tutorial.startLesson('einfahren');
+    bot.machine('JOG');
+    bot.play('einfahren', 'nullpunkt');
+    bot.game.activateProgram('t1-probestueck');
+    bot.plan();
+    bot.tick();
+    bot.tick();
+    expect(bot.tutorial.card()!.text).toContain('MEIN_BOLZEN');
+    expect(bot.tutorial.card()!.marks).toEqual(['mode:PM']);
+  }, 30000);
+
+  it('erklärt einen Crash und wartet, bis er erledigt ist', () => {
+    const bot = new Bot('voll');
+    bot.tutorial.startLesson('einfahren');
+    bot.machine('JOG');
+    bot.s.crash = { kind: 'futter', level: 'platte', euros: 5, minutes: 5, timeText: '', title: 'Test', explanation: 'Test', stepIndex: 0, toolId: null, point: { z: 0, r: 0 }, loss: null };
+    bot.tick();
+    expect(bot.tutorial.card()!.goal).toContain('Crash');
+    expect(bot.tutorial.card()!.marks).toEqual(['text:Zeitreise']);
+  });
+
+  it('lässt sich beenden, überspringen und wiederholen', () => {
+    const bot = new Bot('voll');
+    bot.tutorial.skipLesson();
+    expect(bot.game.tutorial.skipped).toEqual(['rundgang']);
+    expect(bot.tutorial.lesson?.id).toBe('erster-span');
+    bot.tutorial.stop();
+    expect(bot.tutorial.active).toBe(false);
+    expect(bot.tutorial.card()).toBeNull();
+    // ohne Tutorial öffnet der Betrieb: Anfragen kommen
+    expect(bot.game.orders.orders.length).toBeGreaterThan(0);
+    bot.tutorial.startLesson('rundgang');
+    expect(bot.tutorial.step?.id).toBe('hallo');
+  });
+
+  it('hält im Tutorial die Post ruhig, bis der erste Auftrag dran ist', () => {
+    const bot = new Bot('voll');
+    expect(bot.game.orders.orders).toHaveLength(0);
+    bot.game.startNextDay();
+    expect(bot.game.orders.orders).toHaveLength(0);
+    bot.tutorial.startLesson('auftrag');
+    bot.tick();
+    expect(order(bot).status).toBe('anfrage');
+    bot.game.orders.reject(order(bot).id);
+    bot.tick();
+    expect(order(bot).status).toBe('anfrage');
+  });
+});
+
+// ------------------------------------------------------------------ Versteht man alles?
+
+/** Satzenden zählen; „1. Spannung“ und „8. 10.“ sind keine */
+function sentences(text: string): number {
+  return (text.match(/(?<!\d)[.!?](?=\s|$|“)/g) ?? []).length;
+}
+
+describe('Verständlichkeit', () => {
+  it('erklärt jede eingebaute Mechanik', () => {
+    const taught = new Set(LESSONS.flatMap((l) => l.steps.flatMap((s) => s.teaches ?? [])));
+    const missing = MECHANICS.filter((m) => !taught.has(m.id)).map((m) => m.label);
+    expect(missing).toEqual([]);
+  });
+
+  it('lässt jede wichtige Mechanik auch selbst ausführen', () => {
+    const practiced = new Set(LESSONS.flatMap((l) => l.steps.filter((s) => s.done).flatMap((s) => s.teaches ?? [])));
+    const onlyRead = MECHANICS.filter((m) => m.practice && !practiced.has(m.id)).map((m) => m.label);
+    expect(onlyRead).toEqual([]);
+  });
+
+  it('hält sich an höchstens drei Sätze je Sprechblase', () => {
+    const bot = new Bot('voll');
+    const c: StepContext = { game: bot.game, ui: EMPTY_VIEW, since: () => 0, memo: new Map() };
+    const long: string[] = [];
+    for (const lesson of LESSONS) {
+      for (const step of lesson.steps) {
+        for (const key of ['voll', 'normal', 'wenig', 'tip'] as const) {
+          const value = step[key];
+          const text = typeof value === 'function' ? value(c) : value;
+          if (text && sentences(text) > MAX_SENTENCES) long.push(`${lesson.id}/${step.id} ${key}: ${sentences(text)}`);
+        }
+      }
+    }
+    for (const line of INTRO) if (line.speaker !== 'brief' && sentences(line.text) > MAX_SENTENCES) long.push(line.text);
+    expect(long).toEqual([]);
+  });
+
+  it('nennt überall eine Aufgabe, und jede Markierung hat eine bekannte Art', () => {
+    const kinds = /^(soft|mode|panel|field|offset|row|text|sel|object|area):.+/;
+    const bot = new Bot('voll');
+    const c: StepContext = { game: bot.game, ui: { place: 'steuerung', window: null, pc: null, control: PLAN }, since: () => 0, memo: new Map() };
+    for (const lesson of LESSONS) {
+      expect(lesson.learned.length).toBeGreaterThanOrEqual(3);
+      expect(new Set(lesson.steps.map((s) => s.id)).size).toBe(lesson.steps.length);
+      for (const step of lesson.steps) {
+        expect(step.goal.length, step.id).toBeGreaterThan(5);
+        expect(step.goal.length, step.id).toBeLessThan(75);
+        const marks = typeof step.marks === 'function' ? step.marks(c) : (step.marks ?? []);
+        for (const m of marks) expect(m, `${lesson.id}/${step.id}`).toMatch(kinds);
+        for (const id of step.requires ?? []) expect(lesson.steps.some((s) => s.id === id && s.done), `${step.id} → ${id}`).toBe(true);
+        if (step.done && !step.marks) expect(['speichern'], `${lesson.id}/${step.id} hat keine Markierung`).toContain(step.id);
+      }
+    }
+    expect(LESSONS.map((l) => l.id)).toEqual([...LESSON_IDS]);
+  });
+});

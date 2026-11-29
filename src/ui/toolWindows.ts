@@ -269,6 +269,11 @@ export class OffsetWindow {
     this.render();
   }
 
+  /** Was gerade offen ist (fürs Tutorial) */
+  get view(): { tab: string; row: string; form: string | null } {
+    return { tab: this.tab, row: this.rowKey, form: this.form?.type ?? null };
+  }
+
   // -------------------------------------------------- Auswahl
 
   private rows(): ToolRow[] {
@@ -642,6 +647,7 @@ export class OffsetWindow {
         input = text;
       }
       input.disabled = field.readOnly === true;
+      input.dataset.offset = field.key;
       this.inputs.set(field.key, input);
       grid.append(label, input, el('span', 'dt-unit', field.unit ?? ''));
     }

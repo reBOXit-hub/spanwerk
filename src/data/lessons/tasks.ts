@@ -1,0 +1,182 @@
+import type { FieldTask, ProgramTask, StepTask } from '../../core/programTasks';
+
+/** Programmieraufgaben der Lektionen: Anschlagbolzen, Distanzbolzen und die Zaunpfosten-Kappe. */
+
+const tool = (id: string, why: string): FieldTask => ({ key: 'tool', label: 'T (Werkzeug)', value: id, why });
+const f = (key: string, label: string, value: number, why: string, min = value, max = value): FieldTask => ({ key, label, value, min, max, why });
+
+const ROUGH = tool('SCHRUPPER_80', 'der Schrupper mit der 80°-Platte verträgt tiefe Schnitte');
+const FINE = tool('SCHLICHTER_35', 'der Schlichter hat den kleinen Eckenradius für glatte Flächen');
+const CONST_V: FieldTask = { key: 'speedMode', label: 'V / S', value: 'V', why: 'mit V bleibt die Schnittgeschwindigkeit an jedem Durchmesser gleich' };
+
+/** Planen, erst grob: lässt 0,1 mm auf der Planfläche stehen */
+function faceRough(XA: number, ZA: number): StepTask {
+  return {
+    id: 'plan-schruppen', label: 'Planen schruppen', kind: 'plan', machining: 'schruppen',
+    fields: [
+      ROUGH,
+      f('F', 'F (Vorschub)', 0.25, 'zum Schruppen sind 0,15 bis 0,35 mm je Umdrehung üblich', 0.15, 0.35),
+      CONST_V,
+      f('speed', 'V (Schnittgeschwindigkeit)', 220, 'für diesen Stahl passen etwa 180 bis 280 m/min', 150, 280),
+      f('X0', 'X0 (Start-Ø)', XA + 2, `der Schnitt beginnt außerhalb des Rohteils, also über Ø ${XA}`, XA, XA + 8),
+      f('Z0', 'Z0 (Start Z)', ZA, 'hier beginnt das Material, so viel steht das Rohteil über Z0 hinaus', ZA, ZA + 1),
+      f('X1', 'X1 (Fertig-Ø)', -1.6, 'ein Stück über die Mitte hinaus, −2 × Eckenradius 0,8, sonst bleibt ein Zapfen stehen', -3, -0.8),
+      f('Z1', 'Z1 (Ende Z)', 0, 'Z0 ist die fertige Planfläche'),
+      f('infeed', 'D (Zustellung)', 1, 'so viel nimmt jeder Schnitt weg', 0.3, 2.5),
+      f('UZ', 'UZ (Aufmaß Z)', 0.1, 'das bleibt fürs Schlichten stehen', 0.05, 0.4),
+    ],
+  };
+}
+
+function turnRough(XA: number, X1: number, Z1: number, reach: string): StepTask {
+  return {
+    id: 'laengs-schruppen', label: `Ø ${X1} schruppen`, kind: 'laengs', machining: 'schruppen',
+    fields: [
+      ROUGH,
+      f('F', 'F (Vorschub)', 0.25, 'zum Schruppen sind 0,15 bis 0,35 mm je Umdrehung üblich', 0.15, 0.35),
+      CONST_V,
+      f('speed', 'V (Schnittgeschwindigkeit)', 220, 'für diesen Stahl passen etwa 180 bis 280 m/min', 150, 280),
+      f('X0', 'X0 (Start-Ø)', XA, 'das ist der Durchmesser des Rohteils', XA, XA + 2),
+      f('Z0', 'Z0 (Start Z)', 0, 'der Absatz beginnt an der Planfläche', 0, 1),
+      f('X1', 'X1 (Fertig-Ø)', X1, `die Zeichnung verlangt Ø ${X1}, und X ist immer ein Durchmesser`),
+      f('Z1', 'Z1 (Ende Z)', Z1, reach, Z1 - 1, Z1 + 1),
+      f('infeed', 'D (Zustellung)', 1.5, 'so tief geht ein Schnitt, gemessen am Radius', 0.5, 3),
+      f('UX', 'UX (Aufmaß X)', 0.2, 'das bleibt fürs Schlichten stehen', 0.1, 0.5),
+    ],
+  };
+}
+
+function faceFine(XA: number, ZA: number): StepTask {
+  return {
+    id: 'plan-schlichten', label: 'Planen schlichten', kind: 'plan', machining: 'schlichten',
+    fields: [
+      FINE,
+      f('F', 'F (Vorschub)', 0.1, 'kleiner Vorschub, glatte Fläche', 0.05, 0.16),
+      CONST_V,
+      f('speed', 'V (Schnittgeschwindigkeit)', 240, 'beim Schlichten darf es schneller drehen', 160, 290),
+      f('X0', 'X0 (Start-Ø)', XA + 2, `der Schnitt beginnt außerhalb des Rohteils, also über Ø ${XA}`, XA, XA + 8),
+      f('Z0', 'Z0 (Start Z)', ZA, 'hier beginnt das Material', 0.1, ZA + 1),
+      f('X1', 'X1 (Fertig-Ø)', -0.8, 'bis knapp über die Mitte, −2 × Eckenradius 0,4', -2, -0.4),
+      f('Z1', 'Z1 (Ende Z)', 0, 'Z0 ist die fertige Planfläche'),
+    ],
+  };
+}
+
+function turnFine(X0: number, X1: number, Z1: number, reach: string, chamfer = 0): StepTask {
+  return {
+    id: 'laengs-schlichten', label: chamfer > 0 ? `Ø ${X1} schlichten mit Fase` : `Ø ${X1} schlichten`, kind: 'laengs', machining: 'schlichten',
+    fields: [
+      FINE,
+      f('F', 'F (Vorschub)', 0.1, 'kleiner Vorschub, glatte Fläche', 0.05, 0.16),
+      CONST_V,
+      f('speed', 'V (Schnittgeschwindigkeit)', 240, 'beim Schlichten darf es schneller drehen', 160, 290),
+      f('X0', 'X0 (Start-Ø)', X0, 'hier steht das Material vor dem Schnitt', Math.min(X0, X1), X0 + 6),
+      f('Z0', 'Z0 (Start Z)', 0, 'der Absatz beginnt an der Planfläche'),
+      f('X1', 'X1 (Fertig-Ø)', X1, `die Zeichnung verlangt Ø ${X1}`),
+      f('Z1', 'Z1 (Ende Z)', Z1, reach, Z1 - 1, Z1 + 1),
+      ...(chamfer > 0
+        ? [
+            { key: 'edge0Mode', label: 'Kante 1', value: 'chamfer', why: 'die Zeichnung zeigt eine Fase und keinen Radius' } satisfies FieldTask,
+            f('edge0Value', 'Kante 1 (Fase)', chamfer, `die Zeichnung verlangt vorne eine Fase von ${String(chamfer).replace('.', ',')} × 45°`),
+          ]
+        : []),
+    ],
+  };
+}
+
+function partOff(X1: number, Z0: number, why: string): StepTask {
+  return {
+    id: 'abstechen', label: 'Abstechen', kind: 'abstechen', machining: null,
+    fields: [
+      tool('ABSTECHER_3', 'der Abstecher hat eine 3 mm breite Schneide'),
+      f('F', 'F (Vorschub)', 0.08, 'Abstechen geht langsam, 0,05 bis 0,15 mm je Umdrehung', 0.04, 0.15),
+      f('X1', 'X1 (Außen-Ø)', X1, 'von hier taucht der Abstecher ein, nicht kleiner als das Material', X1 - 8, X1 + 2),
+      f('X2', 'X2 (Ziel-Ø)', 0, 'bis zur Mitte, dann fällt das Teil ab', -1, 0),
+      f('Z0', 'Z0 (Kante)', Z0, why),
+    ],
+  };
+}
+
+/** Anschlagbolzen: Ø 20 × 30 aus Ø 25, nur eine Spannung */
+export const BOLT: ProgramTask = {
+  partId: 'anschlagbolzen',
+  header: [
+    f('XA', 'XA (Außen-Ø)', 25, 'so dick ist die Stange im Lager'),
+    f('ZA', 'ZA (Rohteilbeginn)', 1, '1 mm Aufmaß zum Planen', 0.5, 2),
+    f('ZB', 'ZB (Bearbeitungsmaß)', -38, 'hier fangen die Backen an, 30 mm Teil plus 3 mm Abstecher plus etwas Luft', -60, -36),
+  ],
+  steps: [
+    faceRough(25, 1),
+    turnRough(25, 20, -34, '30 mm Bolzen, 3 mm für den Abstecher und 1 mm Luft'),
+    faceFine(25, 1),
+    turnFine(25, 20, -34, '30 mm Bolzen, 3 mm für den Abstecher und 1 mm Luft'),
+    partOff(25, -30, 'der Bolzen ist 30 mm lang, hier ist seine Rückseite'),
+  ],
+};
+
+/** Distanzbolzen: Ø 20 × 40, Fasen an beiden Enden */
+export const SPACER_1: ProgramTask = {
+  partId: 'distanzbolzen',
+  header: [
+    f('XA', 'XA (Außen-Ø)', 25, 'so dick ist die Stange im Lager'),
+    f('ZA', 'ZA (Rohteilbeginn)', 1, '1 mm Aufmaß zum Planen', 0.5, 2),
+    f('ZB', 'ZB (Bearbeitungsmaß)', -48, 'hier fangen die Backen an, der Abstecher braucht davor noch Platz', -70, -46),
+  ],
+  steps: [
+    faceRough(25, 1),
+    turnRough(25, 20, -45, '40,5 mm Teil, 3 mm für den Abstecher und etwas Luft'),
+    faceFine(25, 1),
+    turnFine(25, 20, -45, '40,5 mm Teil, 3 mm für den Abstecher und etwas Luft', 1),
+    partOff(25, -40.5, '40 mm laut Zeichnung und 0,5 mm Aufmaß für die zweite Seite'),
+  ],
+};
+
+/** Rückseite: 0,5 mm planen und die zweite Fase */
+function backSide(partId: string, X: number, ZB: number, zbWhy: string, chamfer: number): ProgramTask {
+  return {
+    partId,
+    header: [
+      { key: 'workOffset', label: 'Nullpunkt', value: 'G55', why: 'die zweite Spannung bekommt einen eigenen Nullpunkt, damit der erste erhalten bleibt' },
+      f('XA', 'XA (Außen-Ø)', X, 'so dick ist das Teil jetzt'),
+      f('ZA', 'ZA (Rohteilbeginn)', 0.5, '0,5 mm Aufmaß sind noch abzuplanen', 0.3, 1),
+      f('ZB', 'ZB (Bearbeitungsmaß)', ZB, zbWhy, ZB - 3, ZB + 3),
+    ],
+    steps: [
+      {
+        id: 'plan-schlichten', label: 'Rückseite planen', kind: 'plan', machining: 'schlichten',
+        fields: [
+          FINE,
+          f('F', 'F (Vorschub)', 0.1, 'kleiner Vorschub, glatte Fläche', 0.05, 0.16),
+          CONST_V,
+          f('speed', 'V (Schnittgeschwindigkeit)', 220, 'für diesen Stahl passen etwa 180 bis 280 m/min', 150, 290),
+          f('X0', 'X0 (Start-Ø)', X + 2, `der Schnitt beginnt außerhalb von Ø ${X}`, X, X + 8),
+          f('Z0', 'Z0 (Start Z)', 0.5, 'so viel Aufmaß steht noch', 0.2, 2),
+          f('X1', 'X1 (Fertig-Ø)', -0.8, 'bis knapp über die Mitte, dann ist auch der Butzen weg', -2, -0.4),
+          f('Z1', 'Z1 (Ende Z)', 0, 'Z0 ist die fertige Rückseite'),
+        ],
+      },
+      turnFine(X, X, -2, 'die Fase ist nur 1 mm lang, 2 mm reichen', chamfer),
+    ],
+  };
+}
+
+export const SPACER_2: ProgramTask = backSide('distanzbolzen', 20, -25, 'das Teil ist 40 mm lang, rund 25 mm schauen heraus und 15 mm stecken in den Backen', 1);
+
+/** Zaunpfosten-Kappe HB-0008: Ø 28 × 18 aus S235JR Ø 30, Fasen an beiden Enden */
+export const CAP_1: ProgramTask = {
+  partId: 'hb-0008',
+  header: [
+    f('XA', 'XA (Außen-Ø)', 30, 'so dick ist die Stange, die du reserviert hast'),
+    f('ZA', 'ZA (Rohteilbeginn)', 1, '1 mm Aufmaß zum Planen', 0.5, 2),
+    f('ZB', 'ZB (Bearbeitungsmaß)', -26, 'hier fangen die Backen an, der Abstecher braucht davor noch Platz', -45, -24),
+  ],
+  steps: [
+    faceRough(30, 1),
+    turnRough(30, 28, -23, '18,5 mm Teil, 3 mm für den Abstecher und etwas Luft'),
+    faceFine(30, 1),
+    turnFine(30, 28, -23, '18,5 mm Teil, 3 mm für den Abstecher und etwas Luft', 1),
+    partOff(30, -18.5, '18 mm laut Zeichnung und 0,5 mm Aufmaß für die zweite Seite'),
+  ],
+};
+
+export const CAP_2: ProgramTask = backSide('hb-0008', 28, -9, 'das Teil ist nur 18,5 mm lang, rund 9 mm schauen heraus und der Rest steckt in den Backen', 1);

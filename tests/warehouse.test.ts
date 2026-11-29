@@ -140,7 +140,7 @@ describe('Einkauf', () => {
     game.buyMaterial(bar());
     const save = parseSave(JSON.stringify(createSave(game)))!;
     const loaded = new Game(BAUER_DL180, { toolTable: game.session.toolTable, workOffsets: game.session.workOffsets }, save);
-    expect(createSave(loaded)).toEqual(createSave(game));
+    expect(createSave(loaded, 1)).toEqual(createSave(game, 1));
   });
 });
 

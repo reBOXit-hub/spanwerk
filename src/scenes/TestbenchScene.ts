@@ -11,8 +11,9 @@ import { formatDecimal } from '../core/decimal';
 import type { Game } from '../core/game';
 import { BAUER_DL180, JAWS } from '../data/machines';
 import { TOOL_CATALOG, type ToolCatalog } from '../data/tools';
-import { createDefaultTestbenchState, loadTestbench } from '../ui/testbenchStorage';
 import { saveGame } from '../ui/gameStorage';
+import { settings } from '../ui/settingsStore';
+import { openPause, paused, registerControl, tickPlay, tutorialActive } from '../ui/playSession';
 import { LAYOUT } from '../ui/testbenchStyles';
 import { MachineRenderer } from './machineRenderer';
 import { TestbenchUI, type PreviewRequest, type SimCommand, type SimStatus, type ViewLabel } from '../ui/TestbenchUI';
@@ -117,6 +118,13 @@ export class TestbenchScene extends Phaser.Scene {
   }
 
   create(): void {
+    // Die Szene kann mit einem anderen Spielstand neu beginnen
+    this.preview = null;
+    this.sim = null;
+    this.atMachine = false;
+    this.overlayKey = '';
+    this.ui = null;
+    this.lastFrame = performance.now();
     this.cameras.main.setBackgroundColor(PALETTE.screenBg);
     this.gfx = this.add.graphics();
     this.machine = new MachineRenderer(this, this.gfx);
@@ -124,7 +132,6 @@ export class TestbenchScene extends Phaser.Scene {
     const parent = this.game.canvas.parentElement;
     if (!parent) throw new Error('Canvas hat kein Elternelement.');
     const state = this.registry.get('game') as Game;
-    const initial = loadTestbench() ?? createDefaultTestbenchState();
 
     this.ui = new TestbenchUI(
       parent,
@@ -145,15 +152,24 @@ export class TestbenchScene extends Phaser.Scene {
           state.leaveMachine();
           this.scene.switch('Workshop');
         },
+        openMenu: () => openPause(),
+        teaching: () => tutorialActive(),
       },
-      initial,
+      state.library,
       state,
     );
-    this.events.on(Phaser.Scenes.Events.SLEEP, () => this.ui?.setActive(false));
-    this.events.on(Phaser.Scenes.Events.WAKE, () => {
+    const onSleep = () => this.ui?.setActive(false);
+    const onWake = () => {
       this.lastFrame = performance.now();
       this.ui?.setActive(true);
       saveGame(state);
+    };
+    this.events.on(Phaser.Scenes.Events.SLEEP, onSleep);
+    this.events.on(Phaser.Scenes.Events.WAKE, onWake);
+    registerControl({
+      view: () => this.ui?.view ?? null,
+      active: () => this.ui !== null && this.scene.isActive(),
+      area: (name) => this.machine?.areaRect(state.session, name) ?? null,
     });
     // Die erste Vorschau lief schon im Konstruktor, als ui noch fehlte: Beschriftung nachholen
     if (this.preview) this.drawPreview();
@@ -172,8 +188,12 @@ export class TestbenchScene extends Phaser.Scene {
       });
     }
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      this.events.off(Phaser.Scenes.Events.SLEEP, onSleep);
+      this.events.off(Phaser.Scenes.Events.WAKE, onWake);
+      registerControl(null);
       this.ui?.destroy();
       this.ui = null;
+      this.machine = null;
     });
     this.syncOverlay();
   }
@@ -185,6 +205,8 @@ export class TestbenchScene extends Phaser.Scene {
     const now = performance.now();
     const realSeconds = Math.min(0.25, (now - this.lastFrame) / 1000);
     this.lastFrame = now;
+    tickPlay(realSeconds);
+    if (paused()) return;
     this.ui?.updateClock();
     if (this.atMachine && this.ui && this.machine) {
       this.ui.session.update(realSeconds);
@@ -811,7 +833,7 @@ export class TestbenchScene extends Phaser.Scene {
         if (crashHere) {
           sim.crashed = true;
           sim.done = true;
-          this.cameras.main.shake(250, 0.004);
+          if (settings.shake) this.cameras.main.shake(250, 0.004);
           break;
         }
         if (move.type === 'vorschub' && sim.program.steps[move.stepIndex]?.kind === 'abspanen') sim.stock.dropLoose();

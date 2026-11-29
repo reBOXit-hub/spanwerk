@@ -7,10 +7,7 @@ import {
   type WorkOffsets,
 } from '../cnc/toolTable';
 
-/**
- * Merkt sich Werkzeugtabelle und Nullpunkte der Testbank im Browser.
- * Das vollständige Speichersystem kommt in M5.
- */
+/** Werkzeugtabelle und Nullpunkte aus der Zeit vor M5: lagen getrennt vom Spielstand im Browser. */
 const KEY = 'spanwerk.werkzeuge.v1';
 
 export interface MachineSetup {
@@ -33,21 +30,5 @@ export function loadMachineSetup(slotCount: number): MachineSetup {
     };
   } catch {
     return createDefaultMachineSetup(slotCount);
-  }
-}
-
-export function clearMachineSetup(): void {
-  try {
-    window.localStorage.removeItem(KEY);
-  } catch {
-    // Speicher gesperrt: nichts zu löschen
-  }
-}
-
-export function saveMachineSetup(setup: MachineSetup): void {
-  try {
-    window.localStorage.setItem(KEY, JSON.stringify(setup));
-  } catch {
-    // Speicher voll oder gesperrt: dann eben ohne Merken
   }
 }

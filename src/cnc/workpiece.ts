@@ -44,7 +44,7 @@ export const BLANK_LABEL: Readonly<Record<BlankKind, string>> = {
   halbfertig: 'Halbteil (2. Spannung)',
 };
 
-function makeJaws(gripDiameter: number): StockProfile {
+export function makeJaws(gripDiameter: number): StockProfile {
   return new StockProfile(-JAWS.length, 0, gripDiameter / 2 + JAWS.height, gripDiameter / 2, 0.1);
 }
 
@@ -134,8 +134,11 @@ export function separatedFrom(stock: StockProfile): number | null {
   return null;
 }
 
-/** Das Teil vorne am Werkstück: von der Planfläche bis zum ersten Spalt (Abstich). */
-export function extractPart(stock: StockProfile): MadePart | null {
+/**
+ * Das Teil vorne am Werkstück: von der Planfläche bis zum ersten Spalt (Abstich).
+ * half = Halbteil der 2. Spannung: Seine Rückseite im Futter ist schon fertig bearbeitet, nicht gesägt.
+ */
+export function extractPart(stock: StockProfile, half = false): MadePart | null {
   let front = stock.count - 1;
   while (front >= 0 && stock.intervalsAt(front).length === 0) front--;
   if (front < 0) return null;
@@ -144,7 +147,7 @@ export function extractPart(stock: StockProfile): MadePart | null {
   let separated = false;
   for (let i = back - 1; i >= 0 && !separated; i--) separated = stock.intervalsAt(i).length > 0;
   const part = stock.section(back, front);
-  if (!separated) part.markSawnBack();
+  if (!separated && !half) part.markSawnBack();
   return { stock: part.shifted(-part.zEnd), separated };
 }
 

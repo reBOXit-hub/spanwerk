@@ -18,7 +18,7 @@ import type { DrawingArchive, DrawingDirectory } from '../core/drawings';
 import { findPart } from '../data/parts';
 import { DrawingDirectoryWindow } from './drawingDirectory';
 import { el, EMPTY, NO_KEYS, type Softkey } from './dom';
-import type { ManagedProgram } from './testbenchStorage';
+import type { ManagedProgram } from '../core/programStore';
 
 /**
  * Programm-Manager: Ordnerbaum links, Programme des Ordners rechts. Neue Programme und
@@ -84,6 +84,17 @@ export class ProgramManager {
 
   get editing(): boolean {
     return this.form !== null || this.directory !== null;
+  }
+
+  /** Was gerade offen ist (fürs Tutorial) */
+  get view(): { form: string | null; partId: string; directory: boolean; generator: boolean; folder: string } {
+    return {
+      form: this.form?.type ?? null,
+      partId: this.form?.type === 'programm' ? this.form.partId : '',
+      directory: this.directory !== null,
+      generator: this.directory?.generatorOpen ?? false,
+      folder: this.folder,
+    };
   }
 
   private get selected(): ManagedProgram | undefined {

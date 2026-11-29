@@ -23,17 +23,14 @@ import { ABSPANEN_HELP, HEADER_HELP } from '../data/texts';
 import type { ToolCatalog, ToolKind } from '../data/tools';
 import { findTool, loadedToolIds, toolCatalog } from '../cnc/toolTable';
 import { copySteps, insertSteps, markedRange, removeSteps } from '../cnc/programEdit';
-import {
-  saveTestbench,
-  type ManagedProgram,
-  type TestbenchState,
-} from './testbenchStorage';
+import type { ManagedProgram, TestbenchState } from '../core/programStore';
 import { TESTBENCH_CSS } from './testbenchStyles';
 import { THEME_CSS } from './theme';
 import { renderPartDrawing } from './partDrawing';
-import { el, EMPTY, NO_KEYS, type Softkey } from './dom';
+import { el, EMPTY, keyName, NO_KEYS, type Softkey } from './dom';
+import type { ControlView } from '../core/tutorial';
 import { toolIcon } from './toolIcons';
-import { saveMachineSetup, type MachineSetup } from './toolStorage';
+import type { MachineSetup } from './toolStorage';
 import { ProgramManager } from './programManager';
 import { OffsetWindow, ToolPicker, type WindowHost } from './toolWindows';
 import type { MachineMode, MachineSession } from '../cnc/machineSession';
@@ -87,6 +84,10 @@ export interface TestbenchEvents {
   setCursor(cursor: string): void;
   /** von der Maschine weg, zurück in die Werkstatt */
   toWorkshop(): void;
+  /** Pausenmenü öffnen */
+  openMenu(): void;
+  /** Meister Heinz führt durchs Tutorial (dann schweigt er hier) */
+  teaching(): boolean;
 }
 
 export interface ViewLabel {
@@ -331,6 +332,8 @@ export class TestbenchUI {
   private simStatusBox: HTMLDivElement | null = null;
   private resultWindow: HTMLDivElement | null = null;
   private lastRowClick: { index: number; time: number } | null = null;
+  /** Stand der Bibliothek, der hier angezeigt wird */
+  private libraryVersion = 0;
 
   private readonly onKeyDown = (event: KeyboardEvent) => this.handleKey(event);
   private readonly onKeyUp = (event: KeyboardEvent) => this.machineUi.handleKeyUp(event);
@@ -349,6 +352,7 @@ export class TestbenchUI {
     this.activeProgramId = initial.activeProgramId;
     this.managerPrograms = initial.managerPrograms;
     this.folders = initial.folders;
+    this.libraryVersion = game.libraryVersion;
 
     this.style = el('style');
     this.style.textContent = TESTBENCH_CSS + MACHINE_CSS + PROGRESS_CSS + THEME_CSS;
@@ -363,7 +367,7 @@ export class TestbenchUI {
     this.vSoftkeyBar = el('div', 'dt-vsoftkeys');
     this.machineKeyBar = el('div', 'dt-machine-keys');
     this.clipboardMini = el('div', 'dt-clipboard-mini');
-    this.clipboardMini.addEventListener('click', () => this.renderClipboard());
+    this.clipboardMini.addEventListener('click', () => this.openClipboard());
     this.clipboardMini.addEventListener(
       'wheel',
       (event) => {
@@ -396,6 +400,7 @@ export class TestbenchUI {
         this.startSimulation();
       },
       refresh: () => this.renderStatus(),
+      quiet: () => this.events.teaching(),
       order: () => {
         const order = this.game.attachedOrder;
         return order ? { title: `${order.number} ${findPart(order.partId)?.name ?? ''}`, progress: this.game.progress(order) } : null;
@@ -487,6 +492,11 @@ export class TestbenchUI {
     this.renderClipboard();
   }
 
+  private openClipboard(): void {
+    this.game.track('klemmbrett');
+    this.renderClipboard();
+  }
+
   private renderMiniClipboard(): void {
     const part = findPart(this.partId);
     this.clipboardMini.replaceChildren();
@@ -513,7 +523,7 @@ export class TestbenchUI {
     frame.append(drawing);
     frame.addEventListener('click', (event) => {
       event.stopPropagation();
-      this.renderClipboard();
+      this.openClipboard();
     });
     this.clipboardMini.append(heading, controls, frame);
   }
@@ -683,8 +693,13 @@ export class TestbenchUI {
     leave.title = 'Von der Maschine weggehen. Nur ein eingefahrenes Programm läuft allein zu Ende.';
     leave.disabled = !this.canLeave;
     leave.addEventListener('click', () => this.toWorkshop());
+    const menu = el('button', 'dt-leave dt-menu', '☰ Menü');
+    menu.type = 'button';
+    menu.tabIndex = -1;
+    menu.title = 'Pausenmenü: speichern, Optionen, Tutorial';
+    menu.addEventListener('click', () => this.events.openMenu());
     const info = el('span', 'dt-status-info');
-    info.append(this.clockText, leave);
+    info.append(this.clockText, menu, leave);
     this.status.append(info);
     this.clockKey = '';
     this.updateClock();
@@ -727,8 +742,57 @@ export class TestbenchUI {
     this.root.insertBefore(box, this.softkeyBar);
   }
 
+  /** Hat das Tutorial ein Programm bereitgelegt, zeigt die Steuerung es an. */
+  private syncLibrary(): void {
+    if (this.libraryVersion === this.game.libraryVersion || this.mode === 'mask') return;
+    this.libraryVersion = this.game.libraryVersion;
+    const library = this.game.library;
+    const other = library.activeProgramId !== this.activeProgramId;
+    this.managerPrograms = library.managerPrograms;
+    this.folders = library.folders;
+    if (!other) return;
+    if (this.mode === 'machine') this.closeMachine();
+    if (this.mode === 'sim') this.events.leaveSimulation();
+    if (this.mode === 'offset') {
+      this.offsetWindow?.element.remove();
+      this.offsetWindow = null;
+      this.offsetFromMachine = false;
+    }
+    this.dropManager();
+    this.activeProgramId = library.activeProgramId;
+    this.program = library.program;
+    this.materialId = library.materialId;
+    this.partId = library.partId;
+    this.tutorial = library.tutorial;
+    this.selected = -1;
+    this.markAnchor = null;
+    this.renderPlan();
+  }
+
+  /** Was gerade offen ist (fürs Tutorial) */
+  get view(): ControlView {
+    const machine = this.machineUi.view;
+    const mask = this.mask;
+    return {
+      mode: this.mode,
+      menu: this.cycleMenu,
+      selected: this.selected,
+      marking: this.markAnchor !== null,
+      copied: this.clipboard.length,
+      clipboardOpen: this.clipboardWindow !== null,
+      mask: this.mode === 'mask' && mask
+        ? { context: mask.context, kind: mask.context === 'step' ? mask.kind : null, index: mask.context === 'step' ? mask.index : -1, isNew: mask.context === 'step' && mask.isNew, draft: this.draft, picker: this.toolPicker !== null }
+        : null,
+      sim: this.mode === 'sim' ? { done: this.resultWindow !== null, valid: this.lastPreview?.valid ?? false } : null,
+      manager: this.mode === 'manager' ? (this.manager?.view ?? null) : null,
+      offset: this.mode === 'offset' ? (this.offsetWindow?.view ?? null) : null,
+      ...machine,
+    };
+  }
+
   /** Uhr und Konto in der Statuszeile nachführen */
   updateClock(): void {
+    this.syncLibrary();
     const done = this.game.justCompleted;
     if (done) {
       this.game.justCompleted = null;
@@ -766,6 +830,7 @@ export class TestbenchUI {
         return button;
       }
       button.append(el('span', 'dt-key', vertical ? `⇧${i + 1}` : String(i + 1)), document.createTextNode(key.label));
+      button.dataset.key = keyName(key.label);
       button.disabled = key.disabled === true || !key.action;
       if (key.active) button.classList.add('dt-active');
       button.addEventListener('click', () => this.pressSoftkey(i, vertical));
@@ -840,6 +905,7 @@ export class TestbenchUI {
     this.machineKeyBar.replaceChildren(
       ...buttons.map(({ label, title, disabled, action }) => {
         const button = el('button', 'dt-mode-key', label);
+        button.dataset.mode = label;
         if (label === activeLabel || (label === '1S' && single)) button.classList.add('dt-active');
         button.type = 'button';
         button.title = title;
@@ -919,7 +985,7 @@ export class TestbenchUI {
         folder: this.managerPrograms[current]!.folder,
       };
     }
-    saveTestbench({
+    this.game.library = {
       program: this.program,
       materialId: this.materialId,
       partId: this.partId,
@@ -927,7 +993,7 @@ export class TestbenchUI {
       activeProgramId: this.activeProgramId,
       managerPrograms: this.managerPrograms,
       folders: this.folders,
-    });
+    };
   }
 
   private focusTargetOfSelection(): FocusTarget {
@@ -958,6 +1024,7 @@ export class TestbenchUI {
     const list = el('div', 'dt-list');
     const addRow = (index: number, nr: string, title: string, sub: string, issues: Issue[]) => {
       const row = el('div', 'dt-row');
+      row.dataset.row = nr;
       if (index === this.selected) row.classList.add('dt-selected');
       if (marked.has(index)) row.classList.add('dt-marked');
       const worst = issues.some((i) => i.severity === 'fehler') ? 'fehler' : issues.some((i) => i.severity === 'warnung') ? 'warnung' : null;
@@ -1180,7 +1247,6 @@ export class TestbenchUI {
       materialId: this.materialId,
       activeOffset: this.program.header.workOffset,
       onChange: (setup) => {
-        saveMachineSetup(setup);
         this.session.setTables(setup.toolTable, setup.workOffsets);
       },
       changePlate: (id) => this.game.changePlate(id),
@@ -1297,6 +1363,7 @@ export class TestbenchUI {
   }
 
   private activateManagedProgram(file: ManagedProgram): void {
+    this.game.track('programm-offen');
     this.activeProgramId = file.id;
     this.program = structuredClone(file.program);
     this.materialId = file.materialId;
@@ -1481,6 +1548,7 @@ export class TestbenchUI {
         this.updatePreview();
       });
       label.addEventListener('click', () => input.focus());
+      input.dataset.field = f.key;
       this.inputs.set(f.key, input);
       const unit =
         f.key === 'speed'
@@ -1547,6 +1615,8 @@ export class TestbenchUI {
         this.focusField = valueKey;
         this.updatePreview();
       });
+      value.dataset.field = valueKey;
+      toggle.dataset.field = `edge${index}Mode`;
       this.inputs.set(valueKey, value);
       form.append(toggle, value, el('span', 'dt-unit', 'mm (0 = keine)'));
     }
@@ -1636,6 +1706,7 @@ export class TestbenchUI {
       return;
     }
     this.program = program;
+    this.game.track(state.context === 'kopf' ? 'kopf-ok' : 'zyklus-ok');
     this.selected = state.context === 'kopf' ? -1 : state.index;
     this.changed();
     this.renderPlan();
@@ -1720,6 +1791,7 @@ export class TestbenchUI {
   /** Auswertungsfenster am Ende der Simulation. */
   showSimResults(result: SimulationResult): void {
     this.closeResultWindow();
+    this.game.track(result.valid && !result.crash ? 'sim-gut' : 'sim-schlecht');
     const win = el('div', 'dt-window');
     const crash = result.crash;
     const warnings = result.issues.filter((i) => i.severity === 'warnung').length;

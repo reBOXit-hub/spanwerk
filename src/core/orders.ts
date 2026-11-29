@@ -191,19 +191,29 @@ export class OrderBook {
 
   // ------------------------------------------------------------ Anfragen
 
-  /** Erster Morgen: zwei einfache Anfragen und ein Gruß von Heinz */
-  startFirstDay(day: number): void {
+  /** Gruß von Heinz am ersten Morgen */
+  welcome(day: number): void {
     this.addMail(day, 'Meister Heinz', 'Viel Glück, Chef!', 'Da ist sie also, deine Werkstatt. Nimm eine Anfrage an, teil im ERP Material und Maschine zu, dann schreib das Programm. Wenn was klemmt: Ich wohn nebenan.', null);
+  }
+
+  /** Die ersten beiden Anfragen */
+  startFirstDay(day: number): void {
     const farm = findCustomer('brinkmann')!;
     const random = createRandom(this.seed + 11);
     this.addInquiry(day, farm, 'hb-0008', 2, random);
     this.addInquiry(day, farm, 'hb-0017', 3, random);
   }
 
-  /** Jeden Morgen um 6: alte Anfragen verfallen, neue kommen rein. */
-  startDay(day: number): void {
+  /** Übungsauftrag im Tutorial: eine Anfrage über zwei Zaunpfosten-Kappen mit reichlich Zeit */
+  practiceOrder(day: number): Order | null {
+    return this.addInquiry(day, findCustomer('brinkmann')!, 'hb-0008', 2, createRandom(this.seed + day * 31 + this.nextOrder));
+  }
+
+  /** Jeden Morgen um 6: alte Anfragen verfallen, neue kommen rein. quiet = im Tutorial bleibt die Post ruhig */
+  startDay(day: number, quiet = false): void {
     for (const o of this.orders) if (o.status === 'anfrage' && day > o.validUntil) o.status = 'verfallen';
     this.sendComplaints(day);
+    if (quiet) return;
     const random = createRandom(this.seed + day * 977);
     const open = this.orders.filter((o) => o.status === 'anfrage').length;
     const wanted = 1 + (random() < 0.5 ? 1 : 0) + (this.reputation >= 2 && random() < 0.5 ? 1 : 0);

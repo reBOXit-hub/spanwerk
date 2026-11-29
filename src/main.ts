@@ -2,9 +2,11 @@ import * as Phaser from 'phaser';
 import { PALETTE } from './art/palette';
 import { computeIntegerZoom, GAME_HEIGHT, GAME_WIDTH } from './core/scaling';
 import { BootScene } from './scenes/BootScene';
+import { IntroScene } from './scenes/IntroScene';
 import { TestbenchScene } from './scenes/TestbenchScene';
 import { TitleScene } from './scenes/TitleScene';
 import { WorkshopScene } from './scenes/WorkshopScene';
+import { saveOnLeave } from './ui/gameStorage';
 
 const parent = document.getElementById('game');
 if (!parent) {
@@ -27,8 +29,13 @@ const game = new Phaser.Game({
   // Laden einen AudioContext an, und der Browser warnt, weil noch niemand geklickt hat.
   // In M6 erzeugt src/audio/ den AudioContext selbst beim ersten Klick.
   audio: { noAudio: true },
-  scene: [BootScene, TitleScene, WorkshopScene, TestbenchScene],
+  scene: [BootScene, TitleScene, IntroScene, WorkshopScene, TestbenchScene],
 });
+
+saveOnLeave();
+
+// Nur beim Entwickeln: Zugriff aus der Browser-Konsole
+if (import.meta.env.DEV) Object.assign(window, { spanwerk: game });
 
 // Bei Größenänderung des Fensters den ganzzahligen Zoom neu berechnen.
 window.addEventListener('resize', () => {

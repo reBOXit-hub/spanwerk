@@ -211,9 +211,12 @@ describe('Auftrag fertigen', () => {
     const loaded = newGame(save, { toolTable: game.session.toolTable, workOffsets: game.session.workOffsets });
     const again = loaded.orders.find(order.id)!;
     expect(again.parts).toHaveLength(1);
-    expect(again.supply!.pieces).toHaveLength(1);
-    expect(again.supply!.pieces[0]!.length).toBeGreaterThan(255);
-    expect(again.supply!.pieces[0]!.end).toBeDefined();
+    // die Stange steckt noch genauso in der Maschine
+    expect(again.supply!.pieces).toEqual([]);
+    expect(loaded.attachedOrder?.id).toBe(order.id);
+    expect(loaded.session.materialInside()!.length).toBeCloseTo(game.session.materialInside()!.length, 2);
+    expect(loaded.session.materialInside()!.length).toBeGreaterThan(255);
+    expect(loaded.session.materialInside()!.end!.saveEnd()).toEqual(game.session.materialInside()!.end!.saveEnd());
     makeOne(loaded);
     loaded.session.decide('fertig');
     expect(again.parts).toHaveLength(2);

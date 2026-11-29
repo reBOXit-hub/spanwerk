@@ -72,7 +72,7 @@ Automation und Personal übernehmen nach und nach Einrichten, Fertigen und Liefe
 
 ## 4. Story & Tutorial
 
-Das Tutorial ist der erste Spieltag in der Garage: Meister Heinz führt dich in sechs Lektionen von der ersten Achsbewegung bis zum ersten bezahlten Auftrag.
+Ein neues Spiel beginnt mit einer kurzen, überspringbaren Startsequenz: Brief des Großonkels Albert, Morgen vor der Garage, Heinz am Tor, die alte Bauer geht an. Danach führt Meister Heinz in acht Lektionen von den ersten Schritten bis zum bezahlten Auftrag.
 
 ### Startsituation
 
@@ -82,18 +82,24 @@ Das Tutorial ist der erste Spieltag in der Garage: Meister Heinz führt dich in 
 
 ### Tutorial-Lektionen
 
-| Lektion | Bauteil | Lernziel | Neu freigeschaltet |
-| --- | --- | --- | --- |
-| T1 Erster Span | Probestück | Maschine einschalten, Referenzpunkt anfahren, Achsen mit JOG und Handrad bewegen, Planfläche von Hand andrehen, Not-Aus | Betriebsart JOG, Handrad |
-| T2 Anschlagbolzen | Ø 20 × 30 mm, nur Seite 1 | Programmkopf mit Rohteil, erster Zyklus „Abspanen“, Simulation | Programm-Editor, Simulation |
-| T3 Distanzbolzen | Ø 20 × 40 mm, Fasen beidseitig | zwei Aufspannungen, von Hand umspannen, auf Länge planen | Programm für Seite 2 |
-| T4 Distanzhülse | Ø 25 × 20 mm, Bohrung Ø 10 | Zentrieren und Bohren in der Drehmitte; erster Einkauf im Shop: Zentrierbohrer | Werkzeugshop, Bohrzyklen |
-| T5 Stufenbolzen | drei Durchmesser, Radius R2, Ø 16 h9 | Kontur im Konturrechner zeichnen, schruppen und schlichten, Werkzeug vermessen | Konturdrehen, Werkzeug messen |
-| T6 Erstteilprüfung | Stufenbolzen aus T5 | mit dem Messschieber messen, Verschleißkorrektur eintragen, Teil freigeben | Messplatz, Korrekturen |
+| Lektion | Inhalt | Lernziel |
+| --- | --- | --- |
+| 1 Rundgang | Werkstatt, Lager, Werkzeugwagen, Uhr, Tempo, Pause, Speichern | sich zurechtfinden |
+| 2 Erster Span | Tür, Spannen, T S M, Achsen, Handrad, Planfläche von Hand, Not-Aus | die Maschine von Hand bedienen |
+| 3 Einrichten | Werkzeuge mit dem Messtaster vermessen, OFS, Nullpunkt „Auto“ | einmessen |
+| 4 Programmieren | Anschlagbolzen: Zeichnung, Programmkopf, Planen, Längsdrehen, Schruppen und Schlichten, Abstechen, Simulation | ein Programm schreiben |
+| 5 Einfahren und Messen | Einzelsatz, Vorschubregler, Prüfpunkt, Lineal, Messplatz, Freigabe, Verschleißkorrektur | sicher einfahren |
+| 6 Zwei Spannungen | Distanzbolzen: Zyklen kopieren, Fase, Halbteil umspannen, ankratzen, G55 | beide Seiten fertigen |
+| 7 Ein ganzer Auftrag | zwei Zaunpfosten-Kappen: E-Mail, ERP, Material, Serie, Weggehen, Versand, Abnahme | Geld und Ruf verdienen |
+| 8 Betrieb | Werkzeughändler, Säge, Plattenwechsel, Einstich, Übungszeichnungen, KSS, Störung, Crash, Feierabend | den Betrieb am Laufen halten |
 
-- Jede Lektion: kurze Erklärung (höchstens drei Sprechblasen), selbst ausführen, Nachbesprechung mit Heinz.
-- Wer länger als 60 Sekunden festhängt, bekommt im Lernmodus einen Tipp.
-- Abschluss: Heinz überreicht den „Spanführerschein“. Danach kommt der erste echte Auftrag: zwei Lagerbuchsen für Hof Brinkmann.
+- **Hilfestufen** (beim neuen Spiel gewählt, jederzeit änderbar): „Schritt für Schritt“ erklärt jeden Handgriff, markiert die passende Taste und zeigt alle Werte; „Normal“ nennt Ziel und Grund, der genaue Tipp kommt auf Wunsch oder nach 60 Sekunden; „Wenig“ nennt nur die Aufgaben. „Kein Tutorial“ legt gleich los, die Übungsprogramme T1–T3 liegen dann fertig da.
+- **Heinz** läuft in der Werkstatt mit und wartet dort, wo es weitergeht. An PC, Steuerung und Maschine spricht er als kleiner Avatar aus einer Sprechblase (höchstens drei Sätze). Wer zu arbeiten anfängt, sieht nur noch Aufgabe und nächsten Hinweis. Taste H klappt ihn ein, an seinem Bild lässt sich die Blase verschieben.
+- **Prüfung der Programme:** Heinz schaut auf jedes Feld und sagt, welches falsch ist und warum. Sinnvolle andere Werte (etwa mehr Vorschub) gelten auch.
+- **Nie festhängen:** Ist man am falschen Ort oder liegt ein anderes Programm auf der Steuerung, zeigt Heinz erst den Weg. Geht eine Voraussetzung verloren (Rohteil weg, Crash), wird sie nachgeholt, dann geht es dort weiter. Schritte und Lektionen lassen sich überspringen und im Pausenmenü wiederholen.
+- **Schonzeit:** Bis Lektion 7 kommen keine Anfragen, und Zeitreisen nach einem Crash sind frei.
+- Nach allen Lektionen überreicht Heinz den „Spanführerschein“.
+- Zentrieren, Bohren und Konturdrehen kommen mit M7 als weitere Lektionen dazu (früher T4 und T5).
 
 ## 5. Aufträge & Kunden
 
@@ -635,6 +641,8 @@ Das Spiel bringt dir CNC-Wissen in kleinen Schritten bei, und du wählst, wie st
 | Messen | digitale Anzeige | Skala ablesen | Skala mit stärkerer Streuung |
 | Speichern | jederzeit | jederzeit | nur Autosave am Tagesende |
 
+Stand M5: Der Schwierigkeitsgrad steuert Schadenskosten, Ausfallzeit, Zeitreisen, Tipps und (Meister) das Speichern. Toleranzen, Zeit im Editor und Messen folgen später.
+
 Das Spiel ersetzt keine Ausbildung und keine Unterweisung an echten Maschinen; es soll Lust darauf machen und das Verständnis vertiefen.
 
 ## 16. Grafik & Art Direction
@@ -702,42 +710,42 @@ Startmenü, Pausenmenü, Speicherstände mit Autosave und ein vollständiges Ein
 
 ### Startmenü
 
-- Fortsetzen (letzter Spielstand)
-- Neues Spiel: Firmenname, Schwierigkeitsgrad, Tutorial an oder aus
+Abend in der Werkstatt als Pixelszene: Die Maschine dreht, Späne fliegen, Heinz trinkt Kaffee, die Katze döst, hinter dem Fenster wird es Nacht. Ein Drehmeißel dreht den Schriftzug frei, die Kulisse folgt der Maus ein paar Pixel.
+
+- Weiterspielen (letzter Stand, mit Firmenname und Tag)
+- Neues Spiel: Firmenname, Hilfe im Tutorial, Schwierigkeitsgrad
 - Spiel laden
-- Einstellungen
-- CNC-Lexikon
+- Optionen
 - Credits
-- Beenden (nur in der Desktop-Version)
+- später: CNC-Lexikon; Beenden (nur in der Desktop-Version)
 
-### Pausenmenü (Esc)
+### Pausenmenü (Esc, an der Steuerung „☰ Menü“)
 
-Fortsetzen, Speichern, Laden, Einstellungen, CNC-Lexikon, Tastenbelegung, Zum Hauptmenü und Beenden. Solange das Pausenmenü offen ist, steht die Spielzeit still.
+Weiterspielen, Speichern, Spiel laden, Tutorial (Lektionen beginnen oder wiederholen, Hilfestufe), Optionen, Tastenbelegung, Zum Hauptmenü. Solange es offen ist, steht die Spielzeit still.
 
 ### Speichern
 
 | Funktion | Festlegung |
 | --- | --- |
-| Manuelle Speicherplätze | 5, mit Vorschau: Firmenname, Spieltag, Geld, Spielzeit |
-| Autosave | jeden Spieltag um 6 Uhr, zusätzlich alle 5 Minuten Echtzeit (einstellbar) und vor großen Käufen; 3 rotierende Plätze |
-| Schnellspeichern | Strg + S |
-| Speicherort | Browser-Speicher (IndexedDB); in der Desktop-Version eine Datei im Benutzerordner |
+| Manuelle Speicherplätze | 5, mit Vorschau: Firmenname, Spieltag, Uhrzeit, Geld, Schwierigkeitsgrad, Spielzeit |
+| Autosave | jeden Spieltag um 6 Uhr, zusätzlich alle 5 Minuten Echtzeit (einstellbar) und vor Käufen ab 250 €; 3 rotierende Plätze |
+| Schnellspeichern | Strg + S, eigener Platz |
+| Aktueller Stand | liegt immer griffbereit im Browser („Weiterspielen“), auch beim Schließen des Fensters. Wer ein anderes Spiel beginnt oder lädt, findet den alten Stand in einem automatischen Platz wieder |
+| Speicherort | Browser-Speicher (IndexedDB, notfalls localStorage); in der Desktop-Version später eine Datei |
 | Export und Import | Spielstand als .json-Datei sichern und auf einen anderen PC übertragen |
-| Versionierung | Jeder Spielstand trägt eine Versionsnummer; ältere Stände werden beim Laden automatisch umgewandelt |
-| Inhalt | Zeit, Geld, Ruf, Halle und Objekte, Maschinen mit Zustand und gerüsteten Werkzeugen, Lager, Aufträge, Programmbibliothek, Mitarbeiter, Freischaltungen, Statistiken |
+| Versionierung | Jeder Spielstand trägt eine Versionsnummer (jetzt 2); Stände aus M4 werden beim Laden umgewandelt |
+| Inhalt | Firma, Schwierigkeitsgrad, Spielzeit, Zeit, Geld, Ruf, Lager, Aufträge, Zeichnungen, Programmbibliothek, Werkzeuge und Nullpunkte, Pflege, Tutorial und der ganze Zustand der Maschine: gespanntes Teil, Teil in den Spänen, Teil am Messplatz, Halbteile, Freigaben, offener Crash |
 
-Browserdaten können beim Löschen des Verlaufs verschwinden; der Export ist deshalb die eigentliche Sicherung. Einstellungen werden getrennt vom Spielstand gespeichert.
+Läuft beim Speichern gerade ein Programm, wird der Stand von vor NC-Start gesichert. Im Schwierigkeitsgrad Meister speichert das Spiel nur von selbst. Browserdaten können beim Löschen des Verlaufs verschwinden; der Export ist deshalb die eigentliche Sicherung. Einstellungen werden getrennt vom Spielstand gespeichert.
 
 ### Einstellungen
 
 | Bereich | Optionen |
 | --- | --- |
-| Audio | Lautstärke für Master, Musik, Effekte, Maschinen und Oberfläche; Ton aus bei Fensterwechsel |
-| Grafik | Vollbild, Skalierung (ganzzahlig oder angepasst), Partikelmenge, Bildschirmwackeln, Tag-Nacht-Effekte |
-| Spiel | Schwierigkeitsgrad, Spielgeschwindigkeit, Zeit im Editor anhalten, Autosave-Intervall, Tipps |
-| Steuerung | Tastenbelegung, Zoomgeschwindigkeit, Handrad-Schrittweiten |
-| Sprache | Deutsch oder Englisch, Dezimaltrennzeichen |
-| Barrierefreiheit | Schriftgröße, Farbenblind-Modus (Signalleuchten zusätzlich mit Symbolen), weniger Blitzeffekte, Untertitel für wichtige Geräusche |
+| Grafik | Vollbild, Teilchen (viele, wenige, aus; Funken bei Überlast bleiben sichtbar), Wackeln und Zittern, Licht und Tageszeit. Skaliert wird immer ganzzahlig |
+| Spiel | Autosave-Abstand, Tipps von Heinz, Hilfe im Tutorial, Texttempo |
+| Barrierefreiheit | Signalleuchte mit Zeichen, weniger Blinken |
+| später | Audio (M6), Tastenbelegung ändern, Handrad-Schrittweiten, Sprache, Schriftgröße |
 
 ## 19. Steuerung (Tastatur & Maus)
 
@@ -754,6 +762,7 @@ Gespielt wird mit Maus und Tastatur; die CNC-Steuerung lässt sich komplett per 
 | B | Bau-Modus |
 | Tab | Auftragsbuch |
 | Esc | Fenster schließen oder Pausenmenü |
+| H | Heinz’ Sprechblase ein- und ausklappen |
 | 1 bis 8 (Steuerung) | horizontale Softkeys |
 | Umschalt + 1 bis 8 (Steuerung) | vertikale Softkeys |
 | Enter | Eingabe übernehmen |
@@ -821,7 +830,7 @@ spanwerk/
 
 ## 21. Entwicklungsplan
 
-Gebaut wird in elf Meilensteinen; nach M5 gibt es eine spielbare Demo mit Tutorial-Anfang, Menüs und Speichern.
+Gebaut wird in elf Meilensteinen; nach M5 gibt es eine spielbare Demo mit Tutorial, Menüs und Speichern.
 
 | Meilenstein | Inhalt | Fertig, wenn … |
 | --- | --- | --- |
@@ -830,7 +839,7 @@ Gebaut wird in elf Meilensteinen; nach M5 gibt es eine spielbare Demo mit Tutori
 | M2 Zeichnung & Prüfung | Bauteildaten, Programm-Manager für T1–T3, dauerhaftes Klemmbrett mit Zoom/Verschieben, genaues Simulationsprofil, Messung, einfacher Abstich, T2 und T3 mit Umspannen | T2 und T3 spielbar sind und die Messwerte stimmen |
 | M3 Maschine bedienen | Maschinenansicht, JOG, Handrad, Messtaster, Nullpunkt, Einzelsatz, Vorschubregler, Crash, Messplatz mit Prüfprotokoll, Serie von Hand | ein fehlerhaftes Programm crasht und ein richtiges sauber einfährt |
 | M4 Werkstatt | Draufsicht, Spielfigur, Zeit, Aufträge per E-Mail, ERP, Lager, Einkauf, Geld, Versand, Maschinenpflege | ein Auftrag von der E-Mail bis zur Lieferung durchläuft |
-| M5 Menüs & Speichern | Startmenü, Pausenmenü, Einstellungen, Speicherplätze, Autosave, Export und Import | Speichern, Neuladen und Import ohne Verlust klappen (Demo-Stand) |
+| M5 Menüs, Speichern, Tutorial | Startmenü, Pausenmenü, Einstellungen, Speicherplätze, Autosave, Export und Import, Startsequenz, Tutorial in acht Lektionen | Speichern, Neuladen und Import ohne Verlust klappen und das Tutorial ohne Vorwissen durchspielbar ist (Demo-Stand) |
 | M6 Sound & Musik | Synth-Geräusche, Musik-Sequenzer, Lautstärke-Kanäle | jedes Ereignis aus Abschnitt 17 hörbar ist |
 | M7 Mehr Zyklen | Kontur, Bohren, Einstich, Freistich, Gewinde, Verschleiß, weiche Backen | Tutorial T1–T6 und Kapitel 1 komplett spielbar sind |
 | M8 Serie & Automation | Mitarbeiter, Abstich, Teilefänger, Stangenlader, mehrere Maschinen, Bau-Modus | eine Serie von 500 Teilen mannlos durchläuft |
@@ -857,9 +866,20 @@ Branch `m4-werkstatt`, nichts davon ist auf GitHub hochgeladen. M4 läuft in sec
 
 **M4 ist damit fertig:** Ein Auftrag läuft von der E-Mail bis zur Lieferung durch (Test in `tests/upkeep.test.ts`). Rechenzeit in der Werkstatt etwa 1,1 ms je Bild (95 % unter 1,5 ms, für 60 Bilder pro Sekunde sind 16,7 ms erlaubt).
 
-**Später:** Tageslänge anpassen (bewusst aufgeschoben), Speicherplätze und Menü (M5), Maschinenhändler und Jobportal (M8), Beziehung je Kunde, Teillieferung, Stornieren.
+**Später:** Tageslänge anpassen (bewusst aufgeschoben), Maschinenhändler und Jobportal (M8), Beziehung je Kunde, Teillieferung, Stornieren.
 
 Wo was steht: Aufträge `src/core/orders.ts`, Zusammenspiel `src/core/game.ts`, Zeichnungen `src/core/drawings.ts` und `src/ui/drawingDirectory.ts`, Maschine `src/cnc/machineSession.ts`, Messen `src/cnc/inspection.ts`, Büro `src/ui/pcBrowser.ts` und `orderViews.ts`, Werkstatt `src/scenes/WorkshopScene.ts`.
+
+### Stand M5 (29.11.2026)
+
+**M5 ist fertig** (auf dem Branch `m4-werkstatt`, nicht hochgeladen). Was gilt, steht in den Abschnitten 4 (Startsequenz, Tutorial), 15 (Schwierigkeitsgrad) und 18 (Menüs, Speichern, Einstellungen).
+
+- **Speichern:** Format und Prüfung `src/core/save.ts`, Maschine `src/cnc/machineState.ts` mit `MachineSession.saveState/restoreState`, Plätze und Dateien `src/core/saveSlots.ts`, Browser-Speicher `src/ui/saveStore.ts` und `gameStorage.ts`, Programmbibliothek `src/core/programStore.ts`.
+- **Menüs:** `src/ui/menu.ts` (Haupt- und Pausenmenü), `src/scenes/TitleScene.ts`, `IntroScene.ts`, `flow.ts` (Szenenwechsel), `src/ui/playSession.ts` (Pause, Tutorial, Schnellspeichern über allen Ansichten).
+- **Tutorial:** Ablauf `src/core/tutorial.ts`, Programmprüfung `src/core/programTasks.ts`, Lektionen `src/data/lessons/`, Sprechblase `src/ui/tutorialOverlay.ts`, Markierungen `src/ui/tutorialMarks.ts`, Heinz in der Werkstatt `src/core/companion.ts`, Grafik `src/art/heinzSprites.ts`.
+- **Verständlichkeit:** `src/data/mechanics.ts` listet jede eingebaute Mechanik. Ein Test schlägt fehl, wenn eine in keiner Lektion vorkommt oder nur erklärt statt ausgeführt wird. Wer etwas Neues einbaut, trägt es dort ein und ergänzt eine Lektion. Ein automatischer Spieler (`tests/tutorial.test.ts`) spielt alle Lektionen in allen drei Hilfestufen bis zum bezahlten Auftrag durch; ein zweiter Test folgt beim Antasten, Ankratzen und Planen nur den Hinweisen.
+- **Dabei behoben:** Beim Herausnehmen eines Halbteils galt seine schon fertige Planfläche als gesägt (Ra 12,5). Dadurch wurde jedes Auftragsteil mit zwei Spannungen abgelehnt.
+- **Rechenzeit** je Bild: Hauptmenü 0,1 ms, Werkstatt 0,1 ms, Maschine 0,2 ms (nur der Spielcode, ohne Zeichnen der Grafikkarte).
 
 Nach jedem Meilenstein: selbst spielen, Feedback an Claude geben, Stand committen und auf GitHub hochladen. Passende Prompts für jeden Meilenstein stehen im Tab Claude Code – Anleitung.
 

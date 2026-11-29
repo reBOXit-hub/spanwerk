@@ -1,9 +1,12 @@
 import * as Phaser from 'phaser';
 import { PALETTE, toColorNumber } from '../art/palette';
 import { catKey, playerKey, WALK_FRAMES, type Facing } from '../art/characterSprites';
+import { heinzKey } from '../art/heinzSprites';
 import { LATHE_LAMP, LATHE_WINDOW, PC_SCREEN } from '../art/workshopSprites';
 import { LIMITS } from '../cnc/machineSession';
 import { Cat } from '../core/cat';
+import { Companion, HEINZ_SAYINGS, heinzPresent } from '../core/companion';
+import { PARTICLE_SHARE } from '../core/settings';
 import type { Game } from '../core/game';
 import { TILE, TileMap, type Point } from '../core/grid';
 import { machineStatus, type MachineStatus } from '../core/machineStatus';
@@ -14,9 +17,12 @@ import { CHIP_COLORS } from '../data/materials';
 import { findPart } from '../data/parts';
 import { CONDITION_LOW, COOLANT_LOW } from '../data/upkeep';
 import { SHIFT_END, SHIFT_START } from '../data/shift';
-import { CAT_START, COFFEE_TEXTS, DECOR, DECOR_TILES, GARAGE, PLAYER_START, REACH, WALK_SPEED, WORKSHOP_OBJECTS, type WorkshopObject } from '../data/workshop';
+import { CAT_START, COFFEE_TEXTS, DECOR, DECOR_TILES, GARAGE, HEINZ_START, PLAYER_START, REACH, WALK_SPEED, WORKSHOP_OBJECTS, type WorkshopObject } from '../data/workshop';
 import { el } from '../ui/dom';
-import { saveGame } from '../ui/gameStorage';
+import { autosave, saveGame } from '../ui/gameStorage';
+import { openPause, paused, registerWorkshop, tickPlay, tutorialActive, tutorialCard } from '../ui/playSession';
+import { settings } from '../ui/settingsStore';
+import type { Box } from '../ui/tutorialMarks';
 import { deliveryReceipt, shippingList } from '../ui/shippingViews';
 import { upkeepTone, upkeepView } from '../ui/upkeepView';
 import { materialView, toolView } from '../ui/warehouseViews';
@@ -37,6 +43,9 @@ const MOVE_KEYS: Readonly<Record<string, readonly [number, number]>> = {
   KeyA: [-1, 0], ArrowLeft: [-1, 0],
   KeyD: [1, 0], ArrowRight: [1, 0],
 };
+
+/** Zeichen zur Signalleuchte (Option „Signalleuchte mit Zeichen“) */
+const LAMP_SIGN: Readonly<Record<MachineStatus['lamp'], string>> = { gruen: '▶ ', gelb: '‖ ', rot: '✖ ', aus: '' };
 
 interface Chip {
   x: number;
@@ -78,6 +87,11 @@ export class WorkshopScene extends Phaser.Scene {
   private cat!: Cat;
   private catImage!: Phaser.GameObjects.Image;
   private catTime = 0;
+  private heinz!: Companion;
+  private heinzImage!: Phaser.GameObjects.Image;
+  private heinzHere = false;
+  /** gelaufene Strecke seit der letzten Meldung ans Tutorial */
+  private wayDone = 0;
   /** Dampf, Staub, Noten und Herzen */
   private motes: Mote[] = [];
   private mailIcon!: Phaser.GameObjects.Image;
@@ -96,7 +110,19 @@ export class WorkshopScene extends Phaser.Scene {
   }
 
   create(): void {
+    // Die Szene kann mit einem anderen Spielstand neu beginnen
+    this.images.clear();
+    this.held.clear();
+    this.path = [];
+    this.pending = null;
+    this.motes = [];
+    this.chips = [];
+    this.overlayKey = '';
+    this.dayEndShown = false;
+    this.wayDone = 0;
+    this.lastFrame = performance.now();
     this.state = this.registry.get('game') as Game;
+    this.savedMinute = this.state.clock.total;
     this.pos = { ...(this.state.player ?? PLAYER_START) };
     // Steht die gespeicherte Stelle jetzt im Weg, beginnt man am Startplatz
     if (!this.map.fits(this.pos.x, this.pos.y)) this.pos = { ...PLAYER_START };
@@ -105,7 +131,8 @@ export class WorkshopScene extends Phaser.Scene {
     this.buildRoom();
     const parent = this.game.canvas.parentElement;
     if (!parent) throw new Error('Canvas hat kein Elternelement.');
-    this.ui = new WorkshopUI(parent, this.state, { endShift: () => this.endShift() });
+    this.ui = new WorkshopUI(parent, this.state, { endShift: () => this.endShift(), openMenu: () => openPause() });
+    registerWorkshop({ view: () => this.ui?.view ?? { window: null, pc: null }, active: () => this.active, area: (name) => this.objectBox(name) });
 
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
@@ -114,18 +141,24 @@ export class WorkshopScene extends Phaser.Scene {
     this.input.on('pointermove', (p: Phaser.Input.Pointer) => {
       this.input.setDefaultCursor(this.objectAt(p.worldX, p.worldY) ? 'pointer' : 'default');
     });
-    this.events.on(Phaser.Scenes.Events.SLEEP, () => {
+    const onSleep = () => {
       this.ui?.setActive(false);
       this.onBlur();
       this.input.setDefaultCursor('default');
       saveGame(this.state);
-    });
-    this.events.on(Phaser.Scenes.Events.WAKE, () => {
+    };
+    const onWake = () => {
       this.ui?.setActive(true);
       this.lastFrame = performance.now();
       saveGame(this.state);
-    });
+    };
+    this.events.on(Phaser.Scenes.Events.SLEEP, onSleep);
+    this.events.on(Phaser.Scenes.Events.WAKE, onWake);
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      this.events.off(Phaser.Scenes.Events.SLEEP, onSleep);
+      this.events.off(Phaser.Scenes.Events.WAKE, onWake);
+      registerWorkshop(null);
+      this.input.setDefaultCursor('default');
       window.removeEventListener('keydown', this.onKeyDown);
       window.removeEventListener('keyup', this.onKeyUp);
       window.removeEventListener('blur', this.onBlur);
@@ -179,6 +212,9 @@ export class WorkshopScene extends Phaser.Scene {
     this.fx = this.add.graphics().setDepth(this.latheImage.depth + 0.5);
     this.cat = new Cat(this.map, CAT_START);
     this.catImage = this.add.image(this.cat.x, this.cat.y, catKey('sit')).setOrigin(0.5, 1);
+    this.heinz = new Companion(this.map, HEINZ_START);
+    this.heinzImage = this.add.image(this.heinz.x, this.heinz.y, heinzKey('down', 0)).setOrigin(0.5, 1).setVisible(false);
+    this.heinzHere = false;
     this.ambient = this.add.graphics().setDepth(902);
     this.mailIcon = this.add.image(30, 58, 'ws-mail').setDepth(1001).setVisible(false);
     this.parcelIcon = this.add.image(136, 66, 'ws-paket').setDepth(1001).setVisible(false);
@@ -191,7 +227,7 @@ export class WorkshopScene extends Phaser.Scene {
   // ------------------------------------------------------------ Eingabe
 
   private readonly onKeyDown = (event: KeyboardEvent): void => {
-    if (!this.active || !this.ui || event.ctrlKey || event.altKey || event.metaKey) return;
+    if (!this.active || !this.ui || paused() || event.ctrlKey || event.altKey || event.metaKey) return;
     if (this.ui.windowOpen) {
       const typing = event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement;
       // Esc schließt immer; die anderen Tasten nur, wenn nichts ausgefüllt wird
@@ -209,11 +245,16 @@ export class WorkshopScene extends Phaser.Scene {
       return;
     }
     if (event.repeat) return;
-    if (event.code === 'KeyE' || event.code === 'Enter') {
+    if (event.code === 'Escape') {
+      event.preventDefault();
+      this.onBlur();
+      openPause();
+    } else if (event.code === 'KeyE' || event.code === 'Enter') {
       event.preventDefault();
       const target = this.map.nearest(this.pos, REACH);
       if (target) this.use(target);
       else if (this.cat.near(this.pos)) this.petCat();
+      else if (this.heinzHere && this.heinz.near(this.pos)) this.talkToHeinz();
     } else if (event.code === 'Space') {
       event.preventDefault();
       this.ui.setSpeed(this.state.speed === 0 ? 1 : 0);
@@ -244,10 +285,14 @@ export class WorkshopScene extends Phaser.Scene {
   }
 
   private onClick(x: number, y: number): void {
-    if (!this.ui || this.ui.windowOpen) return;
+    if (!this.ui || this.ui.windowOpen || paused()) return;
     const object = this.objectAt(x, y);
     if (!object && this.cat.near({ x, y: y + 4 }, 10) && this.cat.near(this.pos, 26)) {
       this.petCat();
+      return;
+    }
+    if (!object && this.heinzHere && this.heinzImage.getBounds().contains(x, y) && this.heinz.near(this.pos, 40)) {
+      this.talkToHeinz();
       return;
     }
     if (object) {
@@ -307,7 +352,7 @@ export class WorkshopScene extends Phaser.Scene {
 
   /** Versandtisch: fertige Aufträge verschicken */
   private openShipping(): void {
-    this.ui?.openWindow('Versandtisch', shippingList(this.state, (order) => this.ship(order)), 'Schließen', undefined, true);
+    this.ui?.openWindow('Versandtisch', shippingList(this.state, (order) => this.ship(order)), 'Schließen', undefined, true, [], 'versandtisch');
   }
 
   private ship(order: Order): void {
@@ -326,7 +371,20 @@ export class WorkshopScene extends Phaser.Scene {
       undefined,
       true,
       more ? [{ label: 'Nächste Sendung', tone: 'go', action: () => this.openShipping() }] : [],
+      'abnahme',
     );
+  }
+
+  private talkToHeinz(): void {
+    this.ui?.tell(HEINZ_SAYINGS[Math.floor(Math.random() * HEINZ_SAYINGS.length)]!);
+  }
+
+  /** Bildausschnitt eines Platzes (interne Pixel), für die Markierungen im Tutorial */
+  private objectBox(id: string): Box | null {
+    const image = this.images.get(id);
+    if (!image) return null;
+    const b = image.getBounds();
+    return { x: (b.x - CENTER.x) * ZOOM + GAME_WIDTH / 2, y: (b.y - CENTER.y) * ZOOM + GAME_HEIGHT / 2, width: b.width * ZOOM, height: b.height * ZOOM };
   }
 
   private petCat(): void {
@@ -353,21 +411,24 @@ export class WorkshopScene extends Phaser.Scene {
         this.ui?.openPc(changed);
         break;
       case 'kaffee':
+        this.state.track('kaffee');
         this.ui?.tell(COFFEE_TEXTS[Math.floor(Math.random() * COFFEE_TEXTS.length)]!);
         for (let i = 0; i < 5; i++) this.motes.push({ kind: 'dampf', x: 43 + Math.random() * 3, y: -6, vx: 0, vy: -7, age: -i * 0.2, life: 1.6 });
         break;
       case 'saege':
       case 'materiallager':
-        this.ui?.openWindow(object.label, [materialView(this.state, { changed })], 'Schließen', changed, true);
+        this.state.track('lager-offen');
+        this.ui?.openWindow(object.label, [materialView(this.state, { changed })], 'Schließen', changed, true, [], object.id);
         break;
       case 'werkzeugwagen':
-        this.ui?.openWindow(object.label, [toolView(this.state)], 'Schließen', undefined, true);
+        this.state.track('wagen-offen');
+        this.ui?.openWindow(object.label, [toolView(this.state)], 'Schließen', undefined, true, [], object.id);
         break;
       case 'versandtisch':
         this.openShipping();
         break;
       case 'werkbank':
-        this.ui?.openWindow(object.label, [upkeepView(this.state, changed)], 'Schließen', changed, true);
+        this.ui?.openWindow(object.label, [upkeepView(this.state, changed)], 'Schließen', changed, true, [], object.id);
         break;
     }
   }
@@ -385,6 +446,7 @@ export class WorkshopScene extends Phaser.Scene {
       this.dayEndShown = false;
       this.state.startNextDay();
       saveGame(this.state);
+      void autosave(this.state);
       this.ui?.update();
     });
   }
@@ -398,6 +460,11 @@ export class WorkshopScene extends Phaser.Scene {
     this.lastFrame = now;
     const ui = this.ui;
     if (!ui) return;
+    tickPlay(dt);
+    if (paused()) {
+      this.held.clear();
+      return;
+    }
     if (!ui.windowOpen) {
       this.state.tick(dt);
       this.walk(dt);
@@ -415,6 +482,7 @@ export class WorkshopScene extends Phaser.Scene {
     const status = machineStatus(this.state.session);
     this.drawLathe(dt, status);
     this.drawCat(ui.windowOpen ? 0 : dt);
+    this.drawHeinz(ui.windowOpen ? 0 : dt);
     this.drawAmbient(dt, status, ui.windowOpen);
     this.drawLight();
     this.drawMarker(now);
@@ -439,7 +507,9 @@ export class WorkshopScene extends Phaser.Scene {
       const length = Math.hypot(dx, dy);
       this.turn(dx, dy);
       const next = this.map.move(this.pos, (Math.sign(dx) / length) * step, (Math.sign(dy) / length) * step);
-      const moved = Math.hypot(next.x - this.pos.x, next.y - this.pos.y) > 0.01;
+      const way = Math.hypot(next.x - this.pos.x, next.y - this.pos.y);
+      const moved = way > 0.01;
+      this.noteWay(way);
       this.pos = next;
       this.walkTime = moved ? this.walkTime + dt : 0;
       return;
@@ -460,13 +530,43 @@ export class WorkshopScene extends Phaser.Scene {
       this.pos = { x: this.pos.x + (vx / distance) * rest, y: this.pos.y + (vy / distance) * rest };
       rest = 0;
     }
-    if (rest < step) this.walkTime += dt;
-    else this.walkTime = 0;
+    if (rest < step) {
+      this.walkTime += dt;
+      this.noteWay(step - rest);
+    } else this.walkTime = 0;
     if (this.path.length === 0 && this.pending) {
       const object = this.pending;
       this.pending = null;
       this.use(object);
     }
+  }
+
+  /** alle 16 Pixel ein „Schritt“ fürs Tutorial */
+  private noteWay(way: number): void {
+    this.wayDone += way;
+    if (this.wayDone < TILE) return;
+    this.wayDone = 0;
+    this.state.track('schritte');
+  }
+
+  /** Meister Heinz: läuft mit oder wartet dort, wo es weitergeht */
+  private drawHeinz(dt: number): void {
+    const teaching = tutorialActive();
+    const here = heinzPresent(this.state, teaching);
+    if (here !== this.heinzHere) {
+      this.heinzHere = here;
+      this.heinzImage.setVisible(here);
+      this.heinz.x = HEINZ_START.x;
+      this.heinz.y = HEINZ_START.y;
+    }
+    if (!here) return;
+    const card = teaching ? tutorialCard() : null;
+    const target = card?.object ? (WORKSHOP_OBJECTS.find((o) => o.id === card.object) ?? null) : null;
+    if (dt > 0) this.heinz.update(dt, this.pos, target);
+    const h = this.heinz;
+    const frame = h.walking ? (1 + Math.floor(h.walkTime * 7)) % WALK_FRAMES : 0;
+    this.heinzImage.setTexture(heinzKey(h.facing, frame));
+    this.heinzImage.setPosition(Math.round(h.x * ZOOM) / ZOOM, Math.round(h.y * ZOOM) / ZOOM + 1).setDepth(h.y - 0.1);
   }
 
   /** Zum benutzten Platz hinschauen */
@@ -502,7 +602,7 @@ export class WorkshopScene extends Phaser.Scene {
     const paused = this.state.speed === 0 || (this.ui?.windowOpen ?? false);
     const cutting = running && s.cut !== null;
     // beim Schnitt zittert die Maschine ganz leicht
-    const shake = cutting && !paused && Math.floor(performance.now() / 60) % 2 === 0 ? 0.5 : 0;
+    const shake = settings.shake && cutting && !paused && Math.floor(performance.now() / 60) % 2 === 0 ? 0.5 : 0;
     this.latheImage.setX(homeX + shake);
     const ox = homeX + shake;
 
@@ -538,7 +638,7 @@ export class WorkshopScene extends Phaser.Scene {
 
     // Späne und Kühlmittel
     if (cutting && !paused) {
-      for (let i = 0; i < 2; i++) {
+      for (let i = 0; i < Math.round(2 * PARTICLE_SHARE[settings.particles]); i++) {
         const coolant = Math.random() < 0.4;
         this.chips.push({
           x: tipX, y: tipY, vx: -8 + Math.random() * 18, vy: -22 + Math.random() * 16, life: 0.45,
@@ -561,7 +661,7 @@ export class WorkshopScene extends Phaser.Scene {
     g.fillStyle(c(PALETTE.white), 0.12).fillRect(w.x + w.width - 7, w.y, 2, w.height).fillRect(w.x + w.width - 4, w.y, 1, w.height);
 
     // Signalleuchte: Feld nach Farbe, rot und gelb blinken
-    const blink = Math.floor(performance.now() / 450) % 2 === 0;
+    const blink = settings.lessFlashing || Math.floor(performance.now() / 450) % 2 === 0;
     const field = { rot: 0, gelb: 1, gruen: 2, aus: -1 }[status.lamp];
     if (field >= 0 && (status.lamp === 'gruen' || blink)) {
       const color = [PALETTE.alarm, PALETTE.warnYellow, PALETTE.ok][field]!;
@@ -589,7 +689,7 @@ export class WorkshopScene extends Phaser.Scene {
     const { minute } = this.state.clock;
     const day = Math.max(0, Math.min(1, (minute - SHIFT_START) / (SHIFT_END - SHIFT_START)));
     // Lampen: morgens und abends heller
-    const lamp = 0.02 + 0.05 * Math.max(0, 1 - day / 0.2, (day - 0.75) / 0.25);
+    const lamp = !settings.lightEffects ? 0 : 0.02 + 0.05 * Math.max(0, 1 - day / 0.2, (day - 0.75) / 0.25);
     for (const x of [18, 88, 134]) {
       g.fillStyle(0xffe9a8, lamp).fillTriangle(x - 7, -WALL_H + 7, x + 7, -WALL_H + 7, x + 30, 40).fillTriangle(x - 7, -WALL_H + 7, x + 30, 40, x - 30, 40);
     }
@@ -602,8 +702,8 @@ export class WorkshopScene extends Phaser.Scene {
       g.fillStyle(c(PALETTE.skyLight), 0.8).fillRect(sx + 1, sy + 1 + row * 2, 3 + ((row * 5 + Math.floor(now / 2000)) % 7), 1);
       if (Math.floor(now / 400) % 2 === 0) g.fillStyle(c(PALETTE.ok), 1).fillRect(sx + PC_SCREEN.width - 2, sy + PC_SCREEN.height - 2, 1, 1);
     }
-    if (!paused) {
-      this.moteSpawn += dt;
+    if (!paused && settings.particles !== 'aus') {
+      this.moteSpawn += dt * PARTICLE_SHARE[settings.particles];
       while (this.moteSpawn > 0.16) {
         this.moteSpawn -= 0.16;
         if (Math.random() < 0.35) this.motes.push({ kind: 'dampf', x: 37 + Math.random() * 3, y: -4, vx: (Math.random() - 0.5) * 2, vy: -5 - Math.random() * 3, age: 0, life: 1.6 });
@@ -634,6 +734,11 @@ export class WorkshopScene extends Phaser.Scene {
     const day = Math.max(0, Math.min(1, (minute - SHIFT_START) / (SHIFT_END - SHIFT_START)));
     const g = this.light;
     g.clear();
+    if (settings.lightEffects) this.drawDaylight(g, day);
+    this.drawClock(minute);
+  }
+
+  private drawDaylight(g: Phaser.GameObjects.Graphics, day: number): void {
     // Der Fleck wandert im Lauf des Tages von links nach rechts
     const x = 34 + day * 60;
     const strength = 0.1 * Math.sin(Math.PI * Math.min(0.95, 0.12 + day * 0.8));
@@ -643,7 +748,9 @@ export class WorkshopScene extends Phaser.Scene {
     const morning = Math.max(0, 1 - day / 0.12);
     if (evening > 0) g.fillStyle(0xd9632a, 0.14 * evening).fillRect(-6, -WALL_H, ROOM_W + 12, ROOM_H + WALL_H + 8);
     if (morning > 0) g.fillStyle(0x3d5a8c, 0.14 * morning).fillRect(-6, -WALL_H, ROOM_W + 12, ROOM_H + WALL_H + 8);
+  }
 
+  private drawClock(minute: number): void {
     const k = this.wallClock;
     k.clear();
     const cx = 40;
@@ -663,7 +770,8 @@ export class WorkshopScene extends Phaser.Scene {
     g.clear();
     const target = this.ui?.windowOpen ? null : this.map.nearest(this.pos, REACH);
     const cat = !target && this.ui !== null && !this.ui.windowOpen && this.cat.near(this.pos);
-    this.ui?.setHint(target ?? (cat ? { label: 'Werkstattkatze Span', action: 'streicheln' } : null));
+    const heinz = !target && !cat && this.ui !== null && !this.ui.windowOpen && this.heinzHere && this.heinz.near(this.pos);
+    this.ui?.setHint(target ?? (cat ? { label: 'Werkstattkatze Span', action: 'streicheln' } : heinz ? { label: 'Meister Heinz', action: 'ansprechen' } : null));
     if (!target) return;
     const image = this.images.get(target.id)!;
     // Über der Drehmaschine steht schon die Statusanzeige, darum zeigt der Pfeil auf ihr Bedienpult
@@ -682,7 +790,7 @@ export class WorkshopScene extends Phaser.Scene {
       {
         x: (t.x * TILE + (t.width * TILE) / 2 - CENTER.x) * ZOOM + GAME_WIDTH / 2,
         y: ((t.y + t.height) * TILE - 48 - CENTER.y) * ZOOM + GAME_HEIGHT / 2,
-        text: status.progress === null ? status.text || 'Maschine steht' : `${status.text} ${Math.round(status.progress * 100)} %`,
+        text: `${settings.colorBlind ? LAMP_SIGN[status.lamp] : ''}${status.progress === null ? status.text || 'Maschine steht' : `${status.text} ${Math.round(status.progress * 100)} %`}`,
         tone: status.lamp,
         progress: status.progress === null ? null : Math.round(status.progress * 100) / 100,
         bars: [

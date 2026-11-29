@@ -53,8 +53,5 @@ export const DAMAGES: Readonly<Record<DamageLevel, DamageData>> = {
 /** Messtaster im Eilgang gerammt */
 export const PROBE_DAMAGE: DamageData = { label: 'Messtaster beschädigt', euros: 80, minutes: 60, timeText: '1 Stunde' };
 
-/** Im Lernmodus kostet ein Crash nur die Hälfte und lässt sich dreimal zurückdrehen. */
-export const LEARN_MODE = { costFactor: 0.5, timeTravels: 3 } as const;
-
 /** Bis zu diesem Vorschub-Regler (Anteil) fällt ein Crash eine Stufe milder aus. */
 export const GENTLE_OVERRIDE = 0.3;

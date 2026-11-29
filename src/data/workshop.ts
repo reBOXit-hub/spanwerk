@@ -50,6 +50,9 @@ export const COFFEE_TEXTS: readonly string[] = [
   'Heinz: Wer misst, misst Mist. Wer Kaffee trinkt, misst genauer.',
 ];
 
+/** Wo Meister Heinz hereinkommt */
+export const HEINZ_START = { x: 88, y: 118 } as const;
+
 /** Wo die Spielfigur anfängt (Fußpunkt in Pixeln) */
 export const PLAYER_START = { x: 80, y: 76 } as const;
 /** Laufgeschwindigkeit in Pixeln je Sekunde */

@@ -34,6 +34,15 @@ export class Raster {
     return this;
   }
 
+  /** Gefüllte Ellipse um die Mitte eines Pixels */
+  ellipse(cx: number, cy: number, rx: number, ry: number, color: string | null): this {
+    for (let y = -ry; y <= ry; y++) {
+      const w = Math.round(rx * Math.sqrt(Math.max(0, 1 - (y * y) / ((ry + 0.35) * (ry + 0.35)))));
+      this.rect(cx - w, cy + y, 2 * w + 1, 1, color);
+    }
+    return this;
+  }
+
   /** Einzelne Pixel nach einem Textmuster setzen (Punkt = auslassen) */
   stamp(x: number, y: number, rows: readonly string[], colors: Readonly<Record<string, string>>): this {
     rows.forEach((row, j) => {

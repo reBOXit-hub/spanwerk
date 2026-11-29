@@ -6,7 +6,7 @@ export default defineConfig({
   base: './',
   build: {
     // Phaser ist groß; die Warnung ab 500 kB wäre hier nur Lärm.
-    chunkSizeWarningLimit: 2000,
+    chunkSizeWarningLimit: 2500,
   },
   test: {
     include: ['tests/**/*.test.ts'],

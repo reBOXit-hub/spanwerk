@@ -1,4 +1,6 @@
+import { HEINZ_SPRITES } from './heinzSprites';
 import { PALETTE } from './palette';
+import { TITLE_SPRITES } from './titleSprites';
 import { WORKSHOP_SPRITES } from './workshopSprites';
 
 /**
@@ -46,4 +48,4 @@ export const TURNING_TOOL: PixelSprite = {
 };
 
 /** Alle Sprites, die beim Start erzeugt werden. */
-export const ALL_SPRITES: readonly PixelSprite[] = [TURNING_TOOL, ...WORKSHOP_SPRITES];
+export const ALL_SPRITES: readonly PixelSprite[] = [TURNING_TOOL, ...WORKSHOP_SPRITES, ...HEINZ_SPRITES, ...TITLE_SPRITES];

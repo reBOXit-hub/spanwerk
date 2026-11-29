@@ -78,6 +78,10 @@ export class DrawingDirectoryWindow {
     return folders.find((f) => f.key === this.folder) ?? folders[0]!;
   }
 
+  get generatorOpen(): boolean {
+    return this.folder === GENERATOR;
+  }
+
   private open(folder: Folder): void {
     this.folder = folder.key;
     if (!folder.items.some((i) => i.partId === this.selected)) this.selected = folder.items[0]?.partId ?? '';

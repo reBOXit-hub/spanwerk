@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { speedUnit } from '../src/ui/TestbenchUI';
-import { createDefaultTestbenchState, createTutorialPrograms, loadTestbench } from '../src/ui/testbenchStorage';
+import { createDefaultTestbenchState, createTutorialPrograms } from '../src/core/programStore';
+import { loadTestbench } from '../src/ui/testbenchStorage';
 
 describe('Umstieg auf echte Spannbacken (M3)', () => {
   it('spannt unveränderte alte Tutorial-Programme weiter aus', () => {

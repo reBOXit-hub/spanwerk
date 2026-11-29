@@ -91,6 +91,15 @@ const NUB_LIMIT = { radius: 1.1, length: 1.5 } as const;
 /** Gespeichertes Profil von vorne nach hinten: Ra vorne, Ra hinten, dann je Lauf Anzahl Scheiben, Außenradius, Ra */
 export type SavedProfile = number[];
 
+/** Verlustfrei gespeichertes Profil: je Lauf Anzahl Scheiben, Ra, Zahl der Grenzen und die Grenzen selbst */
+export interface RawProfile {
+  zStart: number;
+  dz: number;
+  front: number;
+  back: number;
+  runs: number[];
+}
+
 export class StockProfile {
   readonly zStart: number;
   readonly zEnd: number;
@@ -288,6 +297,45 @@ export class StockProfile {
     segs.reverse();
     ra.reverse();
     return StockProfile.fromSlices(-segs.length * dz, dz, segs).withSurface(Float32Array.from(ra), saved[0]!, saved[1]!);
+  }
+
+  /** Ganzes Profil mit Lage, Bohrungen und losen Stücken (für den Zustand der Maschine) */
+  saveRaw(): RawProfile {
+    const round = (v: number, f: number) => Math.round(v * f) / f;
+    const runs: number[] = [];
+    let key = '';
+    let start = -1;
+    for (let i = 0; i < this.count; i++) {
+      const segs = this.segs[i]!.map((v) => round(v, 1e5));
+      const ra = round(this.ra[i]!, 1e3);
+      const next = `${ra}|${segs.join(',')}`;
+      if (next === key) {
+        runs[start]!++;
+        continue;
+      }
+      key = next;
+      start = runs.length;
+      runs.push(1, ra, segs.length, ...segs);
+    }
+    return { zStart: round(this.zStart, 1e6), dz: this.dz, front: round(this.frontRa, 1e3), back: round(this.backRa, 1e3), runs };
+  }
+
+  static loadRaw(data: RawProfile): StockProfile | null {
+    const segs: Intervals[] = [];
+    const ra: number[] = [];
+    for (let k = 0; k + 2 < data.runs.length; ) {
+      const n = data.runs[k]!;
+      const size = data.runs[k + 2]!;
+      const list = data.runs.slice(k + 3, k + 3 + size);
+      if (!(n >= 1) || n > 200000 || list.length !== size || size % 2 !== 0) return null;
+      for (let i = 0; i < n; i++) {
+        segs.push([...list]);
+        ra.push(data.runs[k + 1]!);
+      }
+      k += 3 + size;
+    }
+    if (segs.length < 1) return null;
+    return StockProfile.fromSlices(data.zStart, data.dz, segs).withSurface(Float32Array.from(ra), data.front, data.back);
   }
 
   /** Ra der Außenfläche bei z in µm */

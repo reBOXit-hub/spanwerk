@@ -12,7 +12,11 @@ import { coolantPrice, servicePrice } from '../cnc/upkeep';
 import { BREAKDOWN_REPAIR, COOLANT_FILL, SERVICE } from '../data/upkeep';
 import { GameClock, type GameSpeed } from './clock';
 import { Economy } from './economy';
-import type { SaveData } from './save';
+import { DEFAULT_COMPANY, type SaveData } from './save';
+import { addSamples, createDefaultTestbenchState, createTutorialLibrary, createTutorialPrograms, type ManagedProgram, type TestbenchState } from './programStore';
+import { createTutorialData, type HelpLevel, type TutorialData } from './tutorialState';
+import { findDifficulty, type DifficultyData, type DifficultyId } from '../data/difficulty';
+import { FIRST_LESSON } from '../data/lessonIds';
 import { addProduct, plateType, startPlates, type Plates, type PlateType } from './toolStore';
 import { findTool, replaceCuttingEdge } from '../cnc/toolTable';
 import { ACTION_MINUTES } from '../data/setupCosts';
@@ -20,6 +24,9 @@ import { findProduct } from '../data/toolShop';
 import { findPart } from '../data/parts';
 import { MIN_PIECE } from '../cnc/supply';
 import { partMaxDiameter } from './orders';
+
+/** Ab diesem Betrag (€) sichert das Spiel vor dem Kauf */
+const BIG_PURCHASE = 250;
 
 /** Wie viele Teile eines Auftrags in welchem Zustand sind; zusammen mindestens `quantity` */
 export interface OrderProgress {
@@ -36,6 +43,13 @@ export interface OrderProgress {
   scrap: number;
 }
 
+/** Wahl beim neuen Spiel */
+export interface NewGameSetup {
+  company: string;
+  difficulty: DifficultyId;
+  help: HelpLevel;
+}
+
 /**
  * Das laufende Spiel: Uhr, Kasse und Maschine. Reines TypeScript ohne Grafik.
  * Werkstatt und Steuerung lesen diesen Zustand und rufen Befehle auf.
@@ -50,6 +64,19 @@ export class Game {
   readonly orders: OrderBook;
   readonly drawings: DrawingArchive;
   readonly seed: number;
+  readonly company: string;
+  readonly difficulty: DifficultyData;
+  /** Programme der Steuerung und das aktive Programm */
+  library: TestbenchState;
+  tutorial: TutorialData;
+  /** steigt, wenn die Bibliothek nicht von der Steuerung selbst geändert wurde (neu einlesen) */
+  libraryVersion = 0;
+  /** echte Spielzeit in Sekunden */
+  playSeconds: number;
+  /** Was der Spieler schon getan hat und wie oft (für das Tutorial, nicht im Spielstand) */
+  readonly actions = new Map<string, number>();
+  /** Vor großen Käufen (zum Sichern) */
+  beforeBigPurchase: () => void = () => {};
   /** Auftrag, der gerade fertig wurde (für die Meldung) */
   justCompleted: Order | null = null;
   /** Auftrag, dessen Material an der Maschine liegt */
@@ -62,11 +89,20 @@ export class Game {
   /** Spieler steht an der Maschine: Die Zeit vergeht durch Handlungen statt von selbst. */
   private operating = false;
 
-  constructor(machine: MachineData, tables: { toolTable: ToolTable; workOffsets: WorkOffsets }, save: SaveData | null = null, seed = Math.floor(Math.random() * 1e9)) {
+  constructor(machine: MachineData, tables: { toolTable: ToolTable; workOffsets: WorkOffsets }, save: SaveData | null = null, seed = Math.floor(Math.random() * 1e9), setup: NewGameSetup | null = null) {
+    this.company = save?.company ?? setup?.company ?? DEFAULT_COMPANY;
+    this.difficulty = findDifficulty(save?.difficulty ?? setup?.difficulty ?? 'lernmodus');
+    this.playSeconds = save?.playSeconds ?? 0;
+    const help = setup?.help ?? 'aus';
+    this.tutorial = save?.tutorial ?? createTutorialData(help, FIRST_LESSON);
+    this.library = save?.library ?? (help === 'aus' ? createDefaultTestbenchState() : createTutorialLibrary());
     this.clock = new GameClock(save?.day, save?.minute);
     this.economy = new Economy(save?.balance ?? START_MONEY, save?.entries.map((e) => ({ ...e })));
     this.player = save?.player ? { ...save.player } : null;
-    this.session = new MachineSession(machine, tables.toolTable, tables.workOffsets);
+    this.session = new MachineSession(machine, save?.toolTable ?? tables.toolTable, save?.workOffsets ?? tables.workOffsets);
+    this.session.damageRules = { cost: this.difficulty.cost, downtime: this.difficulty.downtime };
+    this.session.timeTravels = this.difficulty.timeTravels;
+    this.session.onAction = (name) => this.track(name);
     this.seed = save?.seed ?? seed;
     this.lastDay = this.clock.day;
     this.orders = new OrderBook(this.seed, save?.orders);
@@ -84,7 +120,59 @@ export class Game {
     this.session.onScrap = () => {
       if (this.attached) this.attached.scrap++;
     };
-    if (!save?.orders) this.orders.startFirstDay(this.clock.day);
+    if (!save?.orders) {
+      this.orders.welcome(this.clock.day);
+      // im Tutorial kommen die ersten Anfragen erst mit der Lektion „Ganzer Auftrag“
+      if (!this.teaching) this.orders.startFirstDay(this.clock.day);
+    }
+    if (save?.machine) this.restoreMachine(save);
+  }
+
+  /** Maschine so herrichten, wie sie beim Speichern war */
+  private restoreMachine(save: SaveData): void {
+    const saved = save.machine!;
+    const order = save.attachedId === null ? undefined : this.orders.find(save.attachedId);
+    this.attached = order?.status === 'maschine' && order.supply ? order : null;
+    const file = this.library.managerPrograms.find((f) => f.id === saved.jobId);
+    const job = file ? { id: file.id, program: file.program, materialId: file.materialId, part: findPart(file.partId) } : null;
+    this.session.restoreState(saved, this.attached?.supply ?? null, job);
+  }
+
+  // ------------------------------------------------------------ Tutorial
+
+  /** Läuft das Tutorial und hat der erste Auftrag noch Zeit? Dann kommen keine Anfragen. */
+  get teaching(): boolean {
+    const { lesson, finished, skipped } = this.tutorial;
+    return lesson !== null && lesson !== 'auftrag' && lesson !== 'betrieb' && ![...finished, ...skipped].includes('auftrag');
+  }
+
+  /** Lektion begonnen oder beendet: Anfragen öffnen, sobald der Betrieb losgeht */
+  tutorialChanged(): void {
+    if (!this.teaching && this.orders.orders.length === 0) this.orders.startFirstDay(this.clock.day);
+  }
+
+  addSamples(ids: readonly string[]): void {
+    addSamples(this.library, ids);
+    this.libraryVersion++;
+  }
+
+  /** Programm auf die Steuerung holen (auch ein mitgeliefertes Übungsprogramm) */
+  activateProgram(id: string): void {
+    const own = this.library.managerPrograms.find((f) => f.id === id);
+    const file: ManagedProgram | undefined = own ?? createTutorialPrograms().find((f) => f.id === id);
+    if (!file) return;
+    if (!own) this.library.managerPrograms.push(file);
+    this.library = { ...this.library, activeProgramId: file.id, program: structuredClone(file.program), materialId: file.materialId, partId: file.partId, tutorial: file.tutorial };
+    this.libraryVersion++;
+  }
+
+  /** Merken, dass der Spieler etwas getan hat */
+  track(name: string): void {
+    this.actions.set(name, (this.actions.get(name) ?? 0) + 1);
+  }
+
+  count(name: string): number {
+    return this.actions.get(name) ?? 0;
   }
 
   get atMachine(): boolean {
@@ -125,6 +213,7 @@ export class Game {
   }
 
   startNextDay(): void {
+    this.track('feierabend');
     this.finishShift();
     this.clock.nextDay();
     this.newDay();
@@ -132,7 +221,7 @@ export class Game {
 
   /** Morgens um 6: Lieferungen einlagern */
   private newDay(): void {
-    for (; this.lastDay < this.clock.day; this.lastDay++) this.orders.startDay(this.lastDay + 1);
+    for (; this.lastDay < this.clock.day; this.lastDay++) this.orders.startDay(this.lastDay + 1, this.teaching);
     this.arrivals.push(...this.materials.receive(this.clock.day));
   }
 
@@ -151,6 +240,7 @@ export class Game {
     const taken = this.materials.withdraw(itemId, count);
     if (!taken) return { ok: false, message: 'So viele Stücke sind nicht da.' };
     order.supply ??= { materialId: item.materialId, diameter: item.diameter, pieces: [] };
+    this.track('reserviert');
     order.supply.pieces.push({ length: taken.length, count: taken.count, ...(taken.end ? { end: taken.end } : {}) });
     return { ok: true, message: `${taken.count} × ${taken.length} mm Ø ${taken.diameter} für ${order.number} reserviert.` };
   }
@@ -262,6 +352,7 @@ export class Game {
     if (!order || order.status !== 'fertig' || order.parts.length < order.quantity) return { ok: false, message: 'Dieser Auftrag ist nicht versandbereit.' };
     const day = this.clock.day;
     const delivery = settle(order, day, this.orders.reputation);
+    this.track('verschickt');
     order.status = 'geliefert';
     order.delivery = delivery;
     this.orders.reputation = delivery.reputationAfter;
@@ -293,6 +384,7 @@ export class Game {
     const { upkeep } = this.session;
     return this.maintain('Kühlschmierstoff', coolantPrice(upkeep), COOLANT_FILL.minutes, true, () => {
       upkeep.coolant = 1;
+      this.track('kss');
     });
   }
 
@@ -301,6 +393,7 @@ export class Game {
     if (upkeep.broken) return { ok: false, message: 'Beheb zuerst die Störung.' };
     return this.maintain('Wartung', servicePrice(upkeep), SERVICE.minutes, true, () => {
       upkeep.condition = 1;
+      this.track('wartung');
     });
   }
 
@@ -315,11 +408,17 @@ export class Game {
 
   // ------------------------------------------------------------ Einkauf und Lager
 
+  private noteBigPurchase(euros: number): void {
+    if (euros >= BIG_PURCHASE) this.beforeBigPurchase();
+  }
+
   buyMaterial(q: MaterialQuery): StoreResult {
     const offer = this.materials.offer(q);
     if (offer.problem) return { ok: false, message: offer.problem };
     if (!this.economy.canAfford(offer.total)) return { ok: false, message: 'Dafür reicht das Geld nicht.' };
+    this.noteBigPurchase(offer.total);
     this.economy.book(this.clock.day, 'Material', -offer.total);
+    this.track('material-gekauft');
     this.materials.order(q, this.clock.day);
     return { ok: true, message: q.mode === 'sofort' ? 'Geliefert, liegt im Materiallager.' : 'Bestellt. Die Lieferung kommt morgens um 6 Uhr.' };
   }
@@ -328,6 +427,7 @@ export class Game {
     const product = findProduct(productId);
     if (!product) return { ok: false, message: 'Diesen Artikel gibt es nicht.' };
     if (!this.economy.canAfford(product.price)) return { ok: false, message: 'Dafür reicht das Geld nicht.' };
+    this.noteBigPurchase(product.price);
     const result = addProduct(this.session.toolTable, product);
     if (!result.ok) return result;
     this.session.setTables(result.table, this.session.workOffsets);
@@ -342,6 +442,7 @@ export class Game {
     if (!this.economy.canAfford(total)) return { ok: false, message: 'Dafür reicht das Geld nicht.' };
     this.plates[type.key] = this.plateCount(type.key) + count;
     this.economy.book(this.clock.day, type.label, -total);
+    this.track('platte-gekauft');
     return { ok: true, message: `${count} × ${type.label} gekauft.` };
   }
 
@@ -359,6 +460,7 @@ export class Game {
     const result = replaceCuttingEdge(this.session.toolTable, toolId);
     if (!result.ok) return result;
     this.plates[type.key] = this.plateCount(type.key) - 1;
+    this.track('platte-gewechselt');
     this.session.setTables(result.table, this.session.workOffsets);
     this.session.onTablesChanged(this.session.toolTable, this.session.workOffsets);
     this.session.onTime(ACTION_MINUTES.platteWechseln);
@@ -370,6 +472,7 @@ export class Game {
     const result = this.materials.saw(itemId, length, count);
     if (!result.ok) return result;
     const before = this.clock.total;
+    this.track('gesaegt');
     this.bookTime(result.minutes ?? 0);
     // Ein laufendes Programm arbeitet währenddessen weiter
     if (!this.operating) this.session.runUnattended((this.clock.total - before) * 60);

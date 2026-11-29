@@ -1,0 +1,109 @@
+import { programDone } from '../../core/programTasks';
+import type { Lesson } from '../../core/tutorial';
+import { activeProgram, cycleStep, headerStep, newProgramMarks, onPart, ownProgram, programAdvice } from './helpers';
+import { BOLT } from './tasks';
+
+/** Lektion 4: das erste eigene Programm (Anschlagbolzen T2) */
+export const LESSON_4: Lesson = {
+  id: 'programmieren',
+  title: 'Programmieren',
+  summary: 'Zeichnung, Programmkopf, Abspanen, Abstechen, Simulation',
+  learned: [
+    'X0 und Z0 sind der Start, X1 und Z1 das Ziel. X ist immer ein Durchmesser.',
+    'Erst schruppen mit Aufmaß, dann schlichten auf Maß, zuletzt abstechen.',
+    'Vor jedem Einrichten wird simuliert. Was dort rot ist, wird an der Maschine teuer.',
+  ],
+  samples: ['t2-anschlagbolzen'],
+  steps: [
+    {
+      id: 'ziel', goal: 'Dein erstes Programm', place: 'steuerung', mood: 'freut', teaches: ['neues-programm'],
+      voll: 'Jetzt schreibst du dein erstes Programm: einen Anschlagbolzen, Ø 20 und 30 mm lang. Die DIALOG-T braucht keinen Code, du füllst Masken aus.',
+    },
+    {
+      id: 'pm', goal: 'Öffne den Programm-Manager', place: 'steuerung', teaches: ['programm-manager'],
+      voll: 'Alle Programme liegen im Programm-Manager. Drück PM unten rechts.',
+      marks: ['mode:PM'],
+      done: (c) => c.ui.control?.mode === 'manager' || ownProgram(c, BOLT.partId),
+    },
+    {
+      id: 'neu', goal: 'Leg ein neues Programm zur Zeichnung „Anschlagbolzen“ an', place: 'manager', teaches: ['neues-programm', 'zeichnungsverzeichnis'],
+      voll: 'Drück „Neu“ und gib einen Namen ein, zum Beispiel MEIN_BOLZEN. Klick bei „Zeichnung“ auf das Feld, wähl unter Tutorials den Anschlagbolzen und drück zweimal „Übernehmen“.',
+      normal: 'Leg mit „Neu“ ein Programm an und ordne ihm die Zeichnung des Anschlagbolzens aus dem Zeichnungsverzeichnis zu.',
+      advice: (c) => {
+        const m = c.ui.control?.manager;
+        if (m?.form === 'programm' && !m.directory && m.partId && m.partId !== BOLT.partId) return 'Das ist die falsche Zeichnung. Wähl unter Tutorials den Anschlagbolzen.';
+        if (c.ui.control?.mode === 'plan' && !onPart(c, BOLT.partId) && c.since('programm-offen') > 0) return 'Diesem Programm fehlt die Zeichnung. Öffne PM und leg noch eins an.';
+        return null;
+      },
+      marks: (c) => newProgramMarks(c, 'Anschlagbolzen'),
+      done: (c) => ownProgram(c, BOLT.partId) && (c.ui.control?.mode === 'plan' || c.ui.control?.mode === 'mask'),
+    },
+    {
+      id: 'zeichnung', goal: 'Lies die Zeichnung auf dem Klemmbrett', place: 'programm', teaches: ['zeichnung'],
+      voll: 'Rechts klemmt deine Zeichnung. Klick sie an, dann wird sie groß: Durchmesser 20, Länge 30, Toleranz ±0,2 mm. Unter „Prüfmaße“ siehst du später, ob dein Programm passt.',
+      normal: 'Klick auf das Klemmbrett rechts: Ø 20, Länge 30, beides ±0,2 mm.',
+      marks: ['sel:.dt-clipboard-mini'],
+      done: (c) => c.since('klemmbrett') > 0,
+    },
+    {
+      id: 'zu', goal: 'Schließ das Klemmbrett wieder', place: 'programm', teaches: ['zeichnung'],
+      voll: 'Mit „Schließen“ geht das Klemmbrett wieder zu. Es bleibt klein am Rand, du kannst jederzeit nachsehen.',
+      marks: ['text:Schließen'],
+      done: (c) => c.ui.control?.clipboardOpen === false,
+    },
+    headerStep(BOLT, 'kopf', {
+      voll: 'Jedes Programm beginnt mit dem Programmkopf. Doppelklick auf „Programmkopf“ und sieh dir die Werte an: XA ist der Durchmesser der Stange, ZA das Aufmaß vorn, ZB die Grenze, an der die Backen anfangen. Alles passt schon, drück „Übernehmen“.',
+      normal: 'Öffne den Programmkopf mit Doppelklick: Rohteil Ø XA, Aufmaß ZA, Bearbeitungsmaß ZB (dort beginnen die Backen). Die Werte kommen aus der Zeichnung, prüf sie und übernimm.',
+      teaches: ['programmkopf'],
+    }),
+    {
+      id: 'ablauf', goal: 'So läuft jedes Drehteil ab', place: 'programm', mood: 'zeigt', teaches: ['schruppen-schlichten', 'technologie', 'aufmass'],
+      voll: 'Erst schruppen: viel weg mit großem Vorschub, aber etwas Aufmaß stehen lassen. Dann schlichten: ein dünner Schnitt mit kleinem Vorschub auf Fertigmaß. Zum Schluss stechen wir das Teil ab.',
+    },
+    cycleStep(BOLT, 0, {
+      voll: 'Drück „Drehen“, dann „Abspannen“. Stell die Richtung auf „plan“ und trag die Werte aus der Tabelle ein: X0/Z0 ist der Start, X1/Z1 das Ziel. Das gelbe Hilfebild zeigt, was du gerade eingibst.',
+      normal: 'Drehen → Abspannen, Richtung „plan“, Bearbeitung „Schruppen“. Von außerhalb des Rohteils bis knapp über die Mitte, auf Z0.',
+      tip: 'X0 etwas größer als das Rohteil, Z0 = ZA, X1 = −1,6 (knapp über die Mitte), Z1 = 0. Lass mit UZ 0,1 mm fürs Schlichten stehen.',
+      teaches: ['planen', 'schruppen-schlichten', 'aufmass', 'technologie', 'pruefung'],
+    }),
+    cycleStep(BOLT, 1, {
+      voll: 'Noch einmal „Drehen“ und „Abspannen“, diesmal Richtung „längs“. X0 ist die Stange mit Ø 25, X1 das Fertigmaß Ø 20, denn X ist immer ein Durchmesser. Z1 geht 4 mm weiter als der Bolzen, damit der Abstecher Platz hat.',
+      normal: 'Jetzt den Mantel längs schruppen, von Ø 25 auf Ø 20. Dreh etwas länger als 30 mm, der Abstecher braucht Platz.',
+      teaches: ['laengsdrehen', 'durchmesser', 'aufmass'],
+    }),
+    cycleStep(BOLT, 2, {
+      voll: 'Jetzt das Schlichten. Wähl oben den SCHLICHTER_35 und „▽▽▽ Schlichten“, Richtung „plan“. Aufmaß und Zustellung fallen weg, es ist ja nur ein einziger Schnitt auf Maß.',
+      normal: 'Die Planfläche schlichten: anderes Werkzeug, kleiner Vorschub, Ziel ist genau Z0.',
+      teaches: ['planen', 'schruppen-schlichten', 'technologie'],
+    }),
+    cycleStep(BOLT, 3, {
+      voll: 'Und den Mantel schlichten: SCHLICHTER_35, Richtung „längs“, auf Ø 20. Vorschub 0,1 gibt eine glatte Fläche; doppelter Vorschub wäre viermal so rau.',
+      normal: 'Den Mantel auf Ø 20 schlichten. Der Vorschub bestimmt, wie glatt es wird.',
+      teaches: ['laengsdrehen', 'schruppen-schlichten', 'technologie'],
+    }),
+    cycleStep(BOLT, 4, {
+      voll: 'Zum Schluss trennen wir den Bolzen ab: „Drehen“, dann „Stechen“. X1 ist außen, X2 die Mitte, und Z0 ist die Rückseite des Bolzens, also −30. Den kleinen Butzen in der Mitte darf dieser Bolzen behalten.',
+      normal: 'Mit „Stechen → Abstechen“ das Teil bei seiner Rückseite trennen. In der Mitte bleibt ein kleiner Butzen, hier darf er stehen bleiben.',
+      teaches: ['abstechen', 'butzen'],
+    }),
+    {
+      id: 'pruefung', goal: 'Die Programmprüfung', place: 'programm', mood: 'zeigt', teaches: ['pruefung'],
+      voll: 'Links unter dem Arbeitsplan meldet sich die Prüfung: Rot ist ein Fehler, Gelb eine Warnung. Ein rotes Kreuz an der Zeile heißt, so lässt sich das Programm nicht starten. Bei dir ist alles sauber.',
+      advice: (c, exact) => programAdvice(c, BOLT, exact),
+      marks: ['sel:.dt-list'],
+    },
+    {
+      id: 'simulation', goal: 'Simuliere das ganze Programm', place: 'programm', teaches: ['simulation'],
+      voll: 'Drück „Simulation“ und schau zu, mit „Schneller“ geht es flotter. Die Steuerung fährt alles durch und färbt jede Kollision rot. Hier kostet ein Fehler nichts, an der Maschine schon.',
+      normal: 'Lass die Simulation einmal ganz durchlaufen. Fehler kosten hier nichts.',
+      advice: (c, exact) => programAdvice(c, BOLT, exact),
+      marks: (c) => (c.ui.control?.mode === 'sim' ? ['soft:Schneller', 'soft:Sofort fertig'] : ['soft:Simulation']),
+      done: (c) => c.since('sim-gut') > 0 && onPart(c, BOLT.partId) && programDone(activeProgram(c), BOLT),
+    },
+    {
+      id: 'ergebnis', goal: 'Sieh dir das Ergebnis an', place: 'programm', mood: 'freut', teaches: ['simulation', 'zeichnung'],
+      voll: 'Die Auswertung zeigt Laufzeit, Leistung und Oberfläche, die Maße stehen auf dem Klemmbrett, und bei dir passt alles! Aber Vorsicht: Die Simulation kennt nur, was du eingegeben hast. Ob Werkzeuge und Nullpunkt stimmen, zeigt erst das Einfahren.',
+      normal: 'Alles passt. Die Simulation kennt aber nur deine Eingaben, ob Werkzeuge und Nullpunkt stimmen, zeigt erst das Einfahren.',
+    },
+  ],
+};

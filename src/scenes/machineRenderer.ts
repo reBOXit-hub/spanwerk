@@ -1,3 +1,5 @@
+import { PARTICLE_SHARE } from '../core/settings';
+import { settings } from '../ui/settingsStore';
 import * as Phaser from 'phaser';
 import { PALETTE, toColorNumber } from '../art/palette';
 import { BAR_REST, PROBE, type MachineSession } from '../cnc/machineSession';
@@ -160,7 +162,7 @@ export class MachineRenderer {
 
     if (session.crash && session.crash !== this.crashSeen) {
       this.crashSeen = session.crash;
-      this.scene.cameras.main.shake(350, 0.008);
+      if (settings.shake) this.scene.cameras.main.shake(350, 0.008);
     }
     return labels;
   }
@@ -487,7 +489,8 @@ export class MachineRenderer {
       const chip = this.chipColor(session);
       const overload = cut.load > SPARK_LOAD;
       const sparkShare = overload ? Math.min(1, 0.55 + (cut.load - 1) * 3) : 0;
-      this.spawn += dt * (overload ? 150 : 45);
+      // Funken zeigen Überlast: ein paar Teilchen bleiben auch bei „aus“
+      this.spawn += dt * (overload ? 150 : 45) * Math.max(overload ? 0.4 : 0, PARTICLE_SHARE[settings.particles]);
       while (this.spawn > 1) {
         this.spawn -= 1;
         if (this.particles.length >= MAX_PARTICLES) continue;
@@ -555,6 +558,31 @@ export class MachineRenderer {
       if (z > -JAWS.length && z < front + 3 && Math.abs(r) < (session.clamp?.stock.maxRadius() ?? 0) + 4) return 'teil';
     }
     if (z < (session.clamp && !session.partInChuck ? (session.clamp.stock.materialFront() ?? 0) + 2 : BAR_REST + 2) && Math.abs(r) < 44) return 'futter';
+    return null;
+  }
+
+  /** Bildausschnitt einer Stelle im Arbeitsraum (interne Pixel), für die Markierungen im Tutorial */
+  areaRect(session: MachineSession, name: string): Rect | null {
+    const clip = (x: number, y: number, right: number, bottom: number): Rect => {
+      const left = Math.max(INNER.x, x);
+      const top = Math.max(INNER.y, y);
+      return { x: left, y: top, width: Math.max(8, Math.min(INNER.x + INNER.width, right) - left), height: Math.max(8, Math.min(INNER.y + INNER.height, bottom) - top) };
+    };
+    if (name === 'fenster') return { ...INNER };
+    if (name === 'futter') {
+      const front = session.clamp && !session.partInChuck ? (session.clamp.stock.materialFront() ?? 0) : BAR_REST;
+      return clip(INNER.x, this.y(30), this.x(front + 2), this.y(-30));
+    }
+    if (name === 'teil') {
+      if (session.fallen) {
+        const at = this.fallenPose(session.fallen);
+        const back = session.fallen.stock.materialBack() ?? session.fallen.stock.zStart;
+        const r = session.fallen.stock.maxRadius() + 3;
+        return clip(this.x(at.z + back - 3), this.y(at.r + r), this.x(at.z + 3), this.y(at.r - r));
+      }
+      const r = (session.clamp?.stock.maxRadius() ?? 12) + 4;
+      return clip(this.x(-JAWS.length), this.y(r), this.x((session.clamp?.stock.materialFront() ?? 0) + 3), this.y(-r));
+    }
     return null;
   }
 

@@ -1,5 +1,6 @@
 import { formatDecimal } from '../core/decimal';
 import { JAW_DEPTH, type MachineData } from '../data/machines';
+import { DIFFICULTIES } from '../data/difficulty';
 import { findMaterial, type MaterialData } from '../data/materials';
 import type { PartDefinition } from '../data/parts';
 import {
@@ -7,7 +8,6 @@ import {
   DAMAGES,
   DAMAGE_ORDER,
   GENTLE_OVERRIDE,
-  LEARN_MODE,
   PROBE_DAMAGE,
   type DamageLevel,
 } from '../data/setupCosts';
@@ -15,6 +15,7 @@ import { cuttingSpeed } from './formulas';
 import { coolantRoughness, coolantWear, consume, crashDamage, createUpkeep, type Upkeep } from './upkeep';
 import { CONDITION_LOW, COOLANT_LOW } from '../data/upkeep';
 import { createInspection, judgeFinished, measuredAllowance, type PartInspection } from './inspection';
+import { loadInspection, saveInspection, type SavedHalf, type SavedMachine } from './machineState';
 import { describeStep, hasErrors, validateProgram, type Program } from './program';
 import { ProgramRun, cutLoad, mayTouch, type CrashKind, type CutInfo, type Overload, type SingleBlock } from './programRun';
 import { CRASH_DEPTH, simulateProgram, type SimulationResult } from './simulator';
@@ -30,6 +31,7 @@ import {
   clampBlank,
   clampHalfPart,
   extractPart,
+  makeJaws,
   NUB,
   requiredProtrusion,
   sampleHalfPart,
@@ -170,7 +172,13 @@ export class MachineSession {
   tempo = 1;
   /** Programm eingefahren und freigegeben */
   released = false;
-  timeTravels: number = LEARN_MODE.timeTravels;
+  timeTravels: number = DIFFICULTIES[0]!.timeTravels;
+  /** Schadenskosten und Ausfallzeit je nach Schwierigkeitsgrad (Anteil) */
+  damageRules = { cost: DIFFICULTIES[0]!.cost, downtime: DIFFICULTIES[0]!.downtime };
+  /** Im Tutorial sind Zeitreisen frei und zählen nicht */
+  freeTravel = false;
+  /** Was der Spieler gerade getan hat (fürs Tutorial), z. B. „handrad“ */
+  onAction: (name: string) => void = () => {};
   ledger: LedgerEntry[] = [];
   inspection: PartInspection | null = null;
   /** abgestochenes Teil, das in den Spänen liegt; z = Lage der Rückseite beim Abfallen */
@@ -516,6 +524,7 @@ export class MachineSession {
       this.keepInside();
     }
     if (rpm !== null) this.spindle = { on: true, rpm, dir };
+    this.onAction('tsm');
     const parts = [this.toolId ? `T ${this.toolId}` : 'kein Werkzeug', this.spindle.on ? `S ${this.spindle.rpm} ${this.spindle.dir}` : 'Spindel steht'];
     return { ok: true, message: parts.join(' · ') };
   }
@@ -556,6 +565,7 @@ export class MachineSession {
       const clear = this.turretClear(id);
       if (!clear.ok) return clear;
       this.toolId = id;
+      this.onAction('revolver');
       this.probeTouched = { X: false, Z: false };
       this.contact = null;
       this.keepInside();
@@ -595,6 +605,7 @@ export class MachineSession {
   /** Handrad: `clicks` Rasten in Schritten von `step` mm (X als Durchmesser). */
   handwheel(axis: Axis, clicks: number, step: number): void {
     if (this.mode !== 'JOG' || !this.ready().ok || this.door === 'offen') return;
+    this.onAction('handrad');
     for (let i = 0; i < Math.min(40, Math.abs(clicks)); i++) {
       if (this.crash) return;
       this.moveAxis(axis, Math.sign(clicks) * step, false, null);
@@ -649,7 +660,10 @@ export class MachineSession {
             }
             const hit = stock.sweep(a, b, shape, true);
             this.clamp.touched = true;
-            if (!this.contact) this.events.push({ type: 'kontakt' });
+            if (!this.contact) {
+              this.events.push({ type: 'kontakt' });
+              this.onAction(`kontakt-${axis}`);
+            }
             this.contact = { axis, z: next.z, start: this.contact?.start ?? this.pos.z };
             this.showJogCut(tool, b, Math.abs(axis === 'X' ? delta / 2 : delta), hit.removedArea);
             this.pos = next;
@@ -719,7 +733,7 @@ export class MachineSession {
     const wasAbove = a.r - rho >= PROBE.rMax - 0.001;
     const wasRight = a.z - halfLeft >= PROBE.zMax - 0.001;
     if (rapid) {
-      const euros = PROBE_DAMAGE.euros * LEARN_MODE.costFactor;
+      const euros = PROBE_DAMAGE.euros * this.damageRules.cost;
       this.book(PROBE_DAMAGE.label, PROBE_DAMAGE.minutes, euros);
       this.probeOut = false;
       this.say(`Im Eilgang in den Messtaster gefahren: ${fmt(euros)} € Schaden. Nimm zum Antasten die Taste ohne Eilgang oder das Handrad.`, 'warnung');
@@ -814,6 +828,7 @@ export class MachineSession {
     this.workOffsets = { ...this.workOffsets, [name]: { ...this.workOffsets[name], Z: Math.round(z * 1000) / 1000 } };
     this.zeros.set(this.job.id, { workOffset: name, source, clampId: this.clamp.id, front: this.clampFront, ZB: this.job.program.header.ZB });
     this.offsetOwner.set(name, { jobId: this.job.id, name: this.job.program.name });
+    this.onAction(`nullpunkt-${source}`);
     this.startConfirmed = '';
     this.saveTables();
   }
@@ -863,6 +878,118 @@ export class MachineSession {
   loadZeros(saved: SavedZeros): void {
     for (const { jobId, ...zero } of saved.zeros) this.zeros.set(jobId, zero);
     for (const { workOffset, ...owner } of saved.owners) this.offsetOwner.set(workOffset, owner);
+  }
+
+  // ---------------------------------------------------------------- Spielstand
+
+  /** Ganzer Zustand der Maschine. Ein laufendes Programm wird so gesichert, wie es vor NC-Start war. */
+  saveState(): SavedMachine {
+    const half = (h: { stock: StockProfile; allowance: number | null }): SavedHalf => ({ stock: h.stock.saveRaw(), allowance: h.allowance });
+    const snap = this.runSnapshot;
+    const before = this.busy ? snap : null;
+    const c = this.clamp;
+    return {
+      jobId: this.job?.id ?? '',
+      clampKey: this.clampKey,
+      toolId: before ? before.toolId : this.toolId,
+      pos: { ...(before ? before.pos : this.pos) },
+      door: this.door,
+      emergency: this.emergency,
+      override: this.override,
+      single: this.single,
+      proven: [...this.proven],
+      timeTravels: this.timeTravels,
+      chips: Math.round(this.chips * 100) / 100,
+      clamp: c && {
+        kind: c.kind,
+        id: c.id,
+        gripDiameter: c.gripDiameter,
+        protrusion: c.protrusion,
+        knownAllowance: c.knownAllowance,
+        behind: c.behind,
+        stock: (before ? before.stock : c.stock).saveRaw(),
+        touched: before ? before.touched : c.touched,
+        finished: before ? false : c.finished,
+        remainder: before ? false : c.remainder,
+      },
+      ownHalf: this.ownHalf ? half(this.ownHalf.part) : null,
+      bar: this.bar ? { materialId: this.bar.materialId, diameter: this.bar.diameter, length: this.bar.length, end: this.bar.end?.saveRaw() ?? null } : null,
+      barMaterial: this.barMaterial,
+      lastClamp: this.lastClamp ? { ...this.lastClamp } : null,
+      lastClampId: this.lastClampId,
+      nextClampId: this.nextClampId,
+      clampFront: this.clampFront,
+      fallen: !before && this.fallen ? { stock: this.fallen.stock.saveRaw(), z: this.fallen.z } : null,
+      bench: this.inspection ? saveInspection(this.inspection) : null,
+      benchJob: this.benchJob,
+      benchSide: this.benchSide,
+      partComplete: this.partComplete,
+      parts: this.parts.slice(-60).map(saveInspection),
+      halves: [...this.halfParts].filter(([, list]) => list.length > 0).map(([partId, list]) => ({ partId, list: list.map(half) })),
+      crash: this.crash ? structuredClone(this.crash) : null,
+      snapshot: this.crash && snap ? { stock: snap.stock.saveRaw(), touched: snap.touched, pos: { ...snap.pos }, toolId: snap.toolId } : null,
+      zeros: {
+        zeros: [...this.zeros].map(([jobId, z]) => ({ jobId, ...z })),
+        owners: [...this.offsetOwner].map(([workOffset, o]) => ({ workOffset, ...o })),
+      },
+    };
+  }
+
+  /** Gespeicherten Zustand wiederherstellen; `supply` ist das Material des Auftrags an der Maschine. */
+  restoreState(saved: SavedMachine, supply: MachineSupply | null, job: MachineJob | null): void {
+    const halfOf = (h: SavedHalf) => {
+      const stock = StockProfile.loadRaw(h.stock);
+      return stock ? [{ stock, allowance: h.allowance }] : [];
+    };
+    this.supply = supply;
+    this.clampKey = saved.clampKey;
+    this.toolId = saved.toolId && this.toolTable.slots.includes(saved.toolId) ? saved.toolId : (this.toolTable.slots.find((id) => id !== null) ?? null);
+    this.pos = { ...saved.pos };
+    this.lastFree = { ...saved.pos };
+    this.door = saved.door;
+    this.emergency = saved.emergency;
+    this.override = saved.override;
+    this.single = saved.single;
+    this.proven.clear();
+    for (const [id, text] of saved.proven) this.proven.set(id, text);
+    this.timeTravels = saved.timeTravels;
+    this.chips = saved.chips;
+    this.halfParts.clear();
+    for (const { partId, list } of saved.halves) this.halfParts.set(partId, list.flatMap(halfOf));
+    this.clamp = null;
+    this.ownHalf = null;
+    const stock = saved.clamp ? StockProfile.loadRaw(saved.clamp.stock) : null;
+    if (saved.clamp && stock) {
+      this.clamp = { ...saved.clamp, stock, jaws: makeJaws(saved.clamp.gripDiameter) };
+      const own = saved.ownHalf ? halfOf(saved.ownHalf)[0] : undefined;
+      if (own && job?.part) {
+        const list = this.halfParts.get(job.part.id) ?? [];
+        this.halfParts.set(job.part.id, list);
+        this.ownHalf = { list, part: own };
+      }
+    }
+    this.bar = saved.bar ? { ...saved.bar, end: saved.bar.end ? StockProfile.loadRaw(saved.bar.end) : null } : null;
+    this.barMaterial = saved.barMaterial;
+    this.lastClamp = saved.lastClamp ? { ...saved.lastClamp } : null;
+    this.lastClampId = saved.lastClampId;
+    this.nextClampId = saved.nextClampId;
+    this.clampFront = saved.clampFront;
+    const fallen = saved.fallen ? StockProfile.loadRaw(saved.fallen.stock) : null;
+    this.fallen = saved.fallen && fallen ? { stock: fallen, z: saved.fallen.z } : null;
+    this.inspection = saved.bench ? loadInspection(saved.bench) : null;
+    this.benchJob = saved.benchJob;
+    this.benchSide = saved.benchSide;
+    this.partComplete = saved.partComplete;
+    this.parts = saved.parts.map(loadInspection).filter((p): p is PartInspection => p !== null);
+    this.crash = saved.crash ? structuredClone(saved.crash) : null;
+    const before = saved.snapshot ? StockProfile.loadRaw(saved.snapshot.stock) : null;
+    this.runSnapshot = saved.snapshot && before ? { ...saved.snapshot, stock: before } : null;
+    if (this.crash && this.runSnapshot) this.mode = 'AUTO';
+    this.zeros.clear();
+    this.offsetOwner.clear();
+    this.loadZeros(saved.zeros);
+    this.job = job ? { ...job, program: structuredClone(job.program) } : null;
+    if (this.job) this.released = this.proven.get(this.job.id) === JSON.stringify(this.job.program);
   }
 
   toggleDoor(): CommandResult {
@@ -1080,6 +1207,7 @@ export class MachineSession {
     }
     this.lastClamp = { kind, protrusion, back: this.clamp.stock.faceBack() ?? 0, required: this.requiredProtrusion };
     this.lastClampId = id;
+    this.onAction(`gespannt-${kind}`);
     this.clampFront = this.clamp.stock.faceFront() ?? protrusion;
     this.contact = null;
     this.run = null;
@@ -1111,7 +1239,7 @@ export class MachineSession {
       if (!canPullOut(this.clamp)) {
         return { ok: false, message: 'Das Teil hängt noch an der Stange. Ergänze den Abstich im Programm und starte noch einmal, oder säg es ab.' };
       }
-      made = extractPart(this.clamp.stock);
+      made = extractPart(this.clamp.stock, this.clamp.kind === 'halbfertig');
       this.ownHalf = null;
       this.bar = null;
       this.clamp = null;
@@ -1150,6 +1278,7 @@ export class MachineSession {
     if (!this.job) return { ok: false, message: 'Öffne zuerst ein Programm.' };
     if (!made) return { ok: false, message: 'Im Futter steckt kein Teil.' };
     this.book('Teil entnommen', ACTION_MINUTES.entnehmen);
+    this.onAction('entnommen');
     this.run = null;
     this.contact = null;
     const part = this.job.part;
@@ -1168,6 +1297,7 @@ export class MachineSession {
   /** Ein Merkmal wurde gemessen (Zeit buchen). */
   bookMeasurement(label: string): void {
     this.book(`Gemessen: ${label}`, ACTION_MINUTES.messen);
+    this.onAction('gemessen');
   }
 
   /**
@@ -1179,6 +1309,7 @@ export class MachineSession {
     const inspection = this.inspection;
     if (!inspection || !this.job) return false;
     const part = this.job.part;
+    this.onAction(`entschieden-${decision}`);
     inspection.decision = decision === 'ausschuss' ? 'ausschuss' : 'verwendet';
     inspection.finished = decision === 'fertig';
     if (inspection.finished && part) judgeFinished(inspection, part);
@@ -1319,6 +1450,7 @@ export class MachineSession {
     const value = Math.round(gap[axis] * 2) / 2;
     if (this.ruler.X === null && this.ruler.Z === null) this.book('Mit dem Lineal geprüft', ACTION_MINUTES.messen);
     this.ruler[axis] = value === 0 ? 0 : value;
+    this.onAction(`lineal-${axis}`);
     return this.ruler[axis];
   }
 
@@ -1359,6 +1491,7 @@ export class MachineSession {
     if (this.mode !== 'AUTO') return { ok: false, message: 'Programme laufen nur in AUTO.' };
     if (this.door === 'offen') return { ok: false, message: 'Die Tür ist offen.' };
     if (this.run && (this.run.state === 'halt' || this.run.state === 'stopp')) {
+      this.onAction('nc-start');
       this.run.start();
       this.ruler = { X: null, Z: null };
       return { ok: true };
@@ -1390,6 +1523,7 @@ export class MachineSession {
       return { ok: false, message: `Vorsicht: ${open.join(', ')}. Noch einmal NC-Start fährt trotzdem los.` };
     }
     this.startConfirmed = '';
+    this.onAction('nc-start');
     const zeroHint = this.zeroHint;
     this.clamp.finished = false;
     const tool = this.tool;
@@ -1415,6 +1549,7 @@ export class MachineSession {
 
   /** NC-Stopp hält Achsen und Spindel an; NC-Start fährt weiter. */
   ncStop(): void {
+    if (this.run?.state === 'laeuft' || this.run?.state === 'halt') this.onAction('nc-stopp');
     this.run?.stop();
     if (this.run?.state === 'stopp') this.stopSpindle();
     this.jogKey = null;
@@ -1423,6 +1558,7 @@ export class MachineSession {
   /** Reset: Spindel aus, Not-Aus lösen bzw. das angehaltene Programm abbrechen. */
   reset(): CommandResult {
     const wasOn = this.spindle.on;
+    this.onAction('reset');
     this.emergency = false;
     this.jogKey = null;
     const run = this.run;
@@ -1443,6 +1579,7 @@ export class MachineSession {
   }
 
   emergencyStop(): void {
+    this.onAction('not-aus');
     this.emergency = true;
     this.jogKey = null;
     this.run?.stop();
@@ -1477,6 +1614,7 @@ export class MachineSession {
   walkAway(): void {
     this.jogKey = null;
     this.probeOut = false;
+    if (this.run?.state === 'laeuft' && this.released) this.onAction('weggegangen');
     if (this.mode === 'JOG') this.stopSpindle();
     if (this.run?.state === 'laeuft' && !this.released) {
       this.ncStop();
@@ -1611,8 +1749,8 @@ export class MachineSession {
     this.crash = {
       kind,
       level,
-      euros: damage.euros * LEARN_MODE.costFactor,
-      minutes: damage.minutes * LEARN_MODE.costFactor,
+      euros: damage.euros * this.damageRules.cost,
+      minutes: damage.minutes * this.damageRules.downtime,
       timeText: damage.timeText,
       title: stepIndex >= 0 ? `${this.stepName(stepIndex, toolId)}: ${titles[kind]}` : titles[kind],
       explanation: this.mode === 'AUTO' ? this.explain(kind, toolId) : this.explainJog(kind),
@@ -1691,14 +1829,14 @@ export class MachineSession {
   }
 
   get canTimeTravel(): boolean {
-    return this.crash !== null && this.timeTravels > 0;
+    return this.crash !== null && (this.freeTravel || this.timeTravels > 0);
   }
 
   /** Lernmodus: den Crash rückgängig machen. */
   timeTravel(): CommandResult {
     if (!this.crash) return { ok: true };
-    if (this.timeTravels <= 0) return { ok: false, message: 'Keine Zeitreise mehr übrig.' };
-    this.timeTravels--;
+    if (!this.canTimeTravel) return { ok: false, message: 'Keine Zeitreise mehr übrig.' };
+    if (!this.freeTravel) this.timeTravels--;
     const snap = this.runSnapshot;
     if (this.mode === 'AUTO' && snap && this.clamp) {
       this.clamp.stock = snap.stock;
@@ -1717,7 +1855,8 @@ export class MachineSession {
     this.run = null;
     this.crash = null;
     this.runSnapshot = null;
-    this.say(`Zeitreise: Alles ist wie vor dem Crash. Noch ${this.timeTravels} übrig.`, 'info');
+    this.onAction('zeitreise');
+    this.say(`Zeitreise: Alles ist wie vor dem Crash. ${this.freeTravel ? 'Im Tutorial sind Zeitreisen frei.' : `Noch ${this.timeTravels} übrig.`}`, 'info');
     return { ok: true };
   }
 

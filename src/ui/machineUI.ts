@@ -18,7 +18,8 @@ import { spindleSpeed } from '../cnc/formulas';
 import { formatDecimal, parseDecimal } from '../core/decimal';
 import type { OrderProgress } from '../core/game';
 import type { MachineRenderer } from '../scenes/machineRenderer';
-import { el, EMPTY, NO_KEYS, type Softkey } from './dom';
+import { el, EMPTY, keyName, NO_KEYS, type Softkey } from './dom';
+import type { ControlView } from '../core/tutorial';
 import { InspectionBench, STATUS_TEXT } from './inspectionBench';
 import { progressPanel } from './orderProgress';
 import { FONT } from './theme';
@@ -41,6 +42,8 @@ export interface MachineUIHost {
   simulate(): void;
   /** Statuszeile und Bedientasten neu zeichnen */
   refresh(): void;
+  /** Keine eigenen Hinweise zeigen, weil das Tutorial läuft (Meldungen schon) */
+  quiet(): boolean;
   /** Auftrag, dessen Material an der Maschine liegt, mit Fortschritt */
   order(): { title: string; progress: OrderProgress } | null;
 }
@@ -149,6 +152,21 @@ export class MachineUI {
     for (const element of [this.display, this.panel, this.bubble]) element.remove();
   }
 
+  /** Was gerade offen ist (fürs Tutorial) */
+  get view(): Pick<ControlView, 'panel' | 'tsm' | 'toolPicker' | 'dialog' | 'clampLength' | 'bench' | 'ruler' | 'wheelAxis' | 'wheelStep'> {
+    return {
+      panel: this.panelMode,
+      tsm: { ...this.tsmDraft },
+      toolPicker: this.picker !== null,
+      dialog: this.dialogKind,
+      clampLength: this.clampDraft.length,
+      bench: this.bench !== null,
+      ruler: this.rulerOn,
+      wheelAxis: this.wheelAxis,
+      wheelStep: this.wheelStep,
+    };
+  }
+
   /** Bediener geht weg: nichts festhalten, kein Lineal, kein Taster */
   letGo(): void {
     this.releaseJog();
@@ -187,6 +205,7 @@ export class MachineUI {
     b.style.top = `${y}px`;
     b.style.width = `${w}px`;
     b.style.height = `${h}px`;
+    b.dataset.panel = keyName(label);
     if (action) b.addEventListener('click', action);
     this.panel.append(b);
     return b;
@@ -548,7 +567,7 @@ export class MachineUI {
 
   private renderBubble(now: number): void {
     if (this.message && now > this.message.until) this.message = null;
-    const text = this.message?.text ?? this.hint();
+    const text = this.message?.text ?? (this.host.quiet() ? '' : this.hint());
     const tone = this.message?.tone ?? '';
     this.bubble.hidden = !text || !!this.bench;
     this.bubble.className = `mc-bubble ${tone}${this.session.door === 'offen' ? ' top' : ''}`;
@@ -1340,7 +1359,7 @@ export class MachineUI {
     const box = el('div', 'mc-dialog');
     const buttons = el('div', 'mc-buttons');
     buttons.append(
-      this.dialogButton(`Zeitreise\n(noch ${s.timeTravels})`, () => {
+      this.dialogButton(s.freeTravel ? 'Zeitreise\n(im Tutorial frei)' : `Zeitreise\n(noch ${s.timeTravels})`, () => {
         this.closeDialog();
         this.act(s.timeTravel());
       }, !s.canTimeTravel),

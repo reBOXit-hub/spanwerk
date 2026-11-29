@@ -218,7 +218,7 @@ describe('Spielstand', () => {
     const save = parseSave(JSON.stringify(createSave(game)));
     expect(save).not.toBeNull();
     const loaded = new Game(BAUER_DL180, { toolTable: game.session.toolTable, workOffsets: game.session.workOffsets }, save);
-    expect(createSave(loaded)).toEqual(createSave(game));
+    expect(createSave(loaded, 1)).toEqual(createSave(game, 1));
   });
 
   it('weist kaputte Spielstände ab', () => {

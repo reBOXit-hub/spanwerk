@@ -13,6 +13,7 @@ export interface MachineStatus {
 export function machineStatus(s: MachineSession): MachineStatus {
   if (s.crash) return { lamp: 'rot', text: 'Crash', progress: null };
   if (s.emergency) return { lamp: 'rot', text: 'Not-Aus', progress: null };
+  if (s.upkeep.broken) return { lamp: 'rot', text: 'Störung', progress: null };
   const run = s.run;
   if (run?.state === 'laeuft') {
     const progress = run.progressShare;

@@ -101,6 +101,8 @@ export interface RunConfig {
   start: { toolId: string; phys: PathPoint } | null;
   /** Ausspannlänge geteilt durch Durchmesser (Rattern) */
   overhang?: number;
+  /** Wirkung des Kühlschmierstoffs: Faktoren auf Verschleiß und Rauheit (1 = gut) */
+  coolant?: { wear: number; roughness: number };
 }
 
 interface RunMove extends Move {
@@ -466,7 +468,7 @@ export class ProgramRun {
 
     const minutes = step / Math.max(1e-6, move.feed * rpm);
     const constants = taylorConstants(material, tool.cuttingMaterial);
-    const factor = (result.mechanical > 1 ? result.mechanical ** 4 : 1) * overhangFactor(tool) ** 2;
+    const factor = (result.mechanical > 1 ? result.mechanical ** 4 : 1) * overhangFactor(tool) ** 2 * (this.config.coolant?.wear ?? 1);
     const added = this.wearAdded.get(tool.id) ?? { minutes: 0, wear: 0 };
     added.minutes += minutes;
     added.wear += (constants ? wearIncrement(minutes, vc, constants) : minutes) * factor;
@@ -493,6 +495,7 @@ export class ProgramRun {
       vc: surfaceSpeed(move, (d) => effectiveRpm(move, d, program.header.S1, machine)),
       wear: tool.wear + (this.wearAdded.get(tool.id)?.wear ?? 0),
       overhang: this.config.overhang,
+      coolant: this.config.coolant?.roughness,
       toolOverhang: overhangFactor(tool),
     });
   }

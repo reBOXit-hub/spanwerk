@@ -12,11 +12,13 @@ import { describeStock } from '../core/materialStore';
 import { GAME_HEIGHT, GAME_WIDTH } from '../core/scaling';
 import { CHIP_COLORS } from '../data/materials';
 import { findPart } from '../data/parts';
+import { CONDITION_LOW, COOLANT_LOW } from '../data/upkeep';
 import { SHIFT_END, SHIFT_START } from '../data/shift';
-import { CAT_START, COFFEE_TEXTS, DECOR, DECOR_TILES, GARAGE, PLACE_TEXTS, PLAYER_START, REACH, WALK_SPEED, WORKSHOP_OBJECTS, type WorkshopObject } from '../data/workshop';
+import { CAT_START, COFFEE_TEXTS, DECOR, DECOR_TILES, GARAGE, PLAYER_START, REACH, WALK_SPEED, WORKSHOP_OBJECTS, type WorkshopObject } from '../data/workshop';
 import { el } from '../ui/dom';
 import { saveGame } from '../ui/gameStorage';
 import { deliveryReceipt, shippingList } from '../ui/shippingViews';
+import { upkeepTone, upkeepView } from '../ui/upkeepView';
 import { materialView, toolView } from '../ui/warehouseViews';
 import { WorkshopUI } from '../ui/workshopUI';
 
@@ -364,8 +366,9 @@ export class WorkshopScene extends Phaser.Scene {
       case 'versandtisch':
         this.openShipping();
         break;
-      default:
-        this.ui?.openWindow(object.label, [el('div', undefined, PLACE_TEXTS[object.id])], 'Schließen');
+      case 'werkbank':
+        this.ui?.openWindow(object.label, [upkeepView(this.state, changed)], 'Schließen', changed, true);
+        break;
     }
   }
 
@@ -673,18 +676,19 @@ export class WorkshopScene extends Phaser.Scene {
   }
 
   private updateLabels(status: MachineStatus): void {
-    if (status.lamp === 'aus') {
-      this.ui?.setLabels([]);
-      return;
-    }
+    const { upkeep } = this.state.session;
     const t = WORKSHOP_OBJECTS.find((o) => o.id === 'drehmaschine')!.tiles;
     this.ui?.setLabels([
       {
         x: (t.x * TILE + (t.width * TILE) / 2 - CENTER.x) * ZOOM + GAME_WIDTH / 2,
         y: ((t.y + t.height) * TILE - 48 - CENTER.y) * ZOOM + GAME_HEIGHT / 2,
-        text: status.progress === null ? status.text : `${status.text} ${Math.round(status.progress * 100)} %`,
+        text: status.progress === null ? status.text || 'Maschine steht' : `${status.text} ${Math.round(status.progress * 100)} %`,
         tone: status.lamp,
         progress: status.progress === null ? null : Math.round(status.progress * 100) / 100,
+        bars: [
+          { label: 'KSS', value: upkeep.coolant, tone: upkeepTone(upkeep.coolant, COOLANT_LOW) },
+          { label: 'Zustand', value: upkeep.condition, tone: upkeepTone(upkeep.condition, CONDITION_LOW) },
+        ].map((b) => ({ ...b, value: Math.round(b.value * 50) / 50 })),
       },
     ]);
   }

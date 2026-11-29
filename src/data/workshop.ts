@@ -16,7 +16,7 @@ export interface WorkshopObject extends Placed {
 export const WORKSHOP_OBJECTS: readonly WorkshopObject[] = [
   { id: 'materiallager', label: 'Materiallager', action: 'Bestand ansehen und sägen', sprite: 'ws-lager', tiles: { x: 0, y: 0, width: 2, height: 1 } },
   { id: 'drehmaschine', label: 'Bauer DL 180', action: 'bedienen', sprite: 'ws-drehmaschine', tiles: { x: 3, y: 0, width: 4, height: 2 } },
-  { id: 'werkbank', label: 'Werkbank', action: 'benutzen', sprite: 'ws-werkbank', tiles: { x: 8, y: 0, width: 2, height: 1 } },
+  { id: 'werkbank', label: 'Werkbank', action: 'Maschine pflegen', sprite: 'ws-werkbank', tiles: { x: 8, y: 0, width: 2, height: 1 } },
   { id: 'werkzeugwagen', label: 'Werkzeugwagen', action: 'öffnen', sprite: 'ws-wagen', tiles: { x: 9, y: 3, width: 1, height: 1 } },
   { id: 'buero', label: 'Büro', action: 'an den PC setzen', sprite: 'ws-buero', tiles: { x: 0, y: 5, width: 2, height: 1 } },
   { id: 'versandtisch', label: 'Versandtisch', action: 'Aufträge versenden', sprite: 'ws-versand', tiles: { x: 7, y: 6, width: 2, height: 1 } },
@@ -57,7 +57,3 @@ export const WALK_SPEED = 62;
 /** So nah muss man zum Benutzen stehen (Pixel) */
 export const REACH = 8;
 
-/** Was an den Plätzen zu tun ist, solange ihr Bauschritt noch fehlt */
-export const PLACE_TEXTS: Readonly<Record<'werkbank', string>> = {
-  werkbank: 'Hier füllst du später Kühlschmierstoff nach und wartest die Maschine.',
-};

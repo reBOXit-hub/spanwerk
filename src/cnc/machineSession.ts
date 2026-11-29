@@ -12,6 +12,8 @@ import {
   type DamageLevel,
 } from '../data/setupCosts';
 import { cuttingSpeed } from './formulas';
+import { coolantRoughness, coolantWear, consume, crashDamage, createUpkeep, type Upkeep } from './upkeep';
+import { CONDITION_LOW, COOLANT_LOW } from '../data/upkeep';
 import { createInspection, judgeFinished, measuredAllowance, type PartInspection } from './inspection';
 import { describeStep, hasErrors, validateProgram, type Program } from './program';
 import { ProgramRun, cutLoad, mayTouch, type CrashKind, type CutInfo, type Overload, type SingleBlock } from './programRun';
@@ -137,6 +139,8 @@ const PROBE_CLEARANCE = 6;
 /** Dünner als das trägt die Verbindung zur Stange nicht mehr, der Butzen bricht (mm Radius) */
 const NECK_RADIUS = 0.4;
 
+const BROKEN_TEXT = 'Die Maschine hat eine Störung. Beheb sie in der Werkstatt an der Werkbank.';
+
 const fmt = (v: number, digits = 2) => formatDecimal(v, digits);
 
 export class MachineSession {
@@ -211,6 +215,10 @@ export class MachineSession {
   private partComplete = false;
   private nominalCache: { key: string; result: SimulationResult; expected: Map<number, { front: number; maxR: number }> } | null = null;
   private shapeCache = new Map<string, ToolShape>();
+  /** Kühlschmierstoff, Zustand und Störung */
+  upkeep: Upkeep = createUpkeep();
+  /** Zufall für Störungen (in Tests ersetzbar) */
+  random: () => number = Math.random;
   /** selbst gefertigte halbfertige Teile je Bauteil (für die zweite Aufspannung) */
   private readonly halfParts = new Map<string, { stock: StockProfile; allowance: number | null }[]>();
 
@@ -387,6 +395,7 @@ export class MachineSession {
   private ready(): CommandResult {
     if (this.crash) return { ok: false, message: 'Erst den Crash abschließen.' };
     if (this.emergency) return { ok: false, message: 'Not-Aus ist gedrückt. Löse ihn mit Reset.' };
+    if (this.upkeep.broken) return { ok: false, message: BROKEN_TEXT };
     if (this.run && this.run.state !== 'bereit' && this.run.state !== 'fertig' && this.run.state !== 'crash') {
       return { ok: false, message: 'Ein Programm läuft noch. Erst NC-Stopp und Reset drücken.' };
     }
@@ -1334,6 +1343,9 @@ export class MachineSession {
     items.push({ ok: state === 'ok', text: state === 'ok' ? `Nullpunkt ${offset} gesetzt` : state === 'fremd' ? `${offset} wurde zuletzt für ${this.zeroOwner} gesetzt` : `Nullpunkt ${offset} nicht gesetzt` });
     const hint = this.zeroHint;
     if (hint) items.push({ ok: true, hint: true, text: hint });
+    const { coolant, condition } = this.upkeep;
+    if (coolant < COOLANT_LOW) items.push({ ok: true, hint: true, text: `KSS nur ${Math.round(coolant * 100)} %: mehr Verschleiß, rauere Flächen` });
+    if (condition < CONDITION_LOW) items.push({ ok: true, hint: true, text: `Zustand ${Math.round(condition * 100)} %: Ausfälle drohen` });
     const result = this.nominal()?.result;
     items.push({ ok: !!result && result.valid && !result.crash, text: result?.crash ? 'Simulation: Crash!' : result?.valid ? 'Simulation ohne Crash' : 'Programm hat Fehler' });
     return items;
@@ -1343,6 +1355,7 @@ export class MachineSession {
   ncStart(): CommandResult {
     if (this.crash) return { ok: false, message: 'Erst den Crash abschließen.' };
     if (this.emergency) return { ok: false, message: 'Not-Aus ist gedrückt. Löse ihn mit Reset.' };
+    if (this.upkeep.broken) return { ok: false, message: BROKEN_TEXT };
     if (this.mode !== 'AUTO') return { ok: false, message: 'Programme laufen nur in AUTO.' };
     if (this.door === 'offen') return { ok: false, message: 'Die Tür ist offen.' };
     if (this.run && (this.run.state === 'halt' || this.run.state === 'stopp')) {
@@ -1389,6 +1402,7 @@ export class MachineSession {
       stock: this.clamp.stock,
       jaws: this.clamp.jaws,
       overhang: this.clamp.protrusion / Math.max(1, this.clamp.gripDiameter),
+      coolant: { wear: coolantWear(this.upkeep.coolant), roughness: coolantRoughness(this.upkeep.coolant) },
       shiftOf: (t) => this.shiftOf(t),
       start: tool ? { toolId: tool.id, phys: this.centerFor(tool, this.pos) } : null,
     });
@@ -1489,6 +1503,7 @@ export class MachineSession {
       fastRapids: this.released,
     });
     if (run.minutes > minutesBefore) this.onTime(run.minutes - minutesBefore);
+    const failed = consume(this.upkeep, run.minutes - minutesBefore, this.random);
     if (run.toolId) this.toolId = run.toolId;
     if (run.cut) {
       this.cut = run.cut;
@@ -1514,6 +1529,11 @@ export class MachineSession {
       this.closeRun(run, 'mit Crash');
       const c = run.crash;
       this.raiseCrash(c.kind, c.point, c.stepIndex, c.toolId, c.rapid || c.kind === 'futter' ? c.override : 1);
+    } else if (failed) {
+      run.stop();
+      this.stopSpindle();
+      this.cut = null;
+      this.say(`Störung! Die alte Maschine ist stehen geblieben, weil die Wartung fehlt. ${BROKEN_TEXT}`, 'warnung');
     }
   }
 
@@ -1718,6 +1738,7 @@ export class MachineSession {
     const crash = this.crash;
     if (!crash) return;
     this.book(`Crash: ${DAMAGES[crash.level].label}`, crash.minutes, crash.euros);
+    crashDamage(this.upkeep, crash.level);
     const severe = DAMAGE_ORDER.indexOf(crash.level) >= DAMAGE_ORDER.indexOf('revolver');
     const broken = severe ? this.toolTable.slots.filter((id): id is string => id !== null) : crash.toolId ? [crash.toolId] : [];
     for (const id of broken) {

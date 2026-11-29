@@ -307,6 +307,7 @@ Pc ist die Schnittleistung in kW, ap die Schnitttiefe in mm, f der Vorschub in m
 - **Genauigkeit:** Alte Maschinen streuen stärker und wandern beim Warmlaufen (Wärmegang); neue halten engere Toleranzen.
 - **Nebenzeiten:** Eilgang, Werkzeugwechsel und Spannen bestimmen, wie viel Zeit ohne Span vergeht.
 - **Zustand 0–100 %:** sinkt mit Betriebsstunden und Crashs; Wartung (Öl, Filter, Schmierung) hält ihn hoch; unter 30 % drohen Ausfälle.
+- **Maschinenpflege:** Eine KSS-Füllung reicht etwa 25 Maschinenstunden, eine Wartung etwa 80; gezählt wird nur Programmlaufzeit. Unter 40 % KSS steigen Verschleiß (leer 2,5-fach) und Rauheit (leer 1,6-fach). Unter 30 % Zustand bleibt die Maschine zufällig mit einer Störung stehen (0,05 bis 0,4 je Maschinenstunde); ein angehaltenes Programm läuft nach der Reparatur (120 €, 90 min, auch ins Minus) weiter. Auffüllen kostet bis 45 € und 15 min, warten bis 240 € und 60 min, je nachdem, wie viel fehlt. Crashs kosten 1 bis 20 % Zustand. Vor dem Programmstart warnt die Prüfliste.
 - **Revolver:** Jedes Werkzeug braucht einen Platz; lange Bohrer und Bohrstangen können mit dem Futter kollidieren.
 - **Aufstellung:** Platzbedarf in Kacheln, Stromanschluss und Druckluft sind Bauvoraussetzung.
 - **Gebrauchtmarkt:** günstiger, aber mit unbekanntem Zustand; ein Probelauf vor dem Kauf deckt Mängel auf.
@@ -848,13 +849,15 @@ Branch `m4-werkstatt`, nichts davon ist auf GitHub hochgeladen. M4 läuft in sec
 | 4 Aufträge | E-Mails, WerkPlan ERP (Material reservieren, Maschine freigeben), Quests, Fortsetzen/Abbrechen, Material an der Maschine, halbe Teile je Auftrag | fertig |
 | – Überarbeitungen | Butzen, Stangenende mit Kontur, Absägen, Werkzeug-Ausspannung, Simulation an der Maschine, Zeichnungsverzeichnis, 1. Spannung/komplett fertig, Nullpunkt je Programm, Einlegen gegen Anschlag | fertig |
 | 5 Versand, Geld, Ruf | Versenden, Abnahme und Abrechnung, Ruf, Reklamation und Nachlieferung, neue Kunden ab Ruf 1 | fertig |
-| 6 Maschinenpflege | siehe unten | **offen, als Nächstes** |
+| 6 Maschinenpflege | KSS, Maschinenzustand, Störungen, Werkbank, Tipps von Heinz | fertig |
 
 **Schritt 5 – Versand (fertig):** Am Versandtisch verschickt man fertige Aufträge; ein Paket wippt darüber, solange einer wartet. Das ERP hat dafür die Liste „Lieferungen“, der Ruf steht oben neben dem Geld. Regeln in Abschnitt 5 „Versand und Abnahme“ und 14 „Ruf“. Werte in `src/data/shipping.ts`, Logik in `src/core/shipping.ts`, `Game.shipOrder` und `OrderBook.sendComplaints`, Anzeige in `src/ui/shippingViews.ts`. Bewusst noch nicht dabei: Beziehung je Kunde, Teillieferung, Stornieren angenommener Aufträge.
 
-**Schritt 6 – Maschinenpflege:** KSS (reicht etwa 25 Maschinenstunden) und Wartung (etwa 80) als Balken über der Maschine. Wenig KSS: mehr Verschleiß, rauere Flächen. Unter 30 % Wartung: Ausfälle. Crashs senken die Wartung. Beides gegen Geld auffüllen (KSS an der Werkbank). Dazu Heinz-Tipps, etwa bei fehlendem Werkzeug.
+**Schritt 6 – Maschinenpflege (fertig):** KSS und Zustand stehen als Balken über der Maschine, gepflegt wird an der Werkbank; Meister Heinz gibt in der Werkstatt Tipps. Regeln in Abschnitt 9 „Maschinenpflege“. Werte in `src/data/upkeep.ts`, Logik in `src/cnc/upkeep.ts`, Tipps in `src/core/tips.ts`, Anzeige in `src/ui/upkeepView.ts`.
 
-**Danach noch offen:** Tageslänge anpassen (bewusst aufgeschoben), 60 Bilder pro Sekunde messen, Speicherplätze und Menü (M5), Maschinenhändler und Jobportal (M8).
+**M4 ist damit fertig:** Ein Auftrag läuft von der E-Mail bis zur Lieferung durch (Test in `tests/upkeep.test.ts`). Rechenzeit in der Werkstatt etwa 1,1 ms je Bild (95 % unter 1,5 ms, für 60 Bilder pro Sekunde sind 16,7 ms erlaubt).
+
+**Später:** Tageslänge anpassen (bewusst aufgeschoben), Speicherplätze und Menü (M5), Maschinenhändler und Jobportal (M8), Beziehung je Kunde, Teillieferung, Stornieren.
 
 Wo was steht: Aufträge `src/core/orders.ts`, Zusammenspiel `src/core/game.ts`, Zeichnungen `src/core/drawings.ts` und `src/ui/drawingDirectory.ts`, Maschine `src/cnc/machineSession.ts`, Messen `src/cnc/inspection.ts`, Büro `src/ui/pcBrowser.ts` und `orderViews.ts`, Werkstatt `src/scenes/WorkshopScene.ts`.
 

@@ -11,6 +11,7 @@ import {
   type PartDecision,
 } from '../cnc/machineSession';
 import { describeStep } from '../cnc/program';
+import { COOLANT_LOW } from '../data/upkeep';
 import { findTool } from '../cnc/toolTable';
 import { BLANK_LABEL, type BlankKind } from '../cnc/workpiece';
 import { spindleSpeed } from '../cnc/formulas';
@@ -559,6 +560,7 @@ export class MachineUI {
     const s = this.session;
     if (s.crash || !s.job) return '';
     if (s.emergency) return 'Not-Aus ist gedrückt. Reset löst ihn.';
+    if (s.upkeep.broken) return 'Die Maschine hat eine Störung. Geh in die Werkstatt und beheb sie an der Werkbank, danach läuft das Programm weiter.';
     const missing = s.job.program.steps.map((step) => step.tool).find((id) => !findTool(s.toolTable, id)?.measured);
     const zeroOk = s.zeroState === 'ok';
     const load = 'Öffne die Tür und klick aufs Futter, um ein Rohteil zu spannen.';
@@ -1280,7 +1282,7 @@ export class MachineUI {
     } else {
       notes.push(el('div', 'mc-dim', `${open} Maße offen. Ungeprüft verwenden geht, aber Fehler merkt dann erst der Kunde.`));
     }
-    if (rough && !rough.nub) notes.push(el('div', 'mc-bad', `${rough.surface.label}: zu rau. Kleinerer Vorschub, größerer Eckenradius, passende Schnittgeschwindigkeit oder frische Platte helfen.`));
+    if (rough && !rough.nub) notes.push(el('div', 'mc-bad', `${rough.surface.label}: zu rau. Kleinerer Vorschub, größerer Eckenradius, passende Schnittgeschwindigkeit oder frische Platte helfen.${s.upkeep.coolant < COOLANT_LOW ? ' Es fehlt auch Kühlschmierstoff.' : ''}`));
     this.sub.replaceChildren(el('div', 'mc-title', `Prüfprotokoll · Teil ${inspection.nr}`), table, ...notes);
   }
 

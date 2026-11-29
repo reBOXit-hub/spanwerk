@@ -3,11 +3,13 @@ import type { GameSpeed } from '../core/clock';
 import { formatDecimal } from '../core/decimal';
 import { formatMoney } from '../core/economy';
 import type { Game } from '../core/game';
+import { workshopTip } from '../core/tips';
 import { findCustomer } from '../data/customers';
 import { findPart } from '../data/parts';
 import { el } from './dom';
 import { dueText } from './orderViews';
 import { PROGRESS_CSS, progressBar, progressText } from './orderProgress';
+import { UPKEEP_CSS } from './upkeepView';
 import { THEME_CSS } from './theme';
 import { PcBrowser, PC_CSS } from './pcBrowser';
 
@@ -63,6 +65,8 @@ export interface WorkshopLabel {
   text: string;
   tone: string;
   progress: number | null;
+  /** Pflegebalken der Maschine */
+  bars: readonly { label: string; value: number; tone: string }[];
 }
 
 export interface WindowButton {
@@ -86,6 +90,8 @@ export class WorkshopUI {
   private toastUntil = 0;
   private readonly quests = el('div', 'ws-quests');
   private questKey = '';
+  private readonly tip = el('div', 'ws-tip');
+  private tipTime = 0;
   private onClose: (() => void) | null = null;
   private primary: WindowButton | null = null;
   private labelKey = '';
@@ -96,7 +102,7 @@ export class WorkshopUI {
     private readonly game: Game,
     private readonly host: WorkshopUIHost,
   ) {
-    this.style.textContent = CSS + PC_CSS + PROGRESS_CSS + THEME_CSS;
+    this.style.textContent = CSS + PC_CSS + PROGRESS_CSS + UPKEEP_CSS + THEME_CSS;
     document.head.appendChild(this.style);
     const bar = el('div', 'ws-bar');
     const speeds = el('div', 'ws-speeds');
@@ -112,7 +118,7 @@ export class WorkshopUI {
     bar.append(this.day, this.clock, speeds, end, this.reputation, this.money);
     this.reputation.title = 'Ruf (0 bis 10): steigt mit pünktlichen, fehlerfreien Lieferungen';
     this.toast.hidden = true;
-    this.root.append(this.labels, this.quests, bar, this.hint, this.toast);
+    this.root.append(this.labels, this.quests, this.tip, bar, this.hint, this.toast);
     parent.appendChild(this.root);
     this.update();
   }
@@ -167,6 +173,16 @@ export class WorkshopUI {
     this.money.classList.toggle('minus', economy.balance < 0);
     for (const [speed, button] of this.speeds) button.classList.toggle('on', speed === this.game.speed);
     this.updateQuests();
+    // Heinz überlegt zweimal je Sekunde
+    if (performance.now() - this.tipTime > 500) {
+      this.tipTime = performance.now();
+      const text = workshopTip(this.game);
+      this.tip.hidden = text === null;
+      if (text && this.tip.dataset.text !== text) {
+        this.tip.dataset.text = text;
+        this.tip.replaceChildren(el('b', undefined, 'Meister Heinz'), el('span', undefined, text));
+      }
+    }
   }
 
   /** Aufträge wie Quests am rechten Rand */
@@ -206,6 +222,15 @@ export class WorkshopUI {
           bar.append(fill);
           box.append(bar);
         }
+        const bars = el('div', 'ws-upkeep');
+        for (const b of l.bars) {
+          const frame = el('i');
+          const fill = el('div', b.tone);
+          fill.style.width = `${Math.round(b.value * 100)}%`;
+          frame.append(fill);
+          bars.append(el('span', undefined, b.label), frame);
+        }
+        box.append(bars);
         return box;
       }),
     );

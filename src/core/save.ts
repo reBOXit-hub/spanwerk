@@ -7,6 +7,7 @@ import type { Delivery, StockItem } from './materialStore';
 import type { Mail, Order, OrderBookData } from './orders';
 import type { SavedZeros } from '../cnc/machineSession';
 import type { DrawingData, DrawingEntry } from './drawings';
+import type { Upkeep } from '../cnc/upkeep';
 import type { Plates } from './toolStore';
 
 /** Automatischer Spielstand. Speicherplätze, Export und Import folgen in M5. */
@@ -26,6 +27,8 @@ export interface SaveData {
   drawings: DrawingData | null;
   /** gesetzte Nullpunkte je Programm */
   zeros: SavedZeros | null;
+  /** null bei älteren Spielständen: dann gelten die Startwerte */
+  upkeep: Upkeep | null;
   seed: number | null;
 }
 
@@ -42,6 +45,7 @@ export function createSave(game: Game): SaveData {
     orders: saveOrders(game),
     drawings: structuredClone({ entries: game.drawings.entries, practice: game.drawings.practice }),
     zeros: game.session.saveZeros(),
+    upkeep: { ...game.session.upkeep },
     seed: game.seed,
   };
 }
@@ -87,6 +91,7 @@ export function parseSave(text: string | null): SaveData | null {
     orders: parseOrders(data.orders),
     drawings: parseDrawings(data.drawings),
     zeros: parseZeros(data.zeros),
+    upkeep: parseUpkeep(data.upkeep),
     seed: isNumber(data.seed) ? data.seed : null,
     plates: isRecord(data.plates) ? (Object.fromEntries(Object.entries(data.plates).filter(([, n]) => isNumber(n) && n >= 0)) as Plates) : null,
   };
@@ -106,6 +111,12 @@ function parseOrders(value: unknown): OrderBookData | null {
   // ein gelieferter Auftrag braucht seine Abrechnung
   const orders = value.orders.filter(order).filter((o) => o.status !== 'geliefert' || delivery(o.delivery));
   return { orders, mails: value.mails.filter(mail), reputation: isNumber(value.reputation) ? Math.min(MAX_REPUTATION, Math.max(0, value.reputation)) : 0 };
+}
+
+function parseUpkeep(value: unknown): Upkeep | null {
+  if (!isRecord(value) || !isNumber(value.coolant) || !isNumber(value.condition)) return null;
+  const share = (v: number) => Math.min(1, Math.max(0, v));
+  return { coolant: share(value.coolant), condition: share(value.condition), broken: value.broken === true };
 }
 
 function parseDrawings(value: unknown): DrawingData | null {

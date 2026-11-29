@@ -8,6 +8,8 @@ import { OrderBook, type Order } from './orders';
 import { DrawingArchive } from './drawings';
 import { settle } from './shipping';
 import { describeIssues, type PartInspection } from '../cnc/inspection';
+import { coolantPrice, servicePrice } from '../cnc/upkeep';
+import { BREAKDOWN_REPAIR, COOLANT_FILL, SERVICE } from '../data/upkeep';
 import { GameClock, type GameSpeed } from './clock';
 import { Economy } from './economy';
 import type { SaveData } from './save';
@@ -70,6 +72,7 @@ export class Game {
     this.orders = new OrderBook(this.seed, save?.orders);
     this.drawings = new DrawingArchive(save?.drawings);
     if (this.orders.onMachine) this.drawings.register(this.orders.onMachine);
+    if (save?.upkeep) this.session.upkeep = { ...save.upkeep };
     if (save?.zeros) this.session.loadZeros(save.zeros);
     this.materials = save?.materials ? new MaterialStore(save.materials) : createStartStock(this.seed);
     this.plates = save?.plates ? { ...save.plates } : startPlates(tables.toolTable);
@@ -266,6 +269,48 @@ export class Game {
     this.economy.book(day, `Eilzuschlag ${order.number}`, delivery.rush);
     this.economy.book(day, `Vertragsstrafe ${order.number}`, -delivery.penalty);
     return { ok: true, message: `${order.number} ist verschickt.` };
+  }
+
+  // ------------------------------------------------------------ Maschinenpflege
+
+  /** Pflegen geht nur an der stehenden Maschine. */
+  private get upkeepProblem(): string | null {
+    if (this.session.crash) return 'Erst den Crash an der Maschine abschließen.';
+    return this.session.run?.state === 'laeuft' ? 'Die Maschine läuft gerade. Warte, bis das Programm fertig ist.' : null;
+  }
+
+  private maintain(label: string, euros: number, minutes: number, mustAfford: boolean, done: () => void): StoreResult {
+    const problem = this.upkeepProblem;
+    if (problem) return { ok: false, message: problem };
+    if (mustAfford && !this.economy.canAfford(euros)) return { ok: false, message: 'Dafür reicht das Geld nicht.' };
+    this.economy.book(this.clock.day, label, -euros);
+    done();
+    this.bookTime(minutes);
+    return { ok: true, message: `${label}: erledigt.` };
+  }
+
+  refillCoolant(): StoreResult {
+    const { upkeep } = this.session;
+    return this.maintain('Kühlschmierstoff', coolantPrice(upkeep), COOLANT_FILL.minutes, true, () => {
+      upkeep.coolant = 1;
+    });
+  }
+
+  serviceMachine(): StoreResult {
+    const { upkeep } = this.session;
+    if (upkeep.broken) return { ok: false, message: 'Beheb zuerst die Störung.' };
+    return this.maintain('Wartung', servicePrice(upkeep), SERVICE.minutes, true, () => {
+      upkeep.condition = 1;
+    });
+  }
+
+  /** Störung beheben; das Konto darf dabei ins Minus rutschen. */
+  fixBreakdown(): StoreResult {
+    const { upkeep } = this.session;
+    if (!upkeep.broken) return { ok: false, message: 'Es gibt keine Störung.' };
+    return this.maintain('Störung behoben', BREAKDOWN_REPAIR.euros, BREAKDOWN_REPAIR.minutes, false, () => {
+      upkeep.broken = false;
+    });
   }
 
   // ------------------------------------------------------------ Einkauf und Lager

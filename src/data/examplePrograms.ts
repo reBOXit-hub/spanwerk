@@ -195,7 +195,7 @@ export function createTutorialT3Setup1(): Program {
 export function createTutorialT3Setup2(): Program {
   const program: Program = createAnschlagbolzen();
   program.name = 'T3_DISTANZBOLZEN_S2';
-  program.header = { ...program.header, blank: 'halbteil', workOffset: 'G55', XA: 20, ZA: 0.5, ZI: -40, ZB: -25, XRA: 25, ZRA: 5 };
+  program.header = { ...program.header, workOffset: 'G55', XA: 20, ZA: 0.5, ZI: -40, ZB: -25, XRA: 25, ZRA: 5 };
   program.steps = [
     {
       kind: 'abspanen',

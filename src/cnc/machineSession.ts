@@ -17,7 +17,7 @@ import { describeStep, hasErrors, validateProgram, type Program } from './progra
 import { ProgramRun, cutLoad, mayTouch, type CrashKind, type CutInfo, type Overload, type SingleBlock } from './programRun';
 import { CRASH_DEPTH, simulateProgram, type SimulationResult } from './simulator';
 import { collides, StockProfile } from './stock';
-import { giveBack, longestPiece, bestPiece, MIN_GRIP, MIN_PIECE, takeBest, takeLongest, type Bar, type MachineSupply } from './supply';
+import { giveBack, longestPiece, bestPiece, MIN_GRIP, MIN_PIECE, takeLongest, takePiece, type Bar, type MachineSupply, type SupplyPiece } from './supply';
 import { buildToolShape, type ToolShape } from './toolShape';
 import type { PathPoint } from './toolpath';
 import { findTool, loadedToolIds, removeTool, slotOf, toolCatalog, unloadTool, updateTool, type ToolEntry, type ToolTable, type WorkOffsetName, type WorkOffsets } from './toolTable';
@@ -32,7 +32,6 @@ import {
   requiredProtrusion,
   sampleHalfPart,
   SAW_CUT,
-  setup2Outline,
   turnAround,
   type BlankKind,
   type Clamp,
@@ -230,7 +229,7 @@ export class MachineSession {
   loadJob(job: MachineJob): void {
     const h = job.program.header;
     // Ändern sich nur Zyklen oder Grenzen im Programm, bleibt das Werkstück gespannt
-    const blank = this.supply ? this.supply.diameter : h.blank === 'halbteil' ? 'halb' : `${h.XA}/${h.XI}/${h.blank}`;
+    const blank = this.supply ? this.supply.diameter : `${h.XA}/${h.XI}/${h.blank}`;
     const key = JSON.stringify([job.part?.id ?? job.id, job.materialId, blank, this.supply !== null]);
     const sameProgram = this.job !== null && this.job.id === job.id && JSON.stringify(this.job.program) === JSON.stringify(job.program);
     this.job = { ...job, program: structuredClone(job.program) };
@@ -889,21 +888,80 @@ export class MachineSession {
     return Math.max(5, Math.round((length - JAW_DEPTH) * 100) / 100);
   }
 
-  /** Das Programm rechnet mit einem Teil aus der 1. Spannung (Rohteil „Halbteil“ im Programmkopf). */
-  get wantsHalf(): boolean {
-    return this.job?.program.header.blank === 'halbteil';
+  /** Lang genug für mehrere Teile: Das Stück liegt als Stange im Spindelrohr. */
+  private isBar(length: number): boolean {
+    return this.fitsSpindle && length >= 2 * this.requiredProtrusion;
   }
 
-  /** Was beim Klick aufs Futter gespannt werden kann */
+  /** Stücke zum Einlegen; gibt es nur Stangen, geht auch eine davon */
+  private loosePieces(pieces: readonly SupplyPiece[]): SupplyPiece[] {
+    const short = pieces.filter((p) => !this.isBar(p.length));
+    return short.length > 0 ? short : [...pieces];
+  }
+
+  /** Was beim Klick aufs Futter gespannt werden kann: nur was für den Auftrag wirklich daliegt */
   get clampKinds(): BlankKind[] {
-    if (this.wantsHalf) return ['halbfertig'];
-    const raw: BlankKind[] = this.fitsSpindle ? ['stange', 'gesaegt'] : ['gesaegt'];
-    return this.job?.part && this.halfPartCount(this.job.part.id) > 0 ? [...raw, 'halbfertig'] : raw;
+    if (!this.job) return [];
+    const kinds: BlankKind[] = [];
+    const pieces = this.supply ? [...this.supply.pieces, ...this.materialReturning()] : null;
+    if (this.fitsSpindle && (!pieces || pieces.some((p) => this.isBar(p.length)) || this.barLeft)) kinds.push('stange');
+    if (!pieces || pieces.some((p) => !this.isBar(p.length))) kinds.push('gesaegt');
+    if (this.job.part && this.halfPartCount(this.job.part.id) > 0) kinds.push('halbfertig');
+    return kinds;
+  }
+
+  /** Steckt noch eine Stange in der Maschine, die für ein Teil reicht? */
+  private get barLeft(): boolean {
+    const bar = this.currentBar();
+    return bar !== null && bar.diameter === this.blankDiameter && bar.length >= this.requiredProtrusion + MIN_GRIP;
+  }
+
+  /** Vorschlag im Spannfenster: zur 2. Spannung, wenn Halbteile daliegen und das Programm nichts absticht */
+  get suggestedKind(): BlankKind | null {
+    const kinds = this.clampKinds;
+    const parts = this.job?.program.steps.some((s) => s.kind === 'stechen' && s.operation === 'abstechen');
+    if (kinds.includes('halbfertig') && this.job!.program.steps.length > 0 && !parts) return 'halbfertig';
+    const last = this.lastClamp?.kind;
+    return last && kinds.includes(last) ? last : (kinds[0] ?? null);
+  }
+
+  /** Was von dieser Art daliegt, z. B. „1 × 300 mm“ (null = beliebig viel, freies Üben) */
+  stockText(kind: BlankKind): string | null {
+    if (!this.job) return null;
+    if (kind === 'halbfertig') {
+      const n = this.job.part ? this.halfPartCount(this.job.part.id) : 0;
+      return `${n} ${n === 1 ? 'Teil' : 'Teile'}`;
+    }
+    if (!this.supply) return null;
+    const counts = new Map<number, number>();
+    for (const p of [...this.supply.pieces, ...this.materialReturning()]) {
+      if (this.isBar(p.length) === (kind === 'stange')) counts.set(p.length, (counts.get(p.length) ?? 0) + p.count);
+    }
+    const list = [...counts].sort((a, b) => b[0] - a[0]).map(([length, count]) => `${count} × ${fmt(length, 1)} mm`);
+    if (kind === 'stange' && list.length === 0) return `Rest ${fmt(this.currentBar()?.length ?? 0, 1)} mm`;
+    return list.slice(0, 3).join(', ') + (list.length > 3 ? ' …' : '');
+  }
+
+  /** Form des Halbteils, wie es nach dem Einlegen im Futter sitzt (Vorschau im Spannfenster) */
+  halfPreview(): StockProfile | null {
+    const own = this.job?.part ? this.halfParts.get(this.job.part.id)?.[0] : undefined;
+    if (!this.job || !own) return null;
+    return clampHalfPart(this.job.program.header, turnAround(own.stock), 0, this.insertProtrusion('halbfertig'), this.stopFor('halbfertig')?.back ?? null).stock;
   }
 
   /** Steckt im Futter etwas, das man mit der Hand herausnimmt (statt neu zu spannen)? */
   get partInChuck(): boolean {
     return this.clamp !== null && this.clamp.touched && !this.clamp.remainder;
+  }
+
+  /** Ist gerade ein Teil in Arbeit (angeschnitten im Futter oder abgestochen in den Spänen)? */
+  get partInWork(): boolean {
+    return this.fallen !== null || this.partInChuck;
+  }
+
+  /** Ein Halbteil ist gespannt, aber noch nicht angeschnitten */
+  get halfWaiting(): boolean {
+    return this.clamp?.kind === 'halbfertig' && !this.clamp.touched && this.ownHalf !== null;
   }
 
   /** Womit zuletzt gespannt wurde: Der Anschlag steht noch dort (back = Lage der Teilrückseite). */
@@ -913,7 +971,7 @@ export class MachineSession {
 
   /** Kommt das Rohteil von der Stange? Dann liegt sie auch bei leerem Futter in der Spindel. */
   get barInSpindle(): boolean {
-    return this.job !== null && !this.wantsHalf && this.fitsSpindle && this.lastClamp?.kind !== 'gesaegt';
+    return this.clampKinds.includes('stange') && (this.lastClamp === null || this.lastClamp.kind === 'stange');
   }
 
   /** Material in der Maschine, das beim Wechsel auf ein gesägtes Stück zuerst zurückkommt */
@@ -929,7 +987,7 @@ export class MachineSession {
   blankLength(kind: BlankKind): number | null {
     if (!this.job || kind === 'stange') return null;
     const h = this.job.program.header;
-    if (kind === 'gesaegt') return this.supply ? (bestPiece({ ...this.supply, pieces: [...this.supply.pieces, ...this.materialReturning()] }, h.ZA - h.ZI)?.length ?? 0) : h.ZA - h.ZI;
+    if (kind === 'gesaegt') return this.supply ? (bestPiece(this.loosePieces([...this.supply.pieces, ...this.materialReturning()]), h.ZA - h.ZI)?.length ?? 0) : h.ZA - h.ZI;
     const own = this.job.part ? this.halfParts.get(this.job.part.id)?.[0]?.stock : undefined;
     const part = own ?? sampleHalfPart(this.job.part, h);
     return -(part.faceBack() ?? part.zStart);
@@ -1008,7 +1066,7 @@ export class MachineSession {
       this.unclamp();
       if (this.bar && this.supply) giveBack(this.supply, this.bar.length, this.bar.end);
       this.bar = null;
-      const piece = this.supply ? takeBest(this.supply, h.ZA - h.ZI) : null;
+      const piece = this.supply ? takePiece(this.supply, bestPiece(this.loosePieces(this.supply.pieces), h.ZA - h.ZI)) : null;
       this.clamp = clampBlank(h, 'gesaegt', id, protrusion, { diameter, stopBack: stop?.back ?? null, ...(piece ? { length: piece.length, end: piece.end ? StockProfile.loadEnd(piece.end) : null } : {}) });
     }
     this.lastClamp = { kind, protrusion, back: this.clamp.stock.faceBack() ?? 0, required: this.requiredProtrusion };
@@ -1138,23 +1196,6 @@ export class MachineSession {
     if (this.job) this.proven.set(this.job.id, JSON.stringify(this.job.program));
   }
 
-  /**
-   * Halbteil, wie es ein Programm für die 2. Spannung vorfindet (umgedreht, Z0 an der fertigen
-   * Planfläche): das nächste eigene, sonst das ideale laut Zeichnung.
-   */
-  halfBlank(part: PartDefinition): StockProfile {
-    const own = this.nextHalf(part.id);
-    if (!own) return StockProfile.fromOutline(setup2Outline(part));
-    const turned = turnAround(own);
-    const extra = -(turned.faceBack() ?? turned.zStart) + Math.min(...part.outline.map((p) => p.z));
-    return turned.shifted(Math.round(extra * 100) / 100);
-  }
-
-  private nextHalf(partId: string): StockProfile | null {
-    if (this.ownHalf && this.clamp && this.job?.part?.id === partId) return this.ownHalf.part.stock;
-    return this.halfParts.get(partId)?.[0]?.stock ?? null;
-  }
-
   /** Halbfertige Teile eines Auftrags (zum Speichern und Wiederherstellen) */
   halfPartsOf(partId: string): { stock: StockProfile; allowance: number | null }[] {
     const list = this.halfParts.get(partId) ?? [];
@@ -1190,15 +1231,12 @@ export class MachineSession {
   private nominal(): { result: SimulationResult; expected: Map<number, { front: number; maxR: number }> } | null {
     const job = this.job;
     if (!job) return null;
-    const half = this.wantsHalf && job.part ? this.nextHalf(job.part.id) : null;
-    const key = JSON.stringify([job.program, job.materialId, half ? [half.materialBack(), half.maxRadius()] : null, this.toolTable.slots]);
+    const key = JSON.stringify([job.program, job.materialId, this.toolTable.slots]);
     if (this.nominalCache?.key === key) return this.nominalCache;
-    const blank = this.wantsHalf && job.part ? this.halfBlank(job.part) : undefined;
     const result = simulateProgram(job.program, {
       materialId: job.materialId,
       tools: toolCatalog(this.toolTable),
       loadedTools: loadedToolIds(this.toolTable),
-      initialStock: blank,
     });
     const expected = new Map<number, { front: number; maxR: number }>();
     const note = (step: number, stock: StockProfile) => expected.set(step, { front: stock.faceFront() ?? 0, maxR: stock.maxRadius() });
@@ -1207,7 +1245,7 @@ export class MachineSession {
     job.program.steps.forEach((step, index) => {
       if (index > 0 && step.tool !== last) {
         const before = simulateProgram({ ...job.program, steps: job.program.steps.slice(0, index) }, {
-          materialId: job.materialId, tools: toolCatalog(this.toolTable), initialStock: blank,
+          materialId: job.materialId, tools: toolCatalog(this.toolTable),
         });
         note(index, before.stock);
       }
@@ -1281,7 +1319,7 @@ export class MachineSession {
     if (!job) return [];
     const items: CheckItem[] = [];
     items.push({ ok: this.clamp !== null && !this.clamp.remainder, text: this.clamp && !this.clamp.remainder ? `Rohteil gespannt (${fmt(this.clamp.protrusion, 1)} mm)` : 'Rohteil nicht gespannt' });
-    if (this.supply && this.supply.diameter !== job.program.header.XA && !this.wantsHalf) {
+    if (this.supply && this.supply.diameter !== job.program.header.XA && this.clamp?.kind !== 'halbfertig') {
       items.push({ ok: false, text: `XA ${fmt(job.program.header.XA)} im Programm, das Material hat Ø ${fmt(this.supply.diameter)}` });
     }
     const used = [...new Set(job.program.steps.map((s) => s.tool))];
@@ -1296,9 +1334,6 @@ export class MachineSession {
     items.push({ ok: state === 'ok', text: state === 'ok' ? `Nullpunkt ${offset} gesetzt` : state === 'fremd' ? `${offset} wurde zuletzt für ${this.zeroOwner} gesetzt` : `Nullpunkt ${offset} nicht gesetzt` });
     const hint = this.zeroHint;
     if (hint) items.push({ ok: true, hint: true, text: hint });
-    if (this.clamp && !this.clamp.remainder && this.wantsHalf !== (this.clamp.kind === 'halbfertig')) {
-      items.push({ ok: false, text: this.wantsHalf ? 'Das Programm rechnet mit einem Halbteil, gespannt ist ein Rohteil' : 'Das Programm rechnet mit einem Rohteil, gespannt ist ein Halbteil' });
-    }
     const result = this.nominal()?.result;
     items.push({ ok: !!result && result.valid && !result.crash, text: result?.crash ? 'Simulation: Crash!' : result?.valid ? 'Simulation ohne Crash' : 'Programm hat Fehler' });
     return items;

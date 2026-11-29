@@ -122,6 +122,36 @@ export function judgeFinished(inspection: PartInspection, part: PartDefinition):
   inspection.trulyBad = bad;
 }
 
+/** Art des Fehlers */
+export type IssueCause = 'uebermass' | 'untermass' | 'fehlt' | 'oberflaeche' | 'butzen';
+
+export interface PartIssue {
+  text: string;
+  /** null = nicht bekannt */
+  cause: IssueCause | null;
+}
+
+/** Beanstandungen am fertigen Teil mit Ist und Soll, wie sie der Kunde bei der Abnahme nennt */
+export function describeIssues(inspection: PartInspection, part: PartDefinition): PartIssue[] {
+  const issues: PartIssue[] = [];
+  for (const t of measured(part, true, inspection.stock)) {
+    const prefix = t.dimension.kind === 'length' ? 'Länge ' : t.dimension.kind === 'chamfer' ? 'Fase ' : '';
+    const name = `${prefix}${t.dimension.label}`;
+    const reading = t.actual === null ? null : caliperReading(t.actual);
+    const status = reading === null ? null : judge(reading, t.lowerLimit, t.upperLimit);
+    if (status === 'passend') continue;
+    if (reading === null || (t.dimension.kind === 'chamfer' && reading < 0.05)) issues.push({ text: `${name}: fehlt`, cause: 'fehlt' });
+    else issues.push({ text: `${name}: ${formatDecimal(reading, 2)} mm, erlaubt ${formatDecimal(t.lowerLimit, 3)} bis ${formatDecimal(t.upperLimit, 3)} mm`, cause: status === 'uebermass' ? 'uebermass' : 'untermass' });
+  }
+  for (const s of inspection.surfaces) {
+    if (s.ok) continue;
+    if (s.nub) issues.push({ text: `${s.surface.label}: Butzen steht noch`, cause: 'butzen' });
+    else if (s.ra === null) issues.push({ text: `${s.surface.label}: Fläche fehlt`, cause: 'fehlt' });
+    else issues.push({ text: `${s.surface.label}: Ra ${formatDecimal(s.ra, 1)} µm, erlaubt Ra ${formatDecimal(s.surface.ra, 1)} µm`, cause: 'oberflaeche' });
+  }
+  return issues;
+}
+
 /** Ein Merkmal messen und ins Protokoll schreiben. */
 export function measureFeature(inspection: PartInspection, part: PartDefinition, dimensionId: string): ProtocolRow | null {
   const row = inspection.rows.find((r) => r.dimension.id === dimensionId);
@@ -194,6 +224,20 @@ export function measuredAllowance(inspection: PartInspection): number | null {
   const row = inspection.rows.find((r) => r.dimension.finishedNominal !== undefined) ?? inspection.rows.find((r) => r.dimension.id === 'length');
   if (!row || row.reading === null) return null;
   return Math.round((row.reading - (row.dimension.finishedNominal ?? row.dimension.nominal)) * 100) / 100;
+}
+
+/** Ab so viel Aufmaß (mm) lässt sich die Rückseite bequem planen */
+const COMFORTABLE_ALLOWANCE = 0.3;
+
+/** Kurz, aber noch zu retten: kein Fehler, nur ein Hinweis für die 2. Spannung */
+export function allowanceHint(row: ProtocolRow): string | null {
+  const finished = row.dimension.finishedNominal;
+  if (finished === undefined || row.reading === null || row.status !== 'passend') return null;
+  const allowance = Math.round((row.reading - finished) * 100) / 100;
+  if (allowance >= COMFORTABLE_ALLOWANCE - 1e-9) return null;
+  const left = Math.max(0, Math.round((row.reading - row.lowerLimit) * 100) / 100);
+  const state = allowance > 0 ? `Nur ${formatDecimal(allowance, 2)} mm Aufmaß` : 'Kein Aufmaß mehr';
+  return `${state}: In der 2. Spannung höchstens ${formatDecimal(left, 2)} mm wegnehmen, sonst wird das Teil kürzer als ${formatDecimal(row.lowerLimit, 2)} mm. Der Butzen geht noch weg.`;
 }
 
 export interface LotSummary {

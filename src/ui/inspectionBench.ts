@@ -1,5 +1,5 @@
 import { PALETTE as P } from '../art/palette';
-import { featureAt, measureFeature, type PartInspection, type ProtocolRow } from '../cnc/inspection';
+import { allowanceHint, featureAt, measureFeature, type PartInspection, type ProtocolRow } from '../cnc/inspection';
 import { formatDecimal } from '../core/decimal';
 import type { PartDefinition } from '../data/parts';
 import { el } from './dom';
@@ -231,8 +231,9 @@ export class InspectionBench {
       svg.append(node('text', { x: x + 56, y: y + 16, 'text-anchor': 'end', 'font-family': FONT, 'font-size': 12, 'font-weight': 'bold', fill: P.night },
         reading === null ? '–' : reading.toFixed(2).replace('.', ',')));
       if (row) {
-        const text = row.status === null ? '' : `${STATUS_TEXT[row.status]}  (${formatDecimal(row.lowerLimit, 2)} bis ${formatDecimal(row.upperLimit, 2)})`;
-        svg.append(node('rect', { x: x + 68, y: y + 6, width: text.length * 4.9 + 6, height: 12, fill: good ? P.ok : P.alarm }));
+        const hint = allowanceHint(row) !== null;
+        const text = row.status === null ? '' : `${hint ? 'wenig Aufmaß' : STATUS_TEXT[row.status]}  (${formatDecimal(row.lowerLimit, 2)} bis ${formatDecimal(row.upperLimit, 2)})`;
+        svg.append(node('rect', { x: x + 68, y: y + 6, width: text.length * 4.9 + 6, height: 12, fill: hint ? P.warnYellow : good ? P.ok : P.alarm }));
         svg.append(node('text', { x: x + 71, y: y + 15, 'font-family': FONT, 'font-size': 8, 'font-weight': 'bold', fill: good ? P.night : P.white }, text));
       }
     };

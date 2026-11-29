@@ -7,6 +7,7 @@ import { Cat } from '../core/cat';
 import type { Game } from '../core/game';
 import { TILE, TileMap, type Point } from '../core/grid';
 import { machineStatus, type MachineStatus } from '../core/machineStatus';
+import type { Order } from '../core/orders';
 import { describeStock } from '../core/materialStore';
 import { GAME_HEIGHT, GAME_WIDTH } from '../core/scaling';
 import { CHIP_COLORS } from '../data/materials';
@@ -15,6 +16,7 @@ import { SHIFT_END, SHIFT_START } from '../data/shift';
 import { CAT_START, COFFEE_TEXTS, DECOR, DECOR_TILES, GARAGE, PLACE_TEXTS, PLAYER_START, REACH, WALK_SPEED, WORKSHOP_OBJECTS, type WorkshopObject } from '../data/workshop';
 import { el } from '../ui/dom';
 import { saveGame } from '../ui/gameStorage';
+import { deliveryReceipt, shippingList } from '../ui/shippingViews';
 import { materialView, toolView } from '../ui/warehouseViews';
 import { WorkshopUI } from '../ui/workshopUI';
 
@@ -77,6 +79,7 @@ export class WorkshopScene extends Phaser.Scene {
   /** Dampf, Staub, Noten und Herzen */
   private motes: Mote[] = [];
   private mailIcon!: Phaser.GameObjects.Image;
+  private parcelIcon!: Phaser.GameObjects.Image;
   private ambient!: Phaser.GameObjects.Graphics;
   private moteSpawn = 0;
   private chips: Chip[] = [];
@@ -176,6 +179,7 @@ export class WorkshopScene extends Phaser.Scene {
     this.catImage = this.add.image(this.cat.x, this.cat.y, catKey('sit')).setOrigin(0.5, 1);
     this.ambient = this.add.graphics().setDepth(902);
     this.mailIcon = this.add.image(30, 58, 'ws-mail').setDepth(1001).setVisible(false);
+    this.parcelIcon = this.add.image(136, 66, 'ws-paket').setDepth(1001).setVisible(false);
     this.player = this.add.image(this.pos.x, this.pos.y, playerKey('down', 0)).setOrigin(0.5, 1);
     this.light = this.add.graphics().setDepth(900);
     this.marker = this.add.graphics().setDepth(1000);
@@ -299,18 +303,28 @@ export class WorkshopScene extends Phaser.Scene {
     this.scene.switch('Testbench');
   }
 
-  /** Versandtisch: fertige Aufträge (verschickt wird mit dem nächsten Bauschritt) */
-  private shippingView(): HTMLElement[] {
-    const done = this.state.orders.active.filter((o) => o.status === 'fertig');
-    if (done.length === 0) return [el('div', undefined, PLACE_TEXTS.versandtisch)];
-    return [
-      ...done.map((o) => {
-        const row = el('div', 'ws-row');
-        row.append(el('span', undefined, `${o.number} · ${o.quantity} × ${findPart(o.partId)?.name ?? ''}`), el('b', undefined, this.state.clock.day <= o.dueDay ? 'pünktlich' : 'zu spät'));
-        return row;
-      }),
-      el('div', 'pc-dim', 'Die Teile sind verpackt. Versand und Abrechnung kommen mit dem nächsten Bauschritt.'),
-    ];
+  /** Versandtisch: fertige Aufträge verschicken */
+  private openShipping(): void {
+    this.ui?.openWindow('Versandtisch', shippingList(this.state, (order) => this.ship(order)), 'Schließen', undefined, true);
+  }
+
+  private ship(order: Order): void {
+    const result = this.state.shipOrder(order.id);
+    saveGame(this.state);
+    this.ui?.update();
+    if (!result.ok) {
+      this.ui?.tell(result.message);
+      return;
+    }
+    const more = this.state.orders.active.some((o) => o.status === 'fertig');
+    this.ui?.openWindow(
+      `${order.number} verschickt · Abnahme beim Kunden`,
+      deliveryReceipt(order),
+      'Schließen',
+      undefined,
+      true,
+      more ? [{ label: 'Nächste Sendung', tone: 'go', action: () => this.openShipping() }] : [],
+    );
   }
 
   private petCat(): void {
@@ -348,7 +362,7 @@ export class WorkshopScene extends Phaser.Scene {
         this.ui?.openWindow(object.label, [toolView(this.state)], 'Schließen', undefined, true);
         break;
       case 'versandtisch':
-        this.ui?.openWindow(object.label, this.shippingView(), 'Schließen');
+        this.openShipping();
         break;
       default:
         this.ui?.openWindow(object.label, [el('div', undefined, PLACE_TEXTS[object.id])], 'Schließen');
@@ -402,6 +416,8 @@ export class WorkshopScene extends Phaser.Scene {
     this.drawLight();
     this.drawMarker(now);
     this.mailIcon.setVisible(this.state.orders.unread > 0 && !ui.windowOpen).setY(Math.round((58 + Math.sin(now / 260) * 2) * 2) / 2);
+    const ready = this.state.orders.active.some((o) => o.status === 'fertig');
+    this.parcelIcon.setVisible(ready && !ui.windowOpen).setY(Math.round((66 + Math.sin(now / 260 + 1) * 2) * 2) / 2);
     ui.update();
     this.updateLabels(status);
   }

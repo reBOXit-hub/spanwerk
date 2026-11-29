@@ -128,6 +128,8 @@ function normalizeProgram(value: unknown): Program | null {
     return null;
   }
   const header = value.header;
+  // „Halbteil“ gab es kurz als Rohteilform; gespannt wird es jetzt erst an der Maschine
+  if (header.blank !== 'rohr') header.blank = 'zylinder';
   if (!HEADER_NUMBERS.every((key) => typeof header[key] === 'number')) return null;
   const steps = value.steps.map(normalizeStep);
   if (steps.some((step) => step === null)) return null;
@@ -144,8 +146,6 @@ function normalizeManagedProgram(value: unknown): ManagedProgram | null {
     typeof value.partId !== 'string' ||
     typeof value.tutorial !== 'boolean'
   ) return null;
-  // früher war die Seite eine Angabe neben dem Programm, jetzt steht sie als Rohteil im Kopf
-  if (value.setup === 2) program.header.blank = 'halbteil';
   return {
     id: value.id,
     program,
@@ -221,7 +221,6 @@ function migrateLegacy(data: Record<string, unknown>): TestbenchState | null {
   if (!program || typeof data.materialId !== 'string') return null;
   const managerPrograms = createTutorialPrograms();
   const partId = typeof data.partId === 'string' ? data.partId : '';
-  if (data.setup === 2) program.header.blank = 'halbteil';
   const tutorial = typeof data.tutorial === 'boolean' ? data.tutorial : true;
   const matching = managerPrograms.find((file) => file.program.name === program.name);
   const file: ManagedProgram = matching

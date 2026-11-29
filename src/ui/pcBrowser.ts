@@ -8,11 +8,12 @@ import { BAR_LENGTH, DELIVERIES, DIAMETERS, MATERIAL_PRICES, type DeliveryMode }
 import { TOOL_PRODUCTS, type ToolCategory } from '../data/toolShop';
 import { el } from './dom';
 import { mailView, ORDER_CSS, ordersView, type OrderHost } from './orderViews';
+import { deliveriesView, SHIPPING_CSS } from './shippingViews';
 import { allPlateTypes, field, materialView, selectInput, table, textInput, toolView, uiButton } from './warehouseViews';
 
 /** Büro-PC: ein kleiner Browser mit Händlern, Postfach und Lagersystem. */
 
-export const PC_CSS = ORDER_CSS + `
+export const PC_CSS = ORDER_CSS + SHIPPING_CSS + `
 .pc-browser { position:absolute; left:14px; top:24px; width:612px; height:330px; display:flex; flex-direction:column; pointer-events:auto;
   color:${P.night}; background:${P.white}; border:3px solid ${P.machineGrey}; box-shadow:0 0 0 2px ${P.night}; }
 .pc-tabs { flex:none; display:flex; gap:2px; padding:3px 3px 0; background:${P.machineGrey}; }
@@ -71,7 +72,7 @@ export interface PcHost {
 export class PcBrowser {
   readonly element = el('div', 'pc-browser');
   private site: Site;
-  private erpTab: 'auftraege' | 'material' | 'werkzeuge' | 'konto' = 'auftraege';
+  private erpTab: 'auftraege' | 'lieferungen' | 'material' | 'werkzeuge' | 'konto' = 'auftraege';
   private mailId: number | null = null;
   private orderId: number | null = null;
   private readonly orderHost: OrderHost = {
@@ -179,7 +180,7 @@ export class PcBrowser {
 
   private erp(): Node[] {
     const bar = el('div', 'pc-row');
-    for (const [id, label] of [['auftraege', 'Fertigungsaufträge'], ['material', 'Materialbestand'], ['werkzeuge', 'Werkzeugbestand'], ['konto', 'Kontoauszug']] as const) {
+    for (const [id, label] of [['auftraege', 'Fertigungsaufträge'], ['lieferungen', 'Lieferungen'], ['material', 'Materialbestand'], ['werkzeuge', 'Werkzeugbestand'], ['konto', 'Kontoauszug']] as const) {
       bar.append(uiButton(label, () => {
         this.erpTab = id;
         this.note = null;
@@ -187,6 +188,7 @@ export class PcBrowser {
       }, this.erpTab === id ? 'on' : ''));
     }
     if (this.erpTab === 'auftraege') return [bar, ...ordersView(this.game, this.orderId, this.orderHost)];
+    if (this.erpTab === 'lieferungen') return [bar, ...deliveriesView(this.game)];
     if (this.erpTab === 'werkzeuge') return [bar, toolView(this.game)];
     if (this.erpTab === 'konto') {
       const entries = [...this.game.economy.entries].reverse();

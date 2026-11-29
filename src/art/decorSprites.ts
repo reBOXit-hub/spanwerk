@@ -177,6 +177,12 @@ function heart(): Raster {
   return new Raster(7, 6).stamp(0, 0, ['.rr.rr.', 'rRrrrrr', 'rrrrrrr', '.rrrrr.', '..rrr..', '...r...'], { r: '#e0503c', R: '#ffb0a0' });
 }
 
+/** Paket über dem Versandtisch: Da liegt eine fertige Sendung. */
+function parcel(): Raster {
+  const r = new Raster(13, 11).box(0, 0, 13, 11, { edge: DARK, fill: P.cardboard, light: '#e0bd8a' });
+  return r.rect(5, 1, 3, 9, '#e9d7b0').rect(1, 4, 11, 1, P.woodDark).rect(9, 7, 2, 2, P.white);
+}
+
 function mail(): Raster {
   return new Raster(14, 10).stamp(0, 0, [
     'oooooooooooooo',
@@ -208,4 +214,5 @@ export const DECOR_SPRITES: readonly PixelSprite[] = [
   lampShade().toSprite('ws-lampe'),
   heart().toSprite('ws-herz'),
   mail().toSprite('ws-mail'),
+  parcel().toSprite('ws-paket'),
 ];

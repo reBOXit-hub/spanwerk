@@ -5,7 +5,7 @@
 export const HEADER_HELP: Readonly<Record<string, string>> = {
   name: 'Programmname. Üblich: Zeichnungsnummer plus Seite, z. B. HB0042_S1.',
   workOffset: 'Nullpunktverschiebung. Dort liegt Z0, meist an der fertigen Planfläche.',
-  blank: 'Zylinder oder Rohr. Halbteil: umgedrehtes Teil aus der 1. Spannung, das Programm rechnet mit dessen Kontur.',
+  blank: 'Zylinder oder Rohr. Auch für die 2. Spannung: Die Steuerung kennt die fertige Seite nicht, gespannt wird das Halbteil erst an der Maschine.',
   XA: 'Außendurchmesser des Rohteils. X-Werte sind immer Durchmesser!',
   XI: 'Innendurchmesser des Rohrs (nur bei Rohr).',
   ZA: 'Rohteilbeginn: So weit steht das Rohteil über Z0 hinaus, z. B. 1 mm Planaufmaß.',
@@ -31,7 +31,7 @@ export const ABSPANEN_HELP: Readonly<Record<string, string>> = {
   direction: 'Längs und Plan bearbeiten Flächen. Gerade fährt eine Fase; Abstechen trennt das Teil mit dem 3-mm-Werkzeug.',
   abstechen: 'Einfacher Abstich: radial bis zur Drehmitte. X0 ist der Außendurchmesser, Z0 die gewünschte Trennfläche.',
   gerade: 'Fährt eine Gerade zwischen den Punkten X0/Z0 und X1/Z1. So programmierst du im Tutorial zum Beispiel eine Fase.',
-  X0: 'Startdurchmesser: außen am Rohteil (Ø).',
+  X0: 'Startdurchmesser (Ø). Beim Planen liegt hier auch die Fase an Ecke 3: dann genau den Außen-Ø des Teils eingeben.',
   Z0: 'Start in Z: dort, wo das Material beginnt.',
   X1: 'Fertigdurchmesser (Ø). Beim Plandrehen bis zur Mitte: −2 × rε, z. B. −1,6.',
   Z1: 'Ende in Z (absolut). Hier entsteht die Schulter bzw. die Planfläche.',

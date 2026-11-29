@@ -96,7 +96,7 @@ export class MachineRenderer {
   /** Mausposition, solange ein Teil in der Hand ist */
   held: { x: number; y: number } | null = null;
   /** Spann-Fenster offen: so weit ist das Rohteil gerade herausgezogen (length = null: Stange) */
-  ghost: { front: number; length: number | null; required: number; radius: number } | null = null;
+  ghost: { front: number; length: number | null; required: number; radius: number; stock: StockProfile | null } | null = null;
   private fallSeen: object | null = null;
   private fallTime = 99;
   /** Drehstellung des Revolvers in Plätzen (0 = Platz 1 unten) */
@@ -729,7 +729,9 @@ export class MachineRenderer {
       // Rohteil wird gerade von Hand herausgezogen bzw. eingelegt
       const back = ghost.length === null ? face : Math.max(face, ghost.front - ghost.length);
       if (ghost.length !== null && ghost.front - ghost.length > face) this.drawStop(ghost.front - ghost.length);
-      this.cylinder(back, ghost.front, ghost.radius);
+      // ein Halbteil zeigt gleich seine Form aus der 1. Spannung
+      if (ghost.stock) this.drawStock(ghost.stock, 0, 0, face);
+      else this.cylinder(back, ghost.front, ghost.radius);
       this.box(ghost.required - 0.3, ghost.required + 0.3, -ghost.radius - 6, ghost.radius + 6, COLOR.warn);
       labels.push({ x: this.x(ghost.required), y: this.y(-ghost.radius - 10), text: `Programm ${formatDecimal(ghost.required, 1)}`, color: PALETTE.warnYellow, align: 'center' });
       return;

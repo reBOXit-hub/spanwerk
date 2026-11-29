@@ -1,6 +1,6 @@
 import { JAWS } from '../data/machines';
 import type { PartDefinition, PartDimension, PartOutlinePoint } from '../data/parts';
-import { SETUP2_ALLOWANCE } from './partBuilder';
+import { rawLengthLimits, SETUP2_ALLOWANCE } from './partBuilder';
 import type { ProgramHeader } from './program';
 import { StockProfile } from './stock';
 import { hash01 } from './toolTruth';
@@ -39,8 +39,8 @@ export interface Clamp {
 }
 
 export const BLANK_LABEL: Readonly<Record<BlankKind, string>> = {
-  stange: 'durch das Spindelrohr',
-  gesaegt: 'kurzes Stück im Futter',
+  stange: 'Stange',
+  gesaegt: 'gesägtes Stück',
   halbfertig: 'Halbteil (2. Spannung)',
 };
 
@@ -211,7 +211,13 @@ function rawLength(part: PartDefinition): PartDimension | null {
   const total = part.dimensions.find((d) => d.kind === 'length' && d.id === 'length');
   if (!total) return null;
   const nominal = Math.round((total.nominal + SETUP2_ALLOWANCE) * 1000) / 1000;
-  return { ...total, label: `${String(nominal).replace('.', ',')} (Zwischenmaß)`, nominal, lowerDeviation: -0.4, upperDeviation: 2.5, zFrom: 0, zTo: -nominal, finishedNominal: total.nominal };
+  return { ...total, label: `${String(nominal).replace('.', ',')} (Zwischenmaß)`, nominal, ...rawLengthLimits(total.lowerDeviation), zFrom: 0, zTo: -nominal, finishedNominal: total.nominal };
+}
+
+/** Was erst in der 2. Spannung entsteht: hintere Absätze und Fase, dazu die fertige Länge */
+export function backDimensions(part: PartDefinition): PartDimension[] {
+  const front = new Set(dimensionsForSetup(part, 1, 2).map((d) => d.id));
+  return part.dimensions.filter((d) => d.id === 'length' || !front.has(d.id));
 }
 
 /** Maße, die in dieser Aufspannung geprüft werden. Mit nur einer Aufspannung ist das Teil danach fertig. */

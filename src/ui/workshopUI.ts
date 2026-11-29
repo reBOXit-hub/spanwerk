@@ -1,11 +1,13 @@
 import { PALETTE as P } from '../art/palette';
 import type { GameSpeed } from '../core/clock';
+import { formatDecimal } from '../core/decimal';
 import { formatMoney } from '../core/economy';
 import type { Game } from '../core/game';
 import { findCustomer } from '../data/customers';
 import { findPart } from '../data/parts';
 import { el } from './dom';
 import { dueText } from './orderViews';
+import { PROGRESS_CSS, progressBar, progressText } from './orderProgress';
 import { THEME_CSS } from './theme';
 import { PcBrowser, PC_CSS } from './pcBrowser';
 
@@ -75,6 +77,7 @@ export class WorkshopUI {
   private readonly day = el('span', 'ws-day');
   private readonly clock = el('span', 'ws-clock');
   private readonly money = el('span', 'ws-money');
+  private readonly reputation = el('span', 'ws-rep');
   private readonly speeds = new Map<GameSpeed, HTMLButtonElement>();
   private readonly labels = el('div', 'ws-labels');
   private readonly hint = el('div', 'ws-hint');
@@ -93,7 +96,7 @@ export class WorkshopUI {
     private readonly game: Game,
     private readonly host: WorkshopUIHost,
   ) {
-    this.style.textContent = CSS + PC_CSS + THEME_CSS;
+    this.style.textContent = CSS + PC_CSS + PROGRESS_CSS + THEME_CSS;
     document.head.appendChild(this.style);
     const bar = el('div', 'ws-bar');
     const speeds = el('div', 'ws-speeds');
@@ -106,7 +109,8 @@ export class WorkshopUI {
     }
     const end = this.button('Feierabend', () => this.host.endShift());
     end.title = 'Den Tag beenden';
-    bar.append(this.day, this.clock, speeds, end, this.money);
+    bar.append(this.day, this.clock, speeds, end, this.reputation, this.money);
+    this.reputation.title = 'Ruf (0 bis 10): steigt mit pünktlichen, fehlerfreien Lieferungen';
     this.toast.hidden = true;
     this.root.append(this.labels, this.quests, bar, this.hint, this.toast);
     parent.appendChild(this.root);
@@ -159,6 +163,7 @@ export class WorkshopUI {
     this.clock.textContent = clock.text;
     this.clock.classList.toggle('late', clock.minute >= 15 * 60);
     this.money.textContent = formatMoney(economy.balance);
+    this.reputation.textContent = `Ruf ${formatDecimal(this.game.orders.reputation, 2)}`;
     this.money.classList.toggle('minus', economy.balance < 0);
     for (const [speed, button] of this.speeds) button.classList.toggle('on', speed === this.game.speed);
     this.updateQuests();
@@ -168,21 +173,18 @@ export class WorkshopUI {
   private updateQuests(): void {
     const { orders, clock } = this.game;
     const active = orders.active;
-    const key = JSON.stringify([clock.day, active.map((o) => [o.id, o.status, o.parts.length, o.begun, o.supply !== null])]);
+    const key = JSON.stringify([clock.day, active.map((o) => [o.id, o.status, o.begun, o.supply !== null, this.game.progress(o)])]);
     if (key === this.questKey) return;
     this.questKey = key;
     const nodes: Node[] = active.length > 0 ? [el('div', 'ws-quests-title', 'Aufträge')] : [];
     for (const o of active.slice(0, 7)) {
       const part = findPart(o.partId);
-      const late = clock.day > o.dueDay && o.status !== 'fertig';
+      const late = clock.day > o.dueDay;
       const card = el('div', `ws-quest ${o.status}${late ? ' late' : ''}`);
       const head = el('div', 'ws-quest-head');
       head.append(el('span', undefined, `${o.number} · ${findCustomer(o.customerId)?.name ?? ''}`), el('span', undefined, `${o.parts.length}/${o.quantity}`));
-      const bar = el('div', 'ws-progress');
-      const fill = el('div');
-      fill.style.width = `${Math.round((o.parts.length / o.quantity) * 100)}%`;
-      bar.append(fill);
-      card.append(head, el('b', undefined, `${o.quantity} × ${part?.name ?? '?'}`), bar, el('div', 'state', orders.statusText(o)), el('div', 'due', dueText(o, clock.day)));
+      const progress = this.game.progress(o);
+      card.append(head, el('b', undefined, `${o.quantity} × ${part?.name ?? '?'}`), progressBar(progress), el('div', 'op-text', progressText(progress)), el('div', 'state', orders.statusText(o)), el('div', 'due', dueText(o, clock.day)));
       nodes.push(card);
     }
     this.quests.replaceChildren(...nodes);
@@ -283,7 +285,7 @@ export class WorkshopUI {
     };
     this.openWindow(
       `Feierabend · Tag ${clock.day}`,
-      [row('Einnahmen', formatMoney(income)), row('Ausgaben', formatMoney(expenses)), row('Kontostand', formatMoney(economy.balance))],
+      [row('Einnahmen', formatMoney(income)), row('Ausgaben', formatMoney(expenses)), row('Kontostand', formatMoney(economy.balance)), row('Ruf', formatDecimal(this.game.orders.reputation, 2))],
       'Nächster Tag',
       onNext,
     );

@@ -1,5 +1,6 @@
 import { formatDecimal } from '../core/decimal';
 import { BAUER_DL180, JAW_DEPTH, type MachineData } from '../data/machines';
+import { edgeCorners } from './edges';
 import { TOOL_CATALOG, type ToolCatalog } from '../data/tools';
 
 /**
@@ -12,8 +13,7 @@ import { TOOL_CATALOG, type ToolCatalog } from '../data/tools';
  */
 
 export type WorkOffset = 'G54' | 'G55' | 'G56' | 'G57';
-/** halbteil = Teil aus der 1. Spannung, umgedreht für die zweite */
-export type BlankForm = 'zylinder' | 'rohr' | 'halbteil';
+export type BlankForm = 'zylinder' | 'rohr';
 
 /** Programmkopf: immer der erste Schritt eines Programms. */
 export interface ProgramHeader {
@@ -286,6 +286,13 @@ function validateAbspanen(s: AbspanenStep, index: number, h: ProgramHeader, tool
   if (s.edge !== 1) add('fehler', 'D', `${nr}: Das Werkzeug hat nur die Schneide D1.`);
 
   validateEdgeTreatments(s.edges, 3, index, issues);
+  const corners = new Set(edgeCorners(s).map((c) => c.index));
+  s.edges.forEach((edge, i) => {
+    if (corners.has(i) || edge.mode === 'none' || !(edge.value > 0)) return;
+    const why = s.X1 <= 0 ? 'Die Fläche geht bis zur Drehmitte.' : 'X0 und X1 sind gleich.';
+    const instead = s.X1 <= 0 ? 'Außen am Teil ist es Ecke 3 (X0/Z1).' : 'Nimm Ecke 1 (X1/Z0).';
+    add('warnung', `edge${i + 1}`, `${nr}: Ecke ${i + 1} gibt es hier nicht. ${why} ${instead}`);
+  });
   if (s.F <= 0) add('fehler', 'F', `${nr}: Der Vorschub F muss größer als 0 sein.`);
   else if (tool && (s.F < tool.feedRange[0] || s.F > tool.feedRange[1])) {
     add(

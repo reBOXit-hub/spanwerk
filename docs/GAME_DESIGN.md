@@ -117,12 +117,19 @@ Aufträge sind die Haupteinnahmequelle; ob sich einer lohnt, entscheidest du anh
 
 - **Annehmen:** Der Auftrag landet im ERP und als Quest am Rand der Werkstatt. Im ERP weist man Material zu (nur der bestellte Werkstoff, beliebige Längen) und gibt ihn an die Maschine; das Programm legt man dort über „Neu“ selbst an. Heinz sagt, wenn ein Werkzeug fehlt, und verweist auf den Händler.
 - **An der Maschine:** Der Auftrag verbraucht sein zugewiesenes Material. Geht man weg und kommt wieder, kann man ihn fortsetzen oder abbrechen. Mit dem letzten verwendeten Teil ist er fertig: Das Spiel meldet Termin und Stückzahl, der Materialrest kommt ins Lager, die Maschine ist frei.
+- **Fortschritt:** Die Quest in der Werkstatt hat eine Leiste mit einem Abschnitt je Zustand. Auf dem Bildschirm der Maschine stehen dieselben Zustände mit Zahlen: komplett fertig, am Messplatz, 1. Spannung, in der Maschine, noch offen, dazu Ausschuss.
 - **Ablehnen:** keine Strafe. Wer einen Kunden oft ablehnt, bekommt von ihm seltener Anfragen.
 - **Nachverhandeln** (ab Ruf 2): Preis oder Termin ändern; der Erfolg hängt von Ruf und Kundenbeziehung ab.
 - **Angebot schreiben** (ab Kapitel 3): Bei Anfragen kalkulierst du den Preis selbst und trittst gegen andere Betriebe an.
 - **Zu spät oder fehlerhaft geliefert:** Vertragsstrafe, Reklamation, Ruf sinkt deutlich.
 
 Anfragen kommen jeden Morgen um 6 Uhr und gelten bis zum Ende des nächsten Tages; über der Büroecke wippt dann ein Briefumschlag. Die Auftragsquellen wachsen mit: E-Mail am Büro-PC, Telefon für Eilaufträge, Messe-Events für neue Kunden und Rahmenverträge mit wiederkehrenden Lieferungen.
+
+### Versand und Abnahme
+
+- Verschickt wird am Versandtisch, sobald das letzte Teil eines Auftrags fertig ist. Das Versenden kostet keine Zeit; es zählt der Tag, an dem man verschickt.
+- Der Kunde prüft jedes Teil und bezahlt sofort, aber nur die guten. Eilzuschlag und Vertragsstrafe (−20 %) rechnen mit dem Wert der guten Teile.
+- Schlechte Teile stehen mit Ist und Soll auf der Abnahme, und Heinz erklärt die Ursache. Am nächsten Morgen kommt eine Reklamation per E-Mail; in etwa 60 % der Fälle bestellt der Kunde die schlechten Teile zum gleichen Stückpreis nach. Eine Nachlieferung darf man absagen, ohne dass es als Ablehnung zählt.
 
 ### Kunden (alle Namen fiktiv)
 
@@ -335,7 +342,7 @@ Der erste Schritt ist immer der Programmkopf:
 | --- | --- |
 | Maßeinheit | mm |
 | Nullpunktverschiebung | z. B. G54 |
-| Rohteil | Zylinder, Rohr, Halbteil (umgedrehtes Teil aus der 1. Spannung) oder Mehrkant |
+| Rohteil | Zylinder oder Rohr, später Mehrkant (auch für die 2. Spannung; das Halbteil wählt man erst beim Spannen) |
 | XA, XI | Außen- und Innendurchmesser des Rohteils |
 | ZA, ZI | Aufmaß an der Planseite und Rohteilende |
 | ZB | Bearbeitungsgrenze vor dem Futter |
@@ -364,6 +371,8 @@ Das Programmende kann „Wiederholen“ auslösen; damit läuft im Stangenbetrie
 Die noch nicht freigeschalteten Haupt- und Untergruppen sind deaktiviert dargestellt. Eine Bearbeitung, die hinter die im Programmkopf gesetzte Z-Bearbeitungsgrenze ZB reicht, wird als Fehler gemeldet.
 
 Namen und Parameter orientieren sich an Lehrunterlagen zu ShopTurn ([Siemens SCE: ShopTurn-Grundlagen](https://www.automation.siemens.com/sce-static/learning-training-documents/additional/cnc/sce-700-020-cnc-shopturn-basics-r1508-de.pdf), [Siemens: Stechen und Stechdrehen](https://static.dc.siemens.com/cnc4you/tips-n-tricks/SINUMERIK-live/sinumerik-live-stechdrehen-laengsdrehen-cnc4you-de.pdf), [Nachwuchsstiftung: ShopTurn-Handbuch, Leseprobe](https://shop.nachwuchsstiftung-maschinenbau.de/media/pdf/65/17/25/978_3_942817_63_9_SIN_Operate_ShopTurn_Hand_Lese.pdf)). Ohne angetriebene Werkzeuge bohrt die Startmaschine nur in der Drehmitte; außermittige Bohrungen brauchen C-Achse und angetriebene Werkzeuge.
+
+**Fasen und Radien:** Sie gehören zum Zyklus und entstehen beim Schlichten wie beim Schruppen (dort mit Aufmaß). Sie gehen vom programmierten Durchmesser aus: beim Planen Ecke 3 an X0/Z1, beim Stechen an X1. Liegt die Fase dadurch neben dem Werkstück oder gibt es die Ecke nicht, warnt die Programmprüfung und nennt den richtigen Wert. Der Abstecher fährt ab dem Sicherheitsabstand im Vorschub an, ein paar Hundertstel Übermaß sind kein Crash.
 
 ### 10.4 Technologie und Lernmechaniken
 
@@ -418,6 +427,7 @@ Vor jedem neuen Teil richtest du die Maschine ein; ein sauber eingefahrenes und 
 1. JOG drücken: Man steht vor der Maschine (Einschalten und Referenzpunkt kommen mit dem Tutorial T1).
 2. Spannmittel wählen: harte Backen fürs Rohteil, weiche Backen für die zweite Aufspannung (müssen erst ausgedreht werden), Spannzange für kleine Durchmesser. Spanndruck einstellen: Zu niedrig, und das Teil rutscht oder fliegt heraus; zu hoch, und dünne Rohre werden unrund.
 3. Rohteil spannen: Tür auf, Futter anklicken und das Material mit einem Schieber bis zur gewünschten Ausspannlänge bewegen. Stangenmaterial liegt in der Spindel und schaut etwas heraus. Gesägte Stücke und Halbteile werden nur eingelegt, ohne Ausspannlänge: Sie liegen hinten am Anschlag im Spindelrohr an, der einmal auf die Länge aus dem Programm gestellt wird. Als Hilfe steht die Länge aus dem Programm dabei (Bearbeitungsmaß ZB plus Planaufmaß ZA). Faustregel ohne Reitstock: höchstens 3 × Durchmesser.
+   Zur Auswahl steht nur, was für den Auftrag daliegt: Stange (lang genug für mehrere Teile), gesägtes Stück, und Halbteile erst, wenn welche aus der 1. Spannung da sind. Ein gewähltes Halbteil zeigt gleich seine wirkliche Form.
 4. Werkzeuge in den Revolver setzen und in der Werkzeugliste anlegen.
 5. Werkzeuge vermessen: immer mit dem ausklappenden Messtaster; seine Flächen werden mit Achstasten oder Handrad in X und Z angefahren, die Achse hält beim Antasten von selbst. Nach einem Plattenwechsel oder Crash neu vermessen. Ungemessene Werkzeuge liegen zufällig um 0,2 bis 1,5 mm daneben.
 6. Werkstück-Nullpunkt setzen: bei der Stange mit **Auto** (Backenvorderkante plus Bearbeitungsmaß ZB). Bei der zweiten Seite oder einem gesägten Stück **manuell**: Werkzeug und Drehzahl wählen, mit dem Handrad an die Planfläche kratzen und das Aufmaß eingeben (steht noch 0,5 mm, dann 0,5). In der Serie gilt der Nullpunkt weiter, weil das nächste Teil am selben Anschlag sitzt. Einmal für ein Programm gesetzt, gilt er auch später als gesetzt (wird gespeichert). Passt die Spannung vielleicht nicht mehr (anders ausgespannt, ZB geändert), kommt nur ein Hinweis, der den Start nicht aufhält. Hat ein anderes Programm dieselbe Verschiebung überschrieben, warnt NC-Start einmal; die 2. Spannung nutzt darum als Vorschlag G55.
@@ -448,7 +458,7 @@ Zwei Welten: Die Simulation kennt nur, was die Steuerung glaubt (Werkzeuglängen
 - **Oberflächen** (Mantel- und Planflächen) erfasst der Messplatz automatisch, ohne eigene Messung; sie stehen mit Soll und Ist im Protokoll. Ob ein Teil gut ist, hängt nur an Maßen und Oberflächen, nicht daran, wie es entstanden ist.
 - **Absätze und Einstiche:** Ein Klick auf eine Schulter misst die Absatzlänge, ein Klick in den Einstich Breite oder Grund-Ø. Seite 2 wird in der Lage der Zeichnung gemessen.
 - **Eine oder zwei Spannungen:** Programme wissen davon nichts. Nach dem Messen schlägt Heinz anhand der Form vor (Butzen, Längenaufmaß, fehlende Merkmale hinten, raue Rückseite), ob das Teil fertig ist oder noch eine Spannung braucht. Entschieden wird frei: „Teil verwenden – 1. Spannung fertig“ legt es für die zweite bereit, „Teil verwenden – komplett fertig“ zählt es zum Auftrag (dann gilt die ganze Zeichnung). Das Programm für die 2. Spannung wählt man selbst.
-- **Aufmaß für die 2. Spannung:** Nach der ersten ist das Teil um das Aufmaß länger. Das Protokoll weist es eigens aus (Zwischenmaß, Fertigmaß, gemessenes Aufmaß); der gemessene Wert erscheint beim Ankratzen. Die Simulation rechnet mit dem wirklichen Halbteil, sonst mit dem idealen laut Zeichnung.
+- **Aufmaß für die 2. Spannung:** Nach der ersten ist das Teil um das Aufmaß länger. Das Protokoll weist es eigens aus (Zwischenmaß, Fertigmaß, gemessenes Aufmaß); der gemessene Wert erscheint beim Ankratzen. Zu kurz ist ein Teil hier erst, wenn es auch als fertiges Teil zu kurz wäre; wenig oder kein Aufmaß ist nur ein gelber Hinweis. Die Steuerung kennt das Halbteil nicht: Im Programmkopf steht auch für Seite 2 ein Zylinder oder Rohr, damit rechnen Simulation und Sollwerte. An der Maschine zählt das wirkliche Teil; der Nullpunkt entscheidet, wie viel abgeplant wird.
 - **Prüfprotokoll:** Ist-Werte je gemessenem Merkmal mit Ampel. Man darf auch ungemessen bestätigen; schlechte Teile, die so durchrutschen, führen später zu Qualitätsmeldungen.
 - **Übermaß** lässt sich nacharbeiten (Schlichtschnitt wiederholen), **Untermaß** ist Ausschuss.
 - **Serie:** Prüfplan (jedes n-te Teil), später eine Regelkarte, die den Maßverlauf durch Werkzeugverschleiß zeigt.
@@ -567,6 +577,8 @@ Ab Kapitel 1 rechnet ein Kalkulations-Assistent im Büro vor; ab Kapitel 3 schre
 ### Ruf und Zertifikate
 
 - Ruf von 0 bis 10 steigt mit pünktlichen, fehlerfreien Lieferungen und sinkt durch Verspätung und Reklamation; zusätzlich gibt es eine Beziehung je Kunde.
+- Startwerte je Lieferung: alles gut und pünktlich +0,2, alles gut, aber zu spät −0,2, mit schlechten Teilen −0,1 und bis zu −0,4 je nach Anteil (bei Verspätung weitere −0,2). Zehn saubere Aufträge ergeben also Ruf 2.
+- Erreicht der Ruf die Schwelle eines neuen Kunden, meldet der sich an einem der nächsten Morgen als Erster. Fällt der Ruf wieder darunter, fragt er nicht mehr an.
 - Zertifikate öffnen neue Branchen: ISO 9001 (Messraum, Prüfer, Prüfprotokolle), ISO 13485 (Medizintechnik), EN 9100 (Luftfahrt). Jedes Zertifikat endet mit einem Audit-Event.
 
 ### Kapitel
@@ -835,10 +847,10 @@ Branch `m4-werkstatt`, nichts davon ist auf GitHub hochgeladen. M4 läuft in sec
 | 3 Oberfläche und Teile | Ra, Absätze und Einstiche, Teilegenerator, neue Teile mit Fasen und Merkmalen auf beiden Seiten | fertig |
 | 4 Aufträge | E-Mails, WerkPlan ERP (Material reservieren, Maschine freigeben), Quests, Fortsetzen/Abbrechen, Material an der Maschine, halbe Teile je Auftrag | fertig |
 | – Überarbeitungen | Butzen, Stangenende mit Kontur, Absägen, Werkzeug-Ausspannung, Simulation an der Maschine, Zeichnungsverzeichnis, 1. Spannung/komplett fertig, Nullpunkt je Programm, Einlegen gegen Anschlag | fertig |
-| 5 Versand, Geld, Ruf | siehe unten | **offen, als Nächstes** |
-| 6 Maschinenpflege | siehe unten | offen |
+| 5 Versand, Geld, Ruf | Versenden, Abnahme und Abrechnung, Ruf, Reklamation und Nachlieferung, neue Kunden ab Ruf 1 | fertig |
+| 6 Maschinenpflege | siehe unten | **offen, als Nächstes** |
 
-**Schritt 5 – Versand:** Fertige Aufträge am Versandtisch verschicken (`shippingView` in `WorkshopScene.ts` ist noch ein Platzhalter). Abgerechnet wird sofort: gute Teile bezahlt, schlechte nicht, dazu Rufverlust; bei Verspätung −20 %; Eilzuschlag bei früher Lieferung. Alles gut und pünktlich gibt Geld und Ruf. Bei schlechten Teilen kommt am nächsten Morgen eventuell eine Nachlieferungs-Mail. Vorbereitet sind `Order.parts[].ok/bad`, `rush`, `dueDay`, `finishedDay` und `OrderBook.reputation`. Es fehlen ein Status für gelieferte Aufträge und die Wirkung des Rufs auf neue Kunden (Anfragen ab Ruf 1 gibt es schon).
+**Schritt 5 – Versand (fertig):** Am Versandtisch verschickt man fertige Aufträge; ein Paket wippt darüber, solange einer wartet. Das ERP hat dafür die Liste „Lieferungen“, der Ruf steht oben neben dem Geld. Regeln in Abschnitt 5 „Versand und Abnahme“ und 14 „Ruf“. Werte in `src/data/shipping.ts`, Logik in `src/core/shipping.ts`, `Game.shipOrder` und `OrderBook.sendComplaints`, Anzeige in `src/ui/shippingViews.ts`. Bewusst noch nicht dabei: Beziehung je Kunde, Teillieferung, Stornieren angenommener Aufträge.
 
 **Schritt 6 – Maschinenpflege:** KSS (reicht etwa 25 Maschinenstunden) und Wartung (etwa 80) als Balken über der Maschine. Wenig KSS: mehr Verschleiß, rauere Flächen. Unter 30 % Wartung: Ausfälle. Crashs senken die Wartung. Beides gegen Geld auffüllen (KSS an der Werkbank). Dazu Heinz-Tipps, etwa bei fehlendem Werkzeug.
 

@@ -1,5 +1,5 @@
 import { TOOL_CATALOG, type ToolCatalog } from '../data/tools';
-import type { AbspanenStep, Program, ProgramHeader, SpeedMode, StechenStep } from './program';
+import type { AbspanenStep, EdgeTreatment, Program, ProgramHeader, SpeedMode, StechenStep } from './program';
 import { activeTreatment, cornerContour, edgeCorners } from './edges';
 
 /**
@@ -130,6 +130,13 @@ export function splitCuts(depth: number, maxStep: number): number[] {
   return Array.from({ length: count }, (_, i) => step * (i + 1));
 }
 
+/** So weit bleibt ein Schruppschnitt vor einer Fase/einem Radius in der Innenecke stehen (depth = Abstand zum Grund). */
+function cornerClearance(edge: EdgeTreatment | null, depth: number): number {
+  if (!edge || depth >= edge.value) return 0;
+  const rest = edge.value - Math.max(0, depth);
+  return edge.mode === 'chamfer' ? rest : edge.value - Math.sqrt(Math.max(0, edge.value ** 2 - rest ** 2));
+}
+
 function abspanenLaengs(b: PathBuilder, h: ProgramHeader, s: AbspanenStep): void {
   const rho = b.noseRadius;
   const R0 = s.X0 / 2;
@@ -142,17 +149,21 @@ function abspanenLaengs(b: PathBuilder, h: ProgramHeader, s: AbspanenStep): void
 
   b.approach(zStart, rAbove);
   if (roughing) {
+    const inner = activeTreatment(s.edges, 1);
     for (const depth of splitCuts(R0 - R1, s.infeed)) {
       const rc = R0 - depth + rho;
+      const zStop = zEnd + cornerClearance(inner, R0 - depth - R1);
       b.rapid(zStart, rc);
-      b.cut(zEnd, rc);
+      b.cut(zStop, rc);
       // unter 45° abheben, weg von der Schulter
-      b.cut(zEnd + h.SC, rc + h.SC);
+      b.cut(zStop + h.SC, rc + h.SC);
       b.rapid(zStart, rc + h.SC);
     }
     b.rapid(zStart, rAbove);
-  } else {
-    // Schlichten: Kontur mit optionaler Fase/Rundung an der Schulter
+  }
+  // Schlichten, oder nach dem Schruppen die Fasen und Radien mit Aufmaß nachfahren
+  if (!roughing || [0, 1, 2].some((i) => activeTreatment(s.edges, i))) {
+    // Kontur mit optionaler Fase/Rundung an der Schulter
     const rc = R1 + rho;
     b.rapid(zStart, rc);
     const shoulder = s.edges[1]!;
@@ -187,7 +198,7 @@ function abspanenLaengs(b: PathBuilder, h: ProgramHeader, s: AbspanenStep): void
     b.cut(zEnd + h.SC, R0 + rho + h.SC);
   }
 
-  if (!roughing) applyFrontEdge(b, h, s, R1 + rho);
+  applyFrontEdge(b, h, s, R1 + rho);
 }
 
 function abspanenPlan(b: PathBuilder, h: ProgramHeader, s: AbspanenStep): void {
@@ -202,18 +213,20 @@ function abspanenPlan(b: PathBuilder, h: ProgramHeader, s: AbspanenStep): void {
 
   b.approach(zAbove, rStart);
   if (roughing) {
+    const inner = R1 > 0 ? activeTreatment(s.edges, 1) : null;
     for (const depth of splitCuts(s.Z0 - Z1, s.infeed)) {
       const zc = s.Z0 - depth + rho;
+      const rStop = rEnd + cornerClearance(inner, s.Z0 - depth - Z1);
       b.rapid(zc, rStart);
-      b.cut(zc, rEnd);
+      b.cut(zc, rStop);
       // unter 45° abheben, weg von der Planfläche
-      b.cut(zc + h.SC, rEnd + h.SC);
+      b.cut(zc + h.SC, rStop + h.SC);
       b.rapid(zc + h.SC, rStart);
     }
     b.rapid(zAbove, rStart);
-  } else {
-    planFinish(b, h, s, R0, R1, Z1);
   }
+  // Schlichten, oder nach dem Schruppen die Fasen und Radien mit Aufmaß nachfahren
+  if (!roughing || edgeCorners(s).some((c) => activeTreatment(s.edges, c.index))) planFinish(b, h, s, R0, R1, Z1);
 }
 
 /**
@@ -222,7 +235,7 @@ function abspanenPlan(b: PathBuilder, h: ProgramHeader, s: AbspanenStep): void {
  */
 function planFinish(b: PathBuilder, h: ProgramHeader, s: AbspanenStep, R0: number, R1: number, Z1: number): void {
   const rho = b.noseRadius;
-  const corners = edgeCorners({ ...s, Z1 }, 0);
+  const corners = edgeCorners({ ...s, X1: 2 * R1, Z1 }, 0);
   const at = (index: number) => {
     const corner = corners.find((c) => c.index === index);
     const treatment = corner ? activeTreatment(s.edges, index) : null;
@@ -393,7 +406,9 @@ function stechen(b: PathBuilder, h: ProgramHeader, s: StechenStep, cuttingWidth:
     if (!edge) return;
     const { start, end, center } = cornerContour(edge.corner, edge.treatment.value);
     const side = edge.corner.side;
-    const points = [start, ...cornerPoints(start, end, edge.treatment.mode, edge.treatment.value, center)].map((p) => toCenter(p, side));
+    // im Vorschub von außen anfahren: Das Teil ist oft ein paar Hundertstel dicker als X1
+    const lead = { z: start.z + (edge.treatment.mode === 'chamfer' ? side * h.SC : 0), r: start.r + h.SC };
+    const points = [lead, start, ...cornerPoints(start, end, edge.treatment.mode, edge.treatment.value, center)].map((p) => toCenter(p, side));
     const first = points[0]!;
     b.rapid(b.pos.z, Math.max(b.pos.r, rOuter + h.SC));
     b.approach(first.z, rOuter + h.SC);
@@ -408,7 +423,6 @@ function stechen(b: PathBuilder, h: ProgramHeader, s: StechenStep, cuttingWidth:
     cutOuter(0);
     const zCut = s.Z0 - half;
     b.approach(zCut, rOuter + h.SC);
-    b.rapid(zCut, rOuter);
     b.cut(zCut, rEnd);
     b.rapid(zCut, rOuter + h.SC);
     return;
@@ -422,7 +436,6 @@ function stechen(b: PathBuilder, h: ProgramHeader, s: StechenStep, cuttingWidth:
   const centers = [s.Z0 - half, ...splitCuts(usableWidth, cuttingWidth).map((distance) => s.Z0 - half - distance)];
   for (const z of [...new Set(centers)]) {
     b.approach(z, rOuter + h.SC);
-    b.rapid(z, rOuter);
     b.cut(z, rEnd + leave);
     b.rapid(z, rOuter + h.SC);
   }

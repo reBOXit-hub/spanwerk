@@ -54,6 +54,14 @@ export function fitTolerance(fit: Fit, diameter: number): number {
 }
 
 /** Allgemeintoleranz ISO 2768-m für Längen und Durchmesser (±) */
+/**
+ * Grenzen des Zwischenmaßes: Zu kurz ist ein Teil nach der 1. Spannung erst, wenn es auch als
+ * fertiges Teil zu kurz wäre. Wenig Aufmaß ist nur ein Hinweis.
+ */
+export function rawLengthLimits(finishedLower: number): { lowerDeviation: number; upperDeviation: number } {
+  return { lowerDeviation: Math.round((finishedLower - SETUP2_ALLOWANCE) * 1000) / 1000, upperDeviation: 2.5 };
+}
+
 export function generalTolerance(nominal: number): number {
   if (nominal <= 6) return 0.1;
   if (nominal <= 30) return 0.2;
@@ -221,7 +229,7 @@ export function buildPart(spec: PartSpec): PartDefinition {
     setup2StockOutline: stockOutline,
     setup1Dimensions: [
       ...frontDims(),
-      { id: 'length', label: `${fmt(raw)} (Zwischenmaß)`, kind: 'length', nominal: raw, lowerDeviation: -0.4, upperDeviation: 2.5, zFrom: 0, zTo: -raw, finishedNominal: L, recommendedInstrument: 'Messschieber' },
+      { id: 'length', label: `${fmt(raw)} (Zwischenmaß)`, kind: 'length', nominal: raw, ...rawLengthLimits(-generalTolerance(L)), zFrom: 0, zTo: -raw, finishedNominal: L, recommendedInstrument: 'Messschieber' },
     ],
     setup1Surfaces: [front, ...shells.slice(0, collar + 1)],
   };

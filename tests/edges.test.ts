@@ -122,6 +122,64 @@ describe('Fasen in der Simulation', () => {
   });
 });
 
+describe('Fasen beim Planen und Abstechen', () => {
+  const none: EdgeTreatment = { mode: 'none', value: 0 };
+  const plan = (overrides: Partial<AbspanenStep>): AbspanenStep => ({
+    kind: 'abspanen', tool: 'SCHRUPPER_80', edge: 1, F: 0.2, speedMode: 'V', speed: 200, machining: 'schruppen', direction: 'plan',
+    X0: 20, Z0: 1, X1: -1.6, Z1: 0, infeed: 1, UX: 0, UZ: 0, edges: [none, none, chamfer()], ...overrides,
+  });
+  const bar = (diameter: number) => StockProfile.fromOutline([{ z: 1, diameter }, { z: -50, diameter }]);
+  const simulate = (step: AbspanenStep | StechenStep, diameter: number) =>
+    simulateProgram({ name: 'TEST', header: { ...createDefaultHeader(), XA: 25, ZA: 1, ZI: -50, ZB: -45 }, steps: [step] }, { ...MAT, initialStock: bar(diameter) });
+
+  it('Planen: Schruppen und Schlichten machen die Fase an Ecke 3', () => {
+    for (const machining of ['schruppen', 'schlichten'] as const) {
+      const { stock, crash } = simulate(plan({ machining }), 20);
+      expect(crash, machining).toBeNull();
+      expect(stock.diameterAt(-0.5), machining).toBeCloseTo(19, 1);
+      expect(stock.diameterAt(-1.5), machining).toBeCloseTo(20, 1);
+      expect(stock.faceFront()).toBeCloseTo(0, 1);
+    }
+  });
+
+  it('Planen: Schruppen lässt an Fase und Fläche das Aufmaß stehen', () => {
+    const { stock } = simulate(plan({ UZ: 0.2 }), 20);
+    expect(stock.faceFront()).toBeCloseTo(0.2, 1);
+    expect(stock.diameterAt(-0.3)).toBeCloseTo(19, 1);
+  });
+
+  it('Längs schruppen: Fase vorne und Innenecke bleiben stehen', () => {
+    const laengs = { direction: 'laengs' as const, X0: 20, X1: 10, Z0: 1, Z1: -10 };
+    const { stock, crash } = simulate(plan({ ...laengs, edges: [none, chamfer(2), none] }), 20);
+    expect(crash).toBeNull();
+    expect(stock.diameterAt(-5)).toBeCloseTo(10, 1);
+    expect(stock.diameterAt(-9)!).toBeGreaterThan(11.5);
+    const front = simulate(plan({ ...laengs, edges: [chamfer(), none, none] }), 20).stock;
+    expect(front.diameterAt(0.5)).toBeCloseTo(9, 1);
+  });
+
+  it('Abstechen: ein paar Hundertstel Übermaß sind kein Crash mehr', () => {
+    const step = stechen({ operation: 'abstechen', X2: 0, Z0: -20, edges: [chamfer(), chamfer(), none, none] });
+    for (const diameter of [20, 20.05, 20.2]) {
+      const { stock, crash } = simulate(step, diameter);
+      expect(crash, String(diameter)).toBeNull();
+      expect(stock.diameterAt(-19.5)).toBeCloseTo(19, 1);
+      expect(stock.diameterAt(-23.5)).toBeCloseTo(19, 1);
+    }
+    expect(simulate(step, 25).crash?.kind).toBe('eilgang');
+  });
+
+  it('warnt, wenn die Fase in der Luft liegt oder es die Ecke nicht gibt', () => {
+    const texts = (step: AbspanenStep | StechenStep) => simulate(step, 20).issues.filter((i) => i.severity === 'warnung').map((i) => i.message).join(' ');
+    expect(texts(plan({}))).not.toContain('Ecke');
+    expect(texts(plan({ X0: 23 }))).toContain('Setz X0 auf 20');
+    expect(texts(plan({ edges: [chamfer(), none, none] }))).toContain('Ecke 1 gibt es hier nicht');
+    const part = (X1: number) => stechen({ operation: 'abstechen', X1, X2: 0, Z0: -20, edges: [chamfer(), none, none, none] });
+    expect(texts(part(20))).not.toContain('Luft');
+    expect(texts(part(25))).toContain('Setz X1 auf 20');
+  });
+});
+
 describe('Schneidenradiuskorrektur', () => {
   it('versetzt eine Planfläche um rε und läuft an der Außenecke im Bogen herum', () => {
     const path = offsetContour([{ z: 0, r: 20 }, { z: 0, r: 5 }, { z: 10, r: 5 }], 0.5, 1);

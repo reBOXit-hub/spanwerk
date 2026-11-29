@@ -16,7 +16,7 @@ import { EXAMPLE_MATERIAL_ID } from '../data/examplePrograms';
 import { findPart, type PartDefinition } from '../data/parts';
 import { measurePart } from '../cnc/measurement';
 import { measureSurfaces, surfacesForSetup } from '../cnc/surface';
-import { dimensionsForSetup, partedPart, turnAround } from '../cnc/workpiece';
+import { backDimensions, dimensionsForSetup, partedPart, turnAround } from '../cnc/workpiece';
 import { BAUER_DL180, JAW_DEPTH } from '../data/machines';
 import { findMaterial } from '../data/materials';
 import { ABSPANEN_HELP, HEADER_HELP } from '../data/texts';
@@ -39,13 +39,13 @@ import { OffsetWindow, ToolPicker, type WindowHost } from './toolWindows';
 import type { MachineMode, MachineSession } from '../cnc/machineSession';
 import { formatMoney } from '../core/economy';
 import type { Game } from '../core/game';
-import { SETUP2_ALLOWANCE } from '../cnc/partBuilder';
 import { partLength, partMaxDiameter, usualDiameter, type Order } from '../core/orders';
 import { suggestNext, summarizeLot } from '../cnc/inspection';
 import type { StockProfile } from '../cnc/stock';
 import { plateType } from '../core/toolStore';
 import type { MachineRenderer } from '../scenes/machineRenderer';
 import { MACHINE_CSS } from './machineStyles';
+import { PROGRESS_CSS } from './orderProgress';
 import { MachineUI } from './machineUI';
 import type { SpeedMode } from '../cnc/program';
 
@@ -61,8 +61,6 @@ export interface PreviewRequest {
   program: Program;
   materialId: string;
   partId: string;
-  /** Halbteil aus der 1. Spannung statt des Rohteils im Kopf */
-  initialStock: StockProfile | undefined;
   tutorial: boolean;
   /** hervorgehobener Schritt (Index) oder Programmkopf */
   focusStep: FocusTarget;
@@ -79,7 +77,7 @@ export type SimCommand = 'toggle' | 'slower' | 'faster' | 'finish' | 'restart' |
 export interface TestbenchEvents {
   /** Vorschau zeichnen; liefert das Simulationsergebnis für Meldungen zurück */
   preview(request: PreviewRequest): SimulationResult;
-  startSimulation(program: Program, materialId: string, partId: string, initialStock: StockProfile | undefined): void;
+  startSimulation(program: Program, materialId: string, partId: string): void;
   simCommand(command: SimCommand): void;
   leaveSimulation(): void;
   /** Maschinenansicht betreten (true) oder verlassen (false) */
@@ -158,7 +156,6 @@ const HEADER_FIELDS: readonly FieldSpec[] = [
     options: [
       { value: 'zylinder', label: 'Zylinder' },
       { value: 'rohr', label: 'Rohr' },
-      { value: 'halbteil', label: 'Halbteil' },
     ],
   },
   { key: 'XA', label: 'XA', title: 'Außen-Ø', kind: 'number', unit: 'mm Ø' },
@@ -354,7 +351,7 @@ export class TestbenchUI {
     this.folders = initial.folders;
 
     this.style = el('style');
-    this.style.textContent = TESTBENCH_CSS + MACHINE_CSS + THEME_CSS;
+    this.style.textContent = TESTBENCH_CSS + MACHINE_CSS + PROGRESS_CSS + THEME_CSS;
     document.head.appendChild(this.style);
 
     this.root = el('div', 'dt-root');
@@ -399,6 +396,10 @@ export class TestbenchUI {
         this.startSimulation();
       },
       refresh: () => this.renderStatus(),
+      order: () => {
+        const order = this.game.attachedOrder;
+        return order ? { title: `${order.number} ${findPart(order.partId)?.name ?? ''}`, progress: this.game.progress(order) } : null;
+      },
     });
 
     window.addEventListener('keydown', this.onKeyDown);
@@ -590,14 +591,15 @@ export class TestbenchUI {
     if (!this.lastPreview?.valid) {
       measurements.append(el('div', 'dt-issue fehler', 'Programm zuerst fehlerfrei simulieren.'));
     } else {
-      // In der 2. Spannung liegt das Teil umgedreht in der Maschine; verglichen wird in der Lage der Zeichnung
       const raw = partedPart(this.lastPreview.stock)?.stock ?? this.lastPreview.stock;
-      const second = this.program.header.blank === 'halbteil';
+      const second = this.looksLikeSecondSide(part, raw);
+      // Seite 2 liegt umgedreht in der Maschine; verglichen wird in der Lage der Zeichnung
       const stock = second ? turnAround(raw) : raw;
       const setups = second || suggestNext(part, stock).finished ? 1 : 2;
-      const shown = { ...part, dimensions: dimensionsForSetup(part, 1, setups) };
+      const shown = { ...part, dimensions: second ? backDimensions(part) : dimensionsForSetup(part, 1, setups) };
+      if (second) measurements.append(el('div', 'dt-title', 'Rückseite (2. Spannung)'));
       const results = measurePart(shown, stock);
-      for (const s of measureSurfaces(surfacesForSetup(part, 1, setups), stock)) {
+      for (const s of measureSurfaces(second ? (part.surfaces ?? []).filter((x) => x.kind === 'stirn-hinten') : surfacesForSetup(part, 1, setups), stock)) {
         const row = el('div', 'dt-measurement-row');
         row.append(el('span', undefined, s.surface.label), el('span', undefined, `Ra ${s.ra === null ? '—' : num(s.ra, 1)} · höchstens ${num(s.surface.ra, 1)} µm`), el('b', s.ok ? 'dt-measure-passend' : 'dt-measure-uebermass', s.ok ? 'OK' : s.nub ? 'Butzen' : 'zu rau'));
         surfaceRows.push(row);
@@ -672,7 +674,7 @@ export class TestbenchUI {
     this.status.replaceChildren(
       el('b', undefined, 'DIALOG-T'),
       document.createTextNode(
-        `  │  ${area}  │  ${this.program.name}  │  ${part?.name ?? 'Freies Programm'}${this.program.header.blank === 'halbteil' ? ' · Halbteil' : ''}  │  ${material?.name ?? '?'}${this.game.attachedOrder && this.mode === 'machine' ? `  │  ${this.game.attachedOrder.number}: ${this.game.attachedOrder.parts.length}/${this.game.attachedOrder.quantity}` : ''}`,
+        `  │  ${area}  │  ${this.program.name}  │  ${part?.name ?? 'Freies Programm'}  │  ${material?.name ?? '?'}${this.game.attachedOrder && this.mode === 'machine' ? `  │  ${this.game.attachedOrder.number}: ${this.game.attachedOrder.parts.length}/${this.game.attachedOrder.quantity}` : ''}`,
       ),
     );
     const leave = el('button', 'dt-leave', '◂ Werkstatt');
@@ -945,7 +947,6 @@ export class TestbenchUI {
       program: this.program,
       materialId: this.materialId,
       partId: this.partId,
-      initialStock: this.initialStock(this.program),
       tutorial: this.tutorial,
       focusStep: this.focusTargetOfSelection(),
       focusField: null,
@@ -976,7 +977,7 @@ export class TestbenchUI {
     };
 
     const h = this.program.header;
-    const blankText = h.blank === 'halbteil' ? `Halbteil Ø${num(h.XA)}` : h.blank === 'rohr' ? `Rohr Ø${num(h.XA)}/Ø${num(h.XI)}` : `Zylinder Ø${num(h.XA)}`;
+    const blankText = h.blank === 'rohr' ? `Rohr Ø${num(h.XA)}/Ø${num(h.XI)}` : `Zylinder Ø${num(h.XA)}`;
     addRow(-1, 'P', 'Programmkopf', `${h.workOffset} · ${blankText} · ZA ${num(h.ZA)} · ZI ${num(h.ZI)} · ZB ${num(h.ZB)}`,
       result.issues.filter((i) => i.step === 'kopf'));
     this.program.steps.forEach((step, i) => {
@@ -1249,7 +1250,7 @@ export class TestbenchUI {
         activeId: () => this.activeProgramId,
         drawings: this.game.drawings,
         directory: () => this.game.drawings.directory(this.game.orders.orders),
-        blankFor: (partId) => this.blankFor(partId, 1),
+        blankFor: (partId) => this.blankFor(partId),
         close: () => this.closeProgramManager(),
         open: (file) => this.activateManagedProgram(file),
         changed: (library) => {
@@ -1271,33 +1272,23 @@ export class TestbenchUI {
   }
 
   /** Startwerte für den Programmkopf: Rohteil aus dem zugewiesenen Material, sonst das übliche */
-  private blankFor(partId: string, side: 1 | 2): Partial<ProgramHeader> {
+  private blankFor(partId: string): Partial<ProgramHeader> {
     const part = findPart(partId);
     if (!part) return {};
     const order = this.game.orders.active.find((o) => o.partId === partId && o.supply);
-    if (side === 2) {
-      // umgedreht gespannt: am vorderen Absatz von Seite 1, Null an der fertigen Planfläche
-      const first = part.dimensions.find((d) => d.id === 'l1');
-      const grip = Math.min(JAW_DEPTH, first && (first.zFrom ?? 0) > -0.01 ? first.nominal : JAW_DEPTH);
-      const length = partLength(part);
-      const XA2 = partMaxDiameter(part);
-      return { workOffset: 'G55', XA: XA2, ZA: SETUP2_ALLOWANCE, ZB: -(length - grip), ZI: -length, XRA: XA2 + 6, XT: Math.max(100, XA2 + 60) };
-    }
     const XA = order?.supply?.diameter ?? Math.max(usualDiameter(part), Math.ceil(partMaxDiameter(part)));
     const ZB = -(Math.ceil(partLength(part)) + 8);
     return { workOffset: 'G54', XA, ZA: 1, ZB, ZI: ZB - (XA > BAUER_DL180.spindleBore ? JAW_DEPTH : 20), XRA: XA + 6, XT: Math.max(100, XA + 60) };
   }
 
-  /** Rohteil eines Programms: das Halbteil aus der 1. Spannung oder (undefined) wie im Kopf */
-  private initialStock(program: Program): StockProfile | undefined {
-    const part = findPart(this.partId);
-    return program.header.blank === 'halbteil' && part ? this.session.halfBlank(part) : undefined;
-  }
-
-  /** Anderes Rohteil im Programmkopf gewählt: passende Maße vorschlagen */
-  private fillBlank(blank: string): void {
-    const values = this.blankFor(this.partId, blank === 'halbteil' ? 2 : 1);
-    for (const [key, value] of Object.entries(values)) this.draft[key] = typeof value === 'number' ? num(value) : String(value);
+  /** Bearbeitet das Programm die Rückseite? Ohne Abstich entscheidet, welche Lage besser zur Zeichnung passt. */
+  private looksLikeSecondSide(part: PartDefinition, raw: StockProfile): boolean {
+    if (this.program.steps.length === 0 || this.program.steps.some((s) => s.kind === 'stechen' && s.operation === 'abstechen')) return false;
+    const share = (dimensions: PartDefinition['dimensions'], stock: StockProfile) => {
+      if (dimensions.length === 0) return 0;
+      return measurePart({ ...part, dimensions }, stock).filter((r) => r.status === 'passend').length / dimensions.length;
+    };
+    return share(backDimensions(part), turnAround(raw)) > share(dimensionsForSetup(part, 1, 2), raw);
   }
 
   private dropManager(): void {
@@ -1464,12 +1455,10 @@ export class TestbenchUI {
         }
         select.value = this.draft[f.key] ?? '';
         select.addEventListener('change', () => {
-          const before = this.draft[f.key];
           this.draft[f.key] = select.value;
           if (f.key === 'operation') {
             this.draft.B = select.value === 'einstechen' ? '3' : '0';
           }
-          if (f.key === 'blank' && (before === 'halbteil' || select.value === 'halbteil')) this.fillBlank(select.value);
           // Auswahl kann andere Felder (de)aktivieren oder Beschriftungen ändern
           this.renderMask(f.key);
         });
@@ -1583,7 +1572,6 @@ export class TestbenchUI {
       program,
       materialId: this.materialId,
       partId: this.partId,
-      initialStock: this.initialStock(program),
       tutorial: this.tutorial,
       focusStep: this.maskTarget(),
       focusField: this.focusField,
@@ -1612,7 +1600,7 @@ export class TestbenchUI {
           : this.mask?.context === 'step' && this.mask.kind === 'stechen'
             ? ({
                 tool: 'Abstechmeißel (T). Klick oder Softkey „Werkzeug wählen“ öffnet die Liste der Werkzeuge im Revolver.',
-                X1: 'X1 ist der Außendurchmesser, an dem der Abstechmeißel beginnt.',
+                X1: 'X1 ist der Außendurchmesser (Ø), an dem der Meißel beginnt. Die Fasen gehen von hier aus, also den fertigen Ø des Teils eingeben.',
                 X2: 'X2 ist der Zieldurchmesser. Beim Abstechen bis zur Mitte ist X2 = 0.',
                 Z0: 'Z0 legt die vordere Kante des Abstichs oder Einstichs fest.',
                 B: 'B ist die Einstichbreite. Sie muss mindestens so groß wie die Schneidenbreite sein.',
@@ -1656,7 +1644,7 @@ export class TestbenchUI {
   // ------------------------------------------------------------ Simulation
 
   private startSimulation(): void {
-    this.events.startSimulation(this.program, this.materialId, this.partId, this.initialStock(this.program));
+    this.events.startSimulation(this.program, this.materialId, this.partId);
   }
 
   /** Wird von der Szene aufgerufen, wenn die Simulation beginnt. */

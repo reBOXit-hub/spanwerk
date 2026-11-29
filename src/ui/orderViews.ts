@@ -41,11 +41,12 @@ function card(game: Game, order: Order): HTMLElement {
   box.append(
     row('Kunde', `${customer?.name ?? '?'} (${customer?.branch ?? ''})`),
     row('Auftragsnummer', order.number),
+    ...(order.replaces ? [row('Nachlieferung zu', game.orders.find(order.replaces)?.number ?? '–')] : []),
     row('Artikel', part?.name ?? '?'),
     row('Zeichnungsnummer', part?.drawingNumber ?? '?'),
     row('Werkstoff', `${findMaterial(part?.material ?? '')?.name ?? '?'} (${findMaterial(part?.material ?? '')?.number ?? ''})`),
     row('Losgröße', `${order.quantity} Stk.`),
-    row('Liefertermin', dueText(order, game.clock.day)),
+    row('Liefertermin', order.status === 'geliefert' ? `Tag ${order.dueDay}, geliefert Tag ${order.delivery?.day ?? '–'}` : dueText(order, game.clock.day)),
     row('Stückpreis', formatMoney(order.price)),
     row('Auftragswert', formatMoney(order.price * order.quantity)),
     ...(order.rush ? [row('Eilzuschlag', `${Math.round(order.rush.bonus * 100)} % bei Lieferung bis Tag ${order.rush.day}`)] : []),
@@ -203,9 +204,9 @@ function detail(game: Game, order: Order, host: OrderHost): HTMLElement {
     if (busy) right.append(el('div', 'pc-dim', `Belegt durch ${busy.number}`));
   } else if (order.status === 'maschine') {
     right.append(el('div', 'pc-good', game.session.machine.shortName));
-    right.append(el('div', 'pc-dim', `Gutmenge ${order.parts.length} von ${order.quantity} · Ausschuss ${order.scrap}`));
+    right.append(el('div', 'pc-dim', `Fertigmenge ${order.parts.length} von ${order.quantity} · Ausschuss ${order.scrap}`));
   } else {
-    right.append(el('div', 'pc-good', `Fertigmeldung Tag ${order.finishedDay ?? '–'} · Gutmenge ${order.parts.length} · Ausschuss ${order.scrap} · versandbereit`));
+    right.append(el('div', 'pc-good', `Fertigmeldung Tag ${order.finishedDay ?? '–'} · Fertigmenge ${order.parts.length} · Ausschuss ${order.scrap} · versandbereit am Versandtisch`));
   }
   right.append(...feasibility(game, order, host));
   return box;

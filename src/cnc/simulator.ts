@@ -3,6 +3,7 @@ import { BAUER_DL180, JAWS, type MachineData } from '../data/machines';
 import { findMaterial, type MaterialData } from '../data/materials';
 import { TOOL_CATALOG, type ToolCatalog, type ToolData } from '../data/tools';
 import { cuttingPower, cuttingSpeed, spindleSpeed, theoreticalRoughness } from './formulas';
+import { activeTreatment, edgeCorners } from './edges';
 import { hasErrors, validateProgram, type Issue, type Program } from './program';
 import { collides, StockProfile } from './stock';
 import { overhangFactor } from './toolOverhang';
@@ -139,6 +140,33 @@ function findFirstContact(collides: (t: number) => boolean): number {
   return hi;
 }
 
+/**
+ * Außenfasen, die (teilweise) neben dem Werkstück liegen: Sie gehen vom programmierten Durchmesser
+ * aus (X0 beim Abspanen, X1 beim Stechen), nicht vom wirklichen.
+ */
+function edgesInAir(program: Program, stepIndex: number, stock: StockProfile, tools: ToolCatalog): Issue[] {
+  const step = program.steps[stepIndex];
+  if (!step) return [];
+  const issues: Issue[] = [];
+  for (const corner of edgeCorners(step, tools.get(step.tool)?.cuttingWidth ?? 0)) {
+    const edge = activeTreatment(step.edges, corner.index);
+    if (!edge || corner.kind !== 'outer') continue;
+    // die vordere Ecke beim Abspanen entsteht erst in diesem Schritt
+    if (step.kind === 'abspanen' && corner.index === 0 && step.X0 > step.X1) continue;
+    const here = stock.diameterAt(corner.z + corner.side * (edge.value + 0.3));
+    if (here === null || here > 2 * corner.r - 0.1) continue;
+    const field = step.kind === 'stechen' || corner.index === 0 ? 'X1' : 'X0';
+    const name = edge.mode === 'radius' ? 'Der Radius' : 'Die Fase';
+    issues.push({
+      severity: 'warnung',
+      step: stepIndex,
+      field,
+      message: `Schritt ${stepIndex + 1}: ${name} an Ecke ${corner.index + 1} liegt in der Luft. Sie beginnt bei ${field} = Ø${fmt(2 * corner.r)}, das Werkstück hat dort nur Ø${fmt(here)}. Setz ${field} auf ${fmt(here)}.`,
+    });
+  }
+  return issues;
+}
+
 const NO_TOOL = circleShape(0);
 
 export function simulateProgram(program: Program, options: SimulationOptions): SimulationResult {
@@ -189,6 +217,7 @@ export function simulateProgram(program: Program, options: SimulationOptions): S
   const moveTimes: number[] = [];
   let overhead = 0;
   let crash: Crash | null = null;
+  let checkedStep = -1;
   /** Schritte, in denen schon im Vorschub gefahren wurde (danach ist ein Eilgang-Crash ein Rückzug) */
   const stepHadFeed = new Set<number>();
 
@@ -222,6 +251,10 @@ export function simulateProgram(program: Program, options: SimulationOptions): S
       else overhead += toolChangeTime;
     }
 
+    if (move.stepIndex >= 0 && move.stepIndex !== checkedStep) {
+      checkedStep = move.stepIndex;
+      issues.push(...edgesInAir(program, checkedStep, stock, tools));
+    }
     const shape = shapeFor(move.toolId);
     const where = move.stepIndex >= 0 ? `in Schritt ${move.stepIndex + 1}` : 'beim Rückweg zum Werkzeugwechselpunkt';
 

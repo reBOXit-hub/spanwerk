@@ -1,5 +1,6 @@
 import { MIN_PIECE } from '../cnc/supply';
 import { SHIFT_END, SHIFT_START } from '../data/shift';
+import { MAX_REPUTATION } from '../data/shipping';
 import type { MoneyEntry } from './economy';
 import type { Game } from './game';
 import type { Delivery, StockItem } from './materialStore';
@@ -91,7 +92,7 @@ export function parseSave(text: string | null): SaveData | null {
   };
 }
 
-const STATUSES = ['anfrage', 'angenommen', 'maschine', 'fertig', 'abgelehnt', 'verfallen'];
+const STATUSES = ['anfrage', 'angenommen', 'maschine', 'fertig', 'geliefert', 'abgelehnt', 'verfallen'];
 
 function parseOrders(value: unknown): OrderBookData | null {
   if (!isRecord(value) || !Array.isArray(value.orders) || !Array.isArray(value.mails)) return null;
@@ -99,8 +100,12 @@ function parseOrders(value: unknown): OrderBookData | null {
     isRecord(v) && isNumber(v.id) && typeof v.number === 'string' && typeof v.customerId === 'string' && typeof v.partId === 'string' && isNumber(v.quantity) &&
     isNumber(v.price) && isNumber(v.dueDay) && isNumber(v.validUntil) && STATUSES.includes(v.status as string) && Array.isArray(v.parts) && Array.isArray(v.half) &&
     (v.supply === null || (isRecord(v.supply) && Array.isArray(v.supply.pieces) && isNumber(v.supply.diameter)));
+  const delivery = (v: unknown): boolean =>
+    isRecord(v) && [v.day, v.good, v.bad, v.goods, v.rush, v.penalty, v.total, v.reputation, v.reputationAfter].every(isNumber);
   const mail = (v: unknown): v is Mail => isRecord(v) && isNumber(v.id) && isNumber(v.day) && typeof v.from === 'string' && typeof v.subject === 'string' && typeof v.text === 'string';
-  return { orders: value.orders.filter(order), mails: value.mails.filter(mail), reputation: isNumber(value.reputation) ? value.reputation : 0 };
+  // ein gelieferter Auftrag braucht seine Abrechnung
+  const orders = value.orders.filter(order).filter((o) => o.status !== 'geliefert' || delivery(o.delivery));
+  return { orders, mails: value.mails.filter(mail), reputation: isNumber(value.reputation) ? Math.min(MAX_REPUTATION, Math.max(0, value.reputation)) : 0 };
 }
 
 function parseDrawings(value: unknown): DrawingData | null {

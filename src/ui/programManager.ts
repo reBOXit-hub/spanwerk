@@ -293,8 +293,7 @@ export class ProgramManager {
     row.type = 'button';
     const part = findPart(file.partId);
     const steps = file.program.steps.length;
-    const half = file.program.header.blank === 'halbteil' ? ' · Halbteil' : '';
-    row.append(el('span', 'dt-manager-info', `${part ? `${part.drawingNumber} ${part.name}` : 'frei'}${half} · ${findMaterial(file.materialId)?.name ?? '?'} · ${steps} ${steps === 1 ? 'Schritt' : 'Schritte'}`));
+    row.append(el('span', 'dt-manager-info', `${part ? `${part.drawingNumber} ${part.name}` : 'frei'} · ${findMaterial(file.materialId)?.name ?? '?'} · ${steps} ${steps === 1 ? 'Schritt' : 'Schritte'}`));
     row.classList.toggle('dt-selected', file.id === this.selectedId);
     row.classList.toggle('dt-cut', this.clipboard?.action === 'cut' && this.clipboard.file.id === file.id);
     // Das Neuzeichnen verschluckt den Doppelklick des Browsers, darum selbst erkennen

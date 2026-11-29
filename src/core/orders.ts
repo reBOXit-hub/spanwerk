@@ -1,9 +1,11 @@
 import type { MachineSupply } from '../cnc/supply';
+import type { PartIssue } from '../cnc/inspection';
 import type { SavedProfile } from '../cnc/stock';
 import { generatedPartId } from '../cnc/partGenerator';
 import type { ToolTable } from '../cnc/toolTable';
 import { CUSTOMERS, findCustomer, type CustomerData } from '../data/customers';
 import { findMaterial } from '../data/materials';
+import { REFERRAL_TEXT, REPLACEMENT_CHANCE } from '../data/shipping';
 import { findPart, type PartDefinition } from '../data/parts';
 import { DIAMETERS, MATERIAL_PRICES } from '../data/prices';
 import { roundMass } from './materialStore';
@@ -12,12 +14,32 @@ import { usualSetups } from '../cnc/workpiece';
 import { findMachine } from '../data/machines';
 
 /** Aufträge und E-Mails (Konzept Abschnitt 5). Geliefert und abgerechnet wird am Versandtisch. */
-export type OrderStatus = 'anfrage' | 'angenommen' | 'maschine' | 'fertig' | 'abgelehnt' | 'verfallen';
+export type OrderStatus = 'anfrage' | 'angenommen' | 'maschine' | 'fertig' | 'geliefert' | 'abgelehnt' | 'verfallen';
 
 export interface OrderPart {
   ok: boolean;
   /** Merkmale außerhalb der Toleranz (der Spieler sieht sie erst bei der Abnahme) */
   bad: string[];
+  /** dieselben Fehler mit Ist und Soll für die Abnahme */
+  issues?: PartIssue[];
+}
+
+/** Abnahme und Abrechnung einer Lieferung */
+export interface OrderDelivery {
+  day: number;
+  good: number;
+  bad: number;
+  late: boolean;
+  /** bezahlter Warenwert, Eilzuschlag und Vertragsstrafe (positiv) in € */
+  goods: number;
+  rush: number;
+  penalty: number;
+  total: number;
+  /** Änderung des Rufs und neuer Stand */
+  reputation: number;
+  reputationAfter: number;
+  /** Der Kunde hat sich wegen schlechter Teile schon gemeldet */
+  answered: boolean;
 }
 
 export interface HalfPart {
@@ -52,6 +74,10 @@ export interface Order {
   parts: OrderPart[];
   half: HalfPart[];
   scrap: number;
+  /** gesetzt, sobald der Auftrag verschickt ist */
+  delivery?: OrderDelivery | null;
+  /** Nachlieferung zu diesem Auftrag */
+  replaces?: number | null;
 }
 
 export interface Mail {
@@ -154,6 +180,11 @@ export class OrderBook {
     return this.orders.filter((o) => o.status === 'angenommen' || o.status === 'maschine' || o.status === 'fertig').sort((a, b) => a.dueDay - b.dueDay || a.id - b.id);
   }
 
+  /** Verschickte Aufträge, neueste zuerst */
+  get delivered(): Order[] {
+    return this.orders.filter((o) => o.status === 'geliefert').sort((a, b) => (b.delivery?.day ?? 0) - (a.delivery?.day ?? 0) || b.id - a.id);
+  }
+
   get onMachine(): Order | null {
     return this.orders.find((o) => o.status === 'maschine') ?? null;
   }
@@ -172,45 +203,75 @@ export class OrderBook {
   /** Jeden Morgen um 6: alte Anfragen verfallen, neue kommen rein. */
   startDay(day: number): void {
     for (const o of this.orders) if (o.status === 'anfrage' && day > o.validUntil) o.status = 'verfallen';
+    this.sendComplaints(day);
     const random = createRandom(this.seed + day * 977);
     const open = this.orders.filter((o) => o.status === 'anfrage').length;
     const wanted = 1 + (random() < 0.5 ? 1 : 0) + (this.reputation >= 2 && random() < 0.5 ? 1 : 0);
     const customers = CUSTOMERS.filter((c) => c.reputation <= this.reputation);
     for (let i = 0; i < Math.min(wanted, MAX_OPEN - open); i++) {
-      const customer = pick(random, customers);
+      // Ein neuer Kunde, der durch den Ruf dazukommt, meldet sich zuerst
+      const fresh = customers.find((c) => c.reputation > 0 && !this.orders.some((o) => o.customerId === c.id));
+      const customer = fresh ?? pick(random, customers);
       // Wer oft abgelehnt wird, fragt seltener an
-      const refused = this.orders.filter((o) => o.customerId === customer.id && (o.status === 'abgelehnt' || o.status === 'verfallen')).length;
-      const done = this.orders.filter((o) => o.customerId === customer.id && o.status === 'fertig').length;
+      const refused = this.orders.filter((o) => o.customerId === customer.id && !o.replaces && (o.status === 'abgelehnt' || o.status === 'verfallen')).length;
+      const done = this.orders.filter((o) => o.customerId === customer.id && (o.status === 'fertig' || o.status === 'geliefert')).length;
       if (refused > done + 3 && random() < 0.6) continue;
       const [lo, hi] = customer.levels;
       const level = lo + Math.floor(random() * (hi - lo + 1));
       const partId = random() < 0.5 ? pick(random, customer.parts) : generatedPartId(level, Math.floor(random() * 1e6));
       const [qLo, qHi] = customer.quantity;
-      this.addInquiry(day, customer, partId, qLo + Math.floor(random() * (qHi - qLo + 1)), random);
+      this.addInquiry(day, customer, partId, qLo + Math.floor(random() * (qHi - qLo + 1)), random, fresh ? `${REFERRAL_TEXT}\n` : '');
     }
   }
 
-  private addInquiry(day: number, customer: CustomerData, partId: string, quantity: number, random: () => number): Order | null {
+  private addInquiry(day: number, customer: CustomerData, partId: string, quantity: number, random: () => number, opening = ''): Order | null {
     const part = findPart(partId);
     if (!part) return null;
     const price = estimatePrice(part, quantity);
     const dueDay = day + 2 + Math.floor(random() * 2) + Math.floor(quantity / 3) + (part.setup2StockOutline ? 1 : 0);
-    const id = this.nextOrder++;
     const rush = random() < 0.35 && dueDay - day >= 3 ? { day: dueDay - 2, bonus: 0.3 } : null;
-    const order: Order = {
-      id, number: `A-${1000 + id}`, customerId: customer.id, partId, quantity, price, createdDay: day, dueDay, validUntil: day + 1, rush,
-      status: 'anfrage', finishedDay: null, supply: null, machineId: null, begun: false, parts: [], half: [], scrap: 0,
-    };
-    this.orders.push(order);
+    const order = this.create({ customerId: customer.id, partId, quantity, price, createdDay: day, dueDay, rush });
     const pieces = quantity === 1 ? 'ein Stück' : `${quantity} Stück`;
     this.addMail(
       day,
       customer.name,
       `Anfrage ${part.name}, Zeichnung ${part.drawingNumber}, ${quantity} Stk.`,
-      `${pick(random, customer.greetings)}\n\nBitte um Fertigung von ${pieces} ${part.name} laut Zeichnung ${part.drawingNumber}, Werkstoff ${findMaterial(part.material)?.name ?? part.material}, Lieferung bis Tag ${dueDay}. Die Zeichnung hängt an.\n\nMit freundlichen Grüßen\n${customer.contact}\n${customer.name} · ${customer.email}`,
-      id,
+      `${opening}${pick(random, customer.greetings)}\n\nBitte um Fertigung von ${pieces} ${part.name} laut Zeichnung ${part.drawingNumber}, Werkstoff ${findMaterial(part.material)?.name ?? part.material}, Lieferung bis Tag ${dueDay}. Die Zeichnung hängt an.\n\nMit freundlichen Grüßen\n${customer.contact}\n${customer.name} · ${customer.email}`,
+      order.id,
     );
     return order;
+  }
+
+  private create(data: Pick<Order, 'customerId' | 'partId' | 'quantity' | 'price' | 'createdDay' | 'dueDay' | 'rush'>): Order {
+    const id = this.nextOrder++;
+    const order: Order = {
+      ...data, id, number: `A-${1000 + id}`, validUntil: data.createdDay + 1,
+      status: 'anfrage', finishedDay: null, supply: null, machineId: null, begun: false, parts: [], half: [], scrap: 0,
+    };
+    this.orders.push(order);
+    return order;
+  }
+
+  /** Am Morgen nach einer Lieferung mit schlechten Teilen: Reklamation, oft mit Nachbestellung */
+  private sendComplaints(day: number): void {
+    for (const o of this.orders.filter((x) => x.status === 'geliefert')) {
+      const d = o.delivery;
+      const customer = findCustomer(o.customerId);
+      const part = findPart(o.partId);
+      if (!d || d.answered || d.bad === 0 || d.day >= day || !customer || !part) continue;
+      d.answered = true;
+      const found = [...new Set(o.parts.flatMap((p) => p.issues?.map((i) => i.text) ?? []))].slice(0, 3);
+      const opening = `Bei der Lieferung ${o.number} (${part.name}, Zeichnung ${part.drawingNumber}) ${d.bad === 1 ? 'war ein Teil' : `waren ${d.bad} Teile`} von ${o.parts.length} nicht in Ordnung.${found.map((t) => `\n– ${t}`).join('')}`;
+      const closing = `Mit freundlichen Grüßen\n${customer.contact}\n${customer.name} · ${customer.email}`;
+      if (createRandom(this.seed + o.id * 7919)() >= REPLACEMENT_CHANCE) {
+        this.addMail(day, customer.name, `Reklamation ${o.number}`, `${opening}\n\nDiese Teile bezahlen wir nicht. Eine Nachlieferung brauchen wir nicht mehr.\n\n${closing}`, o.id);
+        continue;
+      }
+      const dueDay = day + 2 + Math.floor(d.bad / 3) + (part.setup2StockOutline ? 1 : 0);
+      const again = this.create({ customerId: o.customerId, partId: o.partId, quantity: d.bad, price: o.price, createdDay: day, dueDay, rush: null });
+      again.replaces = o.id;
+      this.addMail(day, customer.name, `Reklamation ${o.number}: Nachlieferung ${d.bad} Stk.`, `${opening}\n\nBitte um Nachlieferung von ${d.bad === 1 ? 'einem Stück' : `${d.bad} Stück`} zum gleichen Stückpreis bis Tag ${dueDay}.\n\n${closing}`, again.id);
+    }
   }
 
   addMail(day: number, from: string, subject: string, text: string, orderId: number | null): void {
@@ -243,6 +304,8 @@ export class OrderBook {
         return findMachine(order.machineId)?.shortName ?? 'Maschine';
       case 'fertig':
         return 'versandbereit';
+      case 'geliefert':
+        return 'geliefert';
       case 'abgelehnt':
         return 'abgesagt';
       default:

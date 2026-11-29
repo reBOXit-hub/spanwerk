@@ -219,6 +219,33 @@ describe('Auftrag fertigen', () => {
     expect(again.parts).toHaveLength(2);
   }, 60000);
 
+  it('zählt, welches Teil in welchem Zustand ist', () => {
+    const game = newGame();
+    const order = addOrder(game, 4);
+    game.orders.accept(order.id);
+    expect(game.progress(order)).toEqual({ quantity: 4, done: 0, half: 0, bench: 0, machine: 0, open: 4, scrap: 0 });
+    game.materials.add(EXAMPLE_MATERIAL_ID, 25, 400);
+    game.assignMaterial(order.id, game.materials.items.find((i) => i.length === 400)!.id, 1);
+    game.startOrder(order.id);
+    makeOne(game);
+    expect(game.progress(order)).toMatchObject({ bench: 1, machine: 0, open: 3 });
+    game.session.decide('fertig');
+    makeOne(game);
+    game.session.decide('spannung1');
+    expect(game.progress(order)).toMatchObject({ done: 1, half: 1, bench: 0, open: 2 });
+    makeOne(game);
+    game.session.decide('ausschuss');
+    expect(game.progress(order)).toMatchObject({ done: 1, half: 1, open: 2, scrap: 1 });
+    // ein eingelegtes, noch unberührtes Halbteil zählt weiter als Halbteil
+    game.session.clampBlank('halbfertig');
+    expect(game.session.clamp?.kind).toBe('halbfertig');
+    expect(game.progress(order)).toMatchObject({ half: 1, machine: 0, open: 2 });
+    game.session.clamp!.touched = true;
+    expect(game.progress(order)).toMatchObject({ half: 0, machine: 1, open: 2 });
+    game.abortOrder();
+    expect(game.progress(order)).toMatchObject({ done: 1, bench: 0, machine: 0 });
+  }, 60000);
+
   it('merkt sich halbfertige Teile für Seite 2', () => {
     const game = newGame();
     const order = addOrder(game, 1);

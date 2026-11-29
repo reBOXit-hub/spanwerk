@@ -19,7 +19,7 @@ export const WORKSHOP_OBJECTS: readonly WorkshopObject[] = [
   { id: 'werkbank', label: 'Werkbank', action: 'benutzen', sprite: 'ws-werkbank', tiles: { x: 8, y: 0, width: 2, height: 1 } },
   { id: 'werkzeugwagen', label: 'Werkzeugwagen', action: 'öffnen', sprite: 'ws-wagen', tiles: { x: 9, y: 3, width: 1, height: 1 } },
   { id: 'buero', label: 'Büro', action: 'an den PC setzen', sprite: 'ws-buero', tiles: { x: 0, y: 5, width: 2, height: 1 } },
-  { id: 'versandtisch', label: 'Versandtisch', action: 'benutzen', sprite: 'ws-versand', tiles: { x: 7, y: 6, width: 2, height: 1 } },
+  { id: 'versandtisch', label: 'Versandtisch', action: 'Aufträge versenden', sprite: 'ws-versand', tiles: { x: 7, y: 6, width: 2, height: 1 } },
   { id: 'saege', label: 'Bandsäge', action: 'Material sägen', sprite: 'ws-saege', tiles: { x: 0, y: 3, width: 2, height: 1 } },
   { id: 'kaffee', label: 'Kaffeemaschine', action: 'Kaffee trinken', sprite: 'ws-kaffee', tiles: { x: 2, y: 0, width: 1, height: 1 } },
 ];
@@ -58,7 +58,6 @@ export const WALK_SPEED = 62;
 export const REACH = 8;
 
 /** Was an den Plätzen zu tun ist, solange ihr Bauschritt noch fehlt */
-export const PLACE_TEXTS: Readonly<Record<'werkbank' | 'versandtisch', string>> = {
+export const PLACE_TEXTS: Readonly<Record<'werkbank', string>> = {
   werkbank: 'Hier füllst du später Kühlschmierstoff nach und wartest die Maschine.',
-  versandtisch: 'Hier verpackst und versendest du später fertige Aufträge.',
 };

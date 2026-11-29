@@ -1,4 +1,4 @@
-import { measuredAllowance, plannedAllowance, suggestedCorrection, summarizeLot, type ProtocolRow } from '../cnc/inspection';
+import { allowanceHint, measuredAllowance, plannedAllowance, suggestedCorrection, summarizeLot, type ProtocolRow } from '../cnc/inspection';
 import { SPARK_LOAD } from '../cnc/programRun';
 import {
   BAR_REST,
@@ -15,9 +15,11 @@ import { findTool } from '../cnc/toolTable';
 import { BLANK_LABEL, type BlankKind } from '../cnc/workpiece';
 import { spindleSpeed } from '../cnc/formulas';
 import { formatDecimal, parseDecimal } from '../core/decimal';
+import type { OrderProgress } from '../core/game';
 import type { MachineRenderer } from '../scenes/machineRenderer';
 import { el, EMPTY, NO_KEYS, type Softkey } from './dom';
 import { InspectionBench, STATUS_TEXT } from './inspectionBench';
+import { progressPanel } from './orderProgress';
 import { FONT } from './theme';
 import { toolIcon } from './toolIcons';
 import { ToolPicker } from './toolWindows';
@@ -38,6 +40,8 @@ export interface MachineUIHost {
   simulate(): void;
   /** Statuszeile und Bedientasten neu zeichnen */
   refresh(): void;
+  /** Auftrag, dessen Material an der Maschine liegt, mit Fortschritt */
+  order(): { title: string; progress: OrderProgress } | null;
 }
 
 type Panel = 'start' | 'tsm' | 'werkzeug' | 'werkstueck';
@@ -65,6 +69,7 @@ export class MachineUI {
   private readonly restZ = el('span', 'mc-rest');
   private readonly lines = el('div');
   private readonly sub = el('div', 'mc-sub');
+  private readonly orderBox = el('div', 'mc-order');
   private readonly panel = el('div', 'mc-panel');
   private readonly bubble = el('div', 'mc-bubble');
   private readonly jogButtons = new Map<string, HTMLButtonElement>();
@@ -106,7 +111,7 @@ export class MachineUI {
   ) {
     const pos = el('div', 'mc-pos');
     pos.append(el('span', undefined, 'X'), this.posX, this.restX, el('span', undefined, 'Z'), this.posZ, this.restZ);
-    this.display.append(this.head, pos, this.lines, this.sub);
+    this.display.append(this.head, pos, this.lines, this.sub, this.orderBox);
     this.buildPanel();
     this.bubble.hidden = true;
     window.addEventListener('blur', this.releaseJog);
@@ -489,8 +494,16 @@ export class MachineUI {
     this.renderSub();
     this.renderSoftkeys();
     this.renderBubble(performance.now());
+    this.renderOrder();
     this.renderLamps();
     this.host.refresh();
+  }
+
+  /** Fortschritt des Auftrags unten auf dem Bildschirm */
+  private renderOrder(): void {
+    const order = this.host.order();
+    this.orderBox.hidden = !order;
+    if (order) this.orderBox.replaceChildren(...progressPanel(order.progress, order.title));
   }
 
   private renderLamps(): void {
@@ -808,7 +821,7 @@ export class MachineUI {
       nodes.push(el('div', 'mc-bad', `! N${o.stepIndex + 1} ${o.toolId}: ${o.reason}, ${o.detail}`));
     }
     const lot = summarizeLot(s.parts);
-    if (lot.used + lot.half + lot.scrap > 0) {
+    if (!this.host.order() && lot.used + lot.half + lot.scrap > 0) {
       nodes.push(el('div', 'mc-dim', `Teile: ${lot.used} fertig${lot.half > 0 ? `, ${lot.half} nach 1. Spannung` : ''}, ${lot.scrap} Ausschuss${lot.unchecked > 0 ? `, ${lot.unchecked} nicht ganz geprüft` : ''}`));
     }
     nodes.push(el('div', s.released ? 'mc-ok' : 'mc-dim', s.released ? '✔ Programm freigegeben' : 'noch nicht eingefahren'));
@@ -989,8 +1002,13 @@ export class MachineUI {
     const s = this.session;
     if (!s.job) return;
     const kinds = s.clampKinds;
-    const last = s.stop;
-    this.clampDraft.kind = last && kinds.includes(last.kind) ? last.kind : kinds[0]!;
+    const suggested = s.suggestedKind;
+    if (!suggested) {
+      this.act({ ok: false, message: 'Für diesen Auftrag liegt kein Material mehr an der Maschine. Reservier im ERP neues.' });
+      this.render();
+      return;
+    }
+    this.clampDraft.kind = suggested;
     // Gibt es nur Stücke zum Einlegen, ist nichts einzustellen
     if (kinds.length === 1 && this.clampDraft.kind !== 'stange') {
       this.act(s.clampBlank(this.clampDraft.kind));
@@ -1034,16 +1052,18 @@ export class MachineUI {
     const half = draft.kind === 'halbfertig';
     const bar = draft.kind === 'stange';
     const box = el('div', 'mc-dialog mc-clamp');
-    const kind = el('button', 'dt-edge-toggle', BLANK_LABEL[draft.kind]);
-    kind.type = 'button';
-    const kinds = s.clampKinds;
-    kind.disabled = kinds.length < 2;
-    if (kinds.length > 1) kind.append(el('span', 'dt-edge-swap', '⇄'));
-    kind.addEventListener('click', () => {
-      draft.kind = kinds[(kinds.indexOf(draft.kind) + 1) % kinds.length]!;
-      this.resetClampLength();
-      this.renderClampDialog();
-    });
+    const choices = el('div', 'mc-choices');
+    for (const k of s.clampKinds) {
+      const choice = el('button', `mc-choice${k === draft.kind ? ' on' : ''}`);
+      choice.type = 'button';
+      choice.append(el('b', undefined, BLANK_LABEL[k]), el('span', undefined, s.stockText(k) ?? 'zum Üben'));
+      choice.addEventListener('click', () => {
+        draft.kind = k;
+        this.resetClampLength();
+        this.renderClampDialog();
+      });
+      choices.append(choice);
+    }
     const value = el('div', 'mc-length');
     const slider = el('input', 'mc-slider');
     slider.type = 'range';
@@ -1076,15 +1096,15 @@ export class MachineUI {
       this.dialogButton('Abbrechen (Esc)', () => this.closeClampDialog()),
     );
     const help = el('div', 'mc-help', !bar ? `Liegt am Anschlag an. Programm: ${num(s.requiredProtrusion, 2)} mm` : `Programm: ZB ${num(Math.abs(h.ZB))} + ZA ${num(h.ZA)} = ${num(s.requiredProtrusion, 2)} mm ausspannen`);
-    const owned = half && job.part ? s.halfPartCount(job.part.id) : 0;
     const row = el('div', 'mc-clamp-row');
-    row.append(kind, value);
+    row.append(el('span', undefined, 'Ausspannlänge'), value);
     const note = half
-      ? owned > 0 ? `${owned} Teile aus der 1. Spannung liegen bereit.` : 'Noch kein eigenes Teil aus der 1. Spannung: Heinz leiht dir ein Musterteil.'
+      ? 'Umgedreht einlegen, so wie es aus der 1. Spannung kam.'
       : draft.kind === 'stange' ? 'Zieh das Material mit dem Schieber aus dem Spindelrohr.'
         : s.fitsSpindle ? 'Einfach einlegen: Der Anschlag im Spindelrohr hält die Länge.' : `Dicker als der Spindeldurchlass (Ø ${s.machine.spindleBore}): Es steckt höchstens so tief, wie die Backen breit sind.`;
     box.append(
       el('div', 'mc-dialog-title', `Rohteil spannen · Ø ${num(s.blankDiameter)} · ${s.material?.name ?? ''}`),
+      choices,
       row,
       ...(bar ? [slider] : []),
       help,
@@ -1107,6 +1127,7 @@ export class MachineUI {
       length: this.session.blankLength(this.clampDraft.kind),
       required: this.session.requiredProtrusion,
       radius: this.session.blankDiameter / 2,
+      stock: this.clampDraft.kind === 'halbfertig' ? this.session.halfPreview() : null,
     };
   }
 
@@ -1201,13 +1222,14 @@ export class MachineUI {
       if (this.bench?.selected === row) tr.classList.add('on');
       const good = row.status === 'passend';
       const d = row.dimension;
-      const tolerance = -d.lowerDeviation === d.upperDeviation ? `±${num(d.upperDeviation, 2)}` : `+${num(d.upperDeviation, 2)}/${num(d.lowerDeviation, 2)}`;
+      const hint = allowanceHint(row);
+      const tolerance = d.finishedNominal !== undefined ? `(ab ${num(row.lowerLimit, 2)})` : -d.lowerDeviation === d.upperDeviation ? `±${num(d.upperDeviation, 2)}` : `+${num(d.upperDeviation, 2)}/${num(d.lowerDeviation, 2)}`;
       tr.append(
         el('td', 'mc-nr', String(index + 1)),
         el('td', undefined, d.kind === 'diameter' ? 'Ø' : d.kind === 'length' ? 'Länge' : d.kind === 'groove' ? 'Einstich' : d.id.includes('back') ? 'Fase hi.' : 'Fase vo.'),
         el('td', undefined, `${num(d.nominal, 2)} ${tolerance}`),
         el('td', undefined, row.reading === null ? '–' : fixed(row.reading, 2)),
-        el('td', row.status === null ? 'mc-dim' : good ? 'mc-ok' : 'mc-bad', row.status === null ? 'offen' : STATUS_TEXT[row.status]),
+        el('td', row.status === null ? 'mc-dim' : hint ? 'mc-hint' : good ? 'mc-ok' : 'mc-bad', row.status === null ? 'offen' : hint ? 'Hinweis' : STATUS_TEXT[row.status]),
       );
       table.append(tr);
       // Zwischenmaß: Aufmaß für die zweite Seite eigens ausweisen
@@ -1243,6 +1265,8 @@ export class MachineUI {
     if (lengthRow) {
       const actual = measuredAllowance(inspection);
       notes.push(el('div', 'mc-dim', actual !== null ? `Aufmaß ${fixed(actual, 2)} mm: Das gibst du beim Ankratzen in der 2. Spannung ein.` : 'Miss die Länge, dann kennst du das Aufmaß für die 2. Spannung.'));
+      const hint = allowanceHint(lengthRow);
+      if (hint) notes.push(el('div', 'mc-hint', `! ${hint}`));
     }
     const worst = inspection.rows.find((row: ProtocolRow) => row.status !== null && row.status !== 'passend');
     const correction = worst ? suggestedCorrection(worst) : null;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createInspection, featureAt, measuredAllowance, measureFeature, plannedAllowance, suggestedCorrection, summarizeLot } from '../src/cnc/inspection';
+import { allowanceHint, createInspection, featureAt, measuredAllowance, measureFeature, plannedAllowance, suggestedCorrection, summarizeLot } from '../src/cnc/inspection';
 import { HOME, MachineSession, PROBE, type MachineJob } from '../src/cnc/machineSession';
 import { StockProfile } from '../src/cnc/stock';
 import { createDefaultToolTable, createDefaultWorkOffsets, findTool, setOverhang, toolCatalog } from '../src/cnc/toolTable';
@@ -23,7 +23,7 @@ function jobT2(): MachineJob {
 /** Tür auf, Futter anklicken, passende Ausspannlänge, Tür zu */
 function clampBlankByHand(s: MachineSession, protrusion = s.requiredProtrusion): void {
   ok(s.toggleDoor());
-  ok(s.clampBlank(s.clampKinds[0]!, protrusion));
+  ok(s.clampBlank(s.suggestedKind!, protrusion));
   ok(s.toggleDoor());
 }
 
@@ -781,17 +781,103 @@ describe('Einlegen gegen den Anschlag', () => {
     expect(s.clamp!.protrusion).toBe(25);
   });
 
-  it('rechnet die 2. Spannung mit dem wirklichen Halbteil', () => {
+  it('meldet wenig Aufmaß nach der 1. Spannung nur als Hinweis', () => {
+    const part = findPart('hb-0008')!;
+    // Länge 18, gleich auf Fertigmaß abgestochen: nur der Butzen und die hintere Fase fehlen noch
+    const check = (length: number) => {
+      const stock = StockProfile.fromOutline([{ z: 0, diameter: 26 }, { z: -1, diameter: 28 }, { z: -length, diameter: 28 }]).withBackNub(0.75, 0.6);
+      const inspection = createInspection(1, part, 1, stock);
+      expect(inspection.full).toBe(false);
+      const row = measureFeature(inspection, part, 'length')!;
+      return { row, hint: allowanceHint(row), bad: inspection.trulyBad.includes('length') };
+    };
+    const exact = check(18);
+    expect(exact.row.status).toBe('passend');
+    expect(exact.bad).toBe(false);
+    expect(exact.hint).toContain('Kein Aufmaß mehr');
+    expect(exact.hint).toContain('höchstens 0,2 mm');
+    expect(check(18.2).hint).toContain('Nur 0,2 mm Aufmaß');
+    expect(check(18.5).hint).toBeNull();
+    // auch fertig zu kurz: das ist wirklich Untermaß
+    const short = check(17.6);
+    expect(short.row.status).toBe('untermaß');
+    expect(short.bad).toBe(true);
+    expect(short.hint).toBeNull();
+  });
+
+  it('bietet nur an, was für den Auftrag wirklich daliegt', () => {
+    const part = findPart('anschlagbolzen')!;
+    const s = session();
+    const offer = (...lengths: number[]) => {
+      s.setSupply({ materialId: EXAMPLE_MATERIAL_ID, diameter: 25, pieces: lengths.map((length) => ({ length, count: 1 })) });
+      s.loadJob(jobT2());
+      return s.clampKinds;
+    };
+    expect(offer(300)).toEqual(['stange']);
+    expect(offer(60)).toEqual(['gesaegt']);
+    expect(offer(300, 60)).toEqual(['stange', 'gesaegt']);
+    expect(s.stockText('stange')).toBe('1 × 300 mm');
+    expect(s.stockText('gesaegt')).toBe('1 × 60 mm');
+    expect(offer()).toEqual([]);
+    expect(s.suggestedKind).toBeNull();
+    // ein eingelegtes Stück ist immer ein kurzes, auch wenn die Stange länger wäre
+    offer(300, 55);
+    ok(s.toggleDoor());
+    ok(s.clampBlank('gesaegt'));
+    expect(s.clamp!.stock.materialFront()! - s.clamp!.stock.materialBack()!).toBeCloseTo(55, 1);
+    // die 2. Spannung gibt es erst mit einem Teil aus der ersten
+    s.setHalfParts(part.id, [{ stock: StockProfile.fromOutline([{ z: 0, diameter: 18 }, { z: -1, diameter: 20 }, { z: -31, diameter: 20 }]), allowance: 1 }]);
+    expect(s.clampKinds).toContain('halbfertig');
+    expect(s.stockText('halbfertig')).toBe('1 Teil');
+  });
+
+  it('zeigt das Halbteil schon vor dem Einlegen mit seiner Form', () => {
     const part = findPart('distanzbolzen')!;
     const s = session({ id: 's2', program: createTutorialT3Setup2(), materialId: EXAMPLE_MATERIAL_ID, part });
-    expect(s.clampKinds).toEqual(['halbfertig']);
-    expect(s.halfBlank(part).materialFront()).toBeCloseTo(1.1, 2);
-    const own = StockProfile.fromOutline([{ z: 0, diameter: 18 }, { z: -1, diameter: 20 }, { z: -41, diameter: 20 }]);
+    expect(s.halfPreview()).toBeNull();
+    const own = StockProfile.fromOutline([{ z: 0, diameter: 12 }, { z: -10, diameter: 12 }, { z: -10, diameter: 20 }, { z: -41, diameter: 20 }]);
     s.setHalfParts(part.id, [{ stock: own, allowance: 1 }]);
-    const blank = s.halfBlank(part);
-    expect(blank.faceFront()).toBeCloseTo(1, 1);
-    expect(blank.faceBack()).toBeCloseTo(-40, 1);
+    expect(s.suggestedKind).toBe('halbfertig');
+    const preview = s.halfPreview()!;
+    ok(s.toggleDoor());
+    ok(s.clampBlank('halbfertig'));
+    const real = s.clamp!.stock;
+    expect(Math.abs(preview.materialFront()! - real.materialFront()!)).toBeLessThan(0.6);
+    const front = preview.materialFront()!;
+    expect(preview.diameterAt(front - 5)).toBeCloseTo(20, 1);
+    expect(preview.diameterAt(front - 36)).toBeCloseTo(12, 1);
   });
+
+  it('verschiebt Seite 2 genau um den Nullpunkt, die Steuerung rechnet mit dem Zylinder im Kopf', () => {
+    const part = findPart('distanzbolzen')!;
+    const lengthWith = (zero: number) => {
+      const s = session({ id: 's2', program: createTutorialT3Setup2(), materialId: EXAMPLE_MATERIAL_ID, part });
+      s.setHalfParts(part.id, [{ stock: StockProfile.fromOutline([{ z: 0, diameter: 18 }, { z: -1, diameter: 20 }, { z: -40.5, diameter: 20 }]), allowance: 0.5 }]);
+      measure(s, 'SCHLICHTER_35');
+      ok(s.toggleDoor());
+      ok(s.clampBlank('halbfertig'));
+      ok(s.toggleDoor());
+      ok(s.applyTsm('SCHLICHTER_35', 1500, 'M3'));
+      const truth = trueToolLengths(s.tool!);
+      s.pos = { x: 10 + truth.X, z: s.clamp!.stock.materialFront()! + 0.3 + truth.Z };
+      for (let i = 0; i < 100 && !s.contact; i++) s.handwheel('Z', -1, 0.01);
+      ok(s.setZeroManual(zero));
+      for (let i = 0; i < 20; i++) s.handwheel('Z', 1, 1);
+      const believed = s.controlGap()!.Z;
+      ok(s.setMode('AUTO'));
+      s.single = 'aus';
+      expect(runAll(s)).toBe('fertig');
+      ok(s.toggleDoor());
+      ok(s.takePart());
+      return { length: measureFeature(s.inspection!, part, 'length')!.reading!, believed };
+    };
+    const right = lengthWith(0.5);
+    const wrong = lengthWith(0.2);
+    expect(right.length).toBeCloseTo(40, 1);
+    expect(wrong.length - right.length).toBeCloseTo(0.3, 2);
+    // auch der Sollwert fürs Lineal folgt dem Nullpunkt
+    expect(right.believed - wrong.believed).toBeCloseTo(0.3, 2);
+  }, 60000);
 });
 
 describe('Werkstück und Prüfprotokoll', () => {

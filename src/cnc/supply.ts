@@ -39,14 +39,14 @@ function remove(supply: MachineSupply, piece: SupplyPiece): SupplyPiece {
   return { ...piece, count: 1 };
 }
 
-export function longestPiece(supply: MachineSupply): SupplyPiece | null {
+export function longestPiece(supply: { pieces: readonly SupplyPiece[] }): SupplyPiece | null {
   return supply.pieces.reduce<SupplyPiece | null>((best, p) => (!best || p.length > best.length ? p : best), null);
 }
 
 /** Passendes Stück für eine Spannung: das kürzeste, das lang genug ist, sonst das längste. */
-export function bestPiece(supply: MachineSupply, wanted: number): SupplyPiece | null {
-  const enough = supply.pieces.filter((p) => p.length >= wanted - 1e-6).sort((a, b) => a.length - b.length)[0];
-  return enough ?? longestPiece(supply);
+export function bestPiece(pieces: readonly SupplyPiece[], wanted: number): SupplyPiece | null {
+  const enough = pieces.filter((p) => p.length >= wanted - 1e-6).sort((a, b) => a.length - b.length)[0];
+  return enough ?? longestPiece({ pieces });
 }
 
 export function takeLongest(supply: MachineSupply): SupplyPiece | null {
@@ -54,8 +54,7 @@ export function takeLongest(supply: MachineSupply): SupplyPiece | null {
   return piece ? remove(supply, piece) : null;
 }
 
-export function takeBest(supply: MachineSupply, wanted: number): SupplyPiece | null {
-  const piece = bestPiece(supply, wanted);
+export function takePiece(supply: MachineSupply, piece: SupplyPiece | null): SupplyPiece | null {
   return piece ? remove(supply, piece) : null;
 }
 

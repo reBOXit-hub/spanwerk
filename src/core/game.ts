@@ -6,6 +6,8 @@ import { createStartStock, MaterialStore, type Delivery, type MaterialQuery, typ
 import { StockProfile } from '../cnc/stock';
 import { OrderBook, type Order } from './orders';
 import { DrawingArchive } from './drawings';
+import { settle } from './shipping';
+import { describeIssues, type PartInspection } from '../cnc/inspection';
 import { GameClock, type GameSpeed } from './clock';
 import { Economy } from './economy';
 import type { SaveData } from './save';
@@ -16,6 +18,21 @@ import { findProduct } from '../data/toolShop';
 import { findPart } from '../data/parts';
 import { MIN_PIECE } from '../cnc/supply';
 import { partMaxDiameter } from './orders';
+
+/** Wie viele Teile eines Auftrags in welchem Zustand sind; zusammen mindestens `quantity` */
+export interface OrderProgress {
+  quantity: number;
+  /** komplett fertig verwendet */
+  done: number;
+  /** nach der 1. Spannung weggelegt */
+  half: number;
+  /** liegt am Messplatz, noch nicht entschieden */
+  bench: number;
+  /** in Arbeit: im Futter oder in den Spänen */
+  machine: number;
+  open: number;
+  scrap: number;
+}
 
 /**
  * Das laufende Spiel: Uhr, Kasse und Maschine. Reines TypeScript ohne Grafik.
@@ -60,7 +77,7 @@ export class Game {
       if (this.operating) this.bookTime(minutes);
     };
     this.session.onCost = (label, euros) => this.economy.book(this.clock.day, label, -euros);
-    this.session.onPart = (inspection, finished) => this.partDone(inspection.trulyBad, finished);
+    this.session.onPart = (inspection, finished) => this.partDone(inspection, finished);
     this.session.onScrap = () => {
       if (this.attached) this.attached.scrap++;
     };
@@ -191,6 +208,16 @@ export class Game {
     return this.attached;
   }
 
+  progress(order: Order): OrderProgress {
+    const s = this.session;
+    const here = this.attached === order;
+    const done = order.parts.length;
+    const half = here ? s.halfPartCount(order.partId) + (s.halfWaiting ? 1 : 0) : order.half.length;
+    const bench = here && s.inspection ? 1 : 0;
+    const machine = here && s.partInWork ? 1 : 0;
+    return { quantity: order.quantity, done, half, bench, machine, open: Math.max(0, order.quantity - done - half - bench - machine), scrap: order.scrap };
+  }
+
   /** Stand der halben Teile in den Auftrag schreiben (zum Speichern) */
   syncOrder(): void {
     const order = this.attached;
@@ -208,10 +235,12 @@ export class Game {
     this.attached = null;
   }
 
-  private partDone(bad: string[], finished: boolean): void {
+  private partDone(inspection: PartInspection, finished: boolean): void {
     const order = this.attached;
     if (!order || !finished) return;
-    order.parts.push({ ok: bad.length === 0, bad: [...bad] });
+    const bad = inspection.trulyBad;
+    const part = findPart(order.partId);
+    order.parts.push({ ok: bad.length === 0, bad: [...bad], ...(bad.length > 0 && part ? { issues: describeIssues(inspection, part) } : {}) });
     if (order.parts.length < order.quantity) return;
     // letztes Teil: Auftrag fertig, das Restmaterial verlässt die Maschine
     order.status = 'fertig';
@@ -222,6 +251,21 @@ export class Game {
     this.session.setSupply(null);
     this.returnMaterial(order);
     this.justCompleted = order;
+  }
+
+  /** Fertigen Auftrag verschicken: Abnahme, Zahlung und Ruf sofort; Reklamationen kommen morgens per E-Mail. */
+  shipOrder(orderId: number): StoreResult {
+    const order = this.orders.find(orderId);
+    if (!order || order.status !== 'fertig' || order.parts.length < order.quantity) return { ok: false, message: 'Dieser Auftrag ist nicht versandbereit.' };
+    const day = this.clock.day;
+    const delivery = settle(order, day, this.orders.reputation);
+    order.status = 'geliefert';
+    order.delivery = delivery;
+    this.orders.reputation = delivery.reputationAfter;
+    this.economy.book(day, `Rechnung ${order.number}`, delivery.goods);
+    this.economy.book(day, `Eilzuschlag ${order.number}`, delivery.rush);
+    this.economy.book(day, `Vertragsstrafe ${order.number}`, -delivery.penalty);
+    return { ok: true, message: `${order.number} ist verschickt.` };
   }
 
   // ------------------------------------------------------------ Einkauf und Lager

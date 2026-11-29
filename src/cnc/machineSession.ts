@@ -19,7 +19,7 @@ import { CRASH_DEPTH, simulateProgram, type SimulationResult } from './simulator
 import { StockProfile } from './stock';
 import { buildToolShape, type ToolShape } from './toolShape';
 import type { PathPoint } from './toolpath';
-import { findTool, loadedToolIds, toolCatalog, updateTool, type ToolEntry, type ToolTable, type WorkOffsets } from './toolTable';
+import { findTool, loadedToolIds, removeTool, slotOf, toolCatalog, unloadTool, updateTool, type ToolEntry, type ToolTable, type WorkOffsets } from './toolTable';
 import { lengthError, trueToolLengths } from './toolTruth';
 import { diameterDrift, effectiveDiameterOffset } from './wear';
 import {
@@ -66,6 +66,8 @@ export interface ActiveCrash {
   stepIndex: number;
   toolId: string | null;
   point: PathPoint;
+  /** Was am Werkzeug kaputt ist und ersetzt werden muss */
+  loss: 'platte' | 'werkzeug' | null;
 }
 
 export interface CheckItem {
@@ -142,6 +144,12 @@ export class MachineSession {
   parts: PartInspection[] = [];
   jogKey: { axis: Axis; dir: 1 | -1; rapid: boolean } | null = null;
   readonly events: SessionEvent[] = [];
+  /** Zeit ist vergangen (min): Handlungen und echte Programmlaufzeit */
+  onTime: (minutes: number) => void = () => {};
+  /** Ein Schaden ist zu bezahlen */
+  onCost: (label: string, euros: number) => void = () => {};
+  /** Werkzeugtabelle oder Nullpunkte haben sich geändert (speichern) */
+  onTablesChanged: (toolTable: ToolTable, workOffsets: WorkOffsets) => void = () => {};
   private nextClampId = 1;
   private clampKey = '';
   /** letzte Spannung: In der Serie wird genauso wieder gespannt */
@@ -161,8 +169,6 @@ export class MachineSession {
     readonly machine: MachineData,
     public toolTable: ToolTable,
     public workOffsets: WorkOffsets,
-    /** Werkzeugtabelle oder Nullpunkte haben sich geändert (speichern) */
-    private readonly onTablesChanged: (toolTable: ToolTable, workOffsets: WorkOffsets) => void = () => {},
   ) {
     // Ein Platz steht immer in Arbeitsstellung, am Anfang Platz 1
     this.toolId = toolTable.slots[0] ?? null;
@@ -224,12 +230,14 @@ export class MachineSession {
     return this.job ? this.workOffsets[this.job.program.header.workOffset].Z : 0;
   }
 
-  private say(text: string, tone: 'info' | 'gut' | 'warnung' = 'info'): void {
+  say(text: string, tone: 'info' | 'gut' | 'warnung' = 'info'): void {
     this.events.push({ type: 'meldung', text, tone });
   }
 
   private book(label: string, minutes: number, euros = 0): void {
     this.ledger.push({ label, minutes, euros });
+    if (minutes > 0) this.onTime(minutes);
+    if (euros > 0) this.onCost(label, euros);
   }
 
   get ledgerTotal(): { minutes: number; euros: number } {
@@ -334,6 +342,12 @@ export class MachineSession {
     return { ok: true };
   }
 
+  /** Bei offener Tür bewegt sich nichts: keine Achse, kein Revolver, kein Messtaster. */
+  get doorLock(): CommandResult & { message: string } {
+    if (this.door !== 'offen') return { ok: true, message: '' };
+    return { ok: false, message: 'Die Tür ist offen. Schließ sie, dann bewegt sich die Maschine wieder.' };
+  }
+
   get busy(): boolean {
     return this.run !== null && (this.run.state === 'laeuft' || this.run.state === 'halt' || this.run.state === 'stopp');
   }
@@ -352,6 +366,8 @@ export class MachineSession {
     if (rpm !== null && rpm > this.machine.maxRpm) return { ok: false, message: `Die Maschine schafft höchstens ${this.machine.maxRpm} 1/min.` };
     if (rpm !== null && this.door === 'offen') return { ok: false, message: 'Die Tür ist offen. Die Spindel startet nur bei geschlossener Tür.' };
     if (toolId && toolId !== this.toolId) {
+      const lock = this.doorLock;
+      if (!lock.ok) return lock;
       const clear = this.turretClear(toolId);
       if (!clear.ok) return clear;
       this.toolId = toolId;
@@ -386,6 +402,8 @@ export class MachineSession {
   swivelTurret(dir: 1 | -1): CommandResult {
     const ready = this.ready();
     if (!ready.ok) return ready;
+    const lock = this.doorLock;
+    if (!lock.ok) return lock;
     if (this.mode !== 'JOG') return { ok: false, message: 'Der Revolver schwenkt von Hand nur in JOG.' };
     if (this.spindle.on) return { ok: false, message: 'Die Spindel dreht noch. Drück erst Reset.' };
     const slots = this.toolTable.slots;
@@ -428,7 +446,7 @@ export class MachineSession {
       return;
     }
     const key = this.jogKey;
-    if (!key || this.override <= 0) return;
+    if (!key || this.override <= 0 || this.door === 'offen') return;
     const speed = ((key.rapid ? this.machine.rapidRate : JOG_FEED) / 60) * this.override;
     const way = speed * dt * key.dir;
     this.moveAxis(key.axis, key.axis === 'X' ? way * 2 : way, key.rapid, speed * 60);
@@ -436,7 +454,7 @@ export class MachineSession {
 
   /** Handrad: `clicks` Rasten in Schritten von `step` mm (X als Durchmesser). */
   handwheel(axis: Axis, clicks: number, step: number): void {
-    if (this.mode !== 'JOG' || !this.ready().ok) return;
+    if (this.mode !== 'JOG' || !this.ready().ok || this.door === 'offen') return;
     for (let i = 0; i < Math.min(40, Math.abs(clicks)); i++) {
       if (this.crash) return;
       this.moveAxis(axis, Math.sign(clicks) * step, false, null);
@@ -533,6 +551,8 @@ export class MachineSession {
   startToolMeasure(): CommandResult {
     const ready = this.ready();
     if (!ready.ok) return ready;
+    const lock = this.doorLock;
+    if (!lock.ok) return lock;
     if (!this.tool) return { ok: false, message: 'Wähle zuerst mit T, S, M ein Werkzeug.' };
     if (this.spindle.on) return { ok: false, message: 'Die Spindel dreht noch. Drück Reset, dann klappt der Taster aus.' };
     const c = this.noseCenter()!;
@@ -667,6 +687,8 @@ export class MachineSession {
     if (this.run?.state === 'halt') return { ok: false, message: 'Die Maschine wartet nur auf den nächsten Satz. Drück erst NC-Stopp, dann öffnet die Tür.' };
     if (this.spindle.on) return { ok: false, message: 'Die Spindel dreht noch. Drück Reset, dann öffnet die Tür.' };
     this.door = 'offen';
+    this.jogKey = null;
+    this.probeOut = false;
     return { ok: true };
   }
 
@@ -773,6 +795,8 @@ export class MachineSession {
     this.contact = null;
     const part = this.job.part;
     if (!part || part.dimensions.length === 0) {
+      // Ohne Zeichnung gibt es nichts zu prüfen: ein durchgelaufenes Programm gilt als eingefahren
+      if (!part && this.partComplete) this.released = true;
       return { ok: true, message: 'Teil entnommen. Für dieses Programm gibt es keine Prüfmaße.', part: made };
     }
     this.inspection = createInspection(this.parts.length + 1, part, this.job.setup, made.stock);
@@ -898,6 +922,19 @@ export class MachineSession {
     return { X: c.r - rho - this.clamp.stock.maxRadius(), Z: c.z - rho - front };
   }
 
+  /**
+   * Abstand, den die Steuerung zum Werkstück glaubt (Soll fürs Lineal): am angehaltenen Programm
+   * aus dem Sollzustand, sonst aus Positionsanzeige und Rohteil laut Programmkopf.
+   */
+  controlGap(): { X: number; Z: number } | null {
+    const gap = this.gapCheck();
+    if (gap) return gap.soll;
+    const blank = this.nominal()?.expected.get(0);
+    if (!blank || !this.clamp || this.clamp.remainder || this.clamp.finished || !this.tool) return null;
+    const p = this.displayPosition();
+    return { X: p.X / 2 - blank.maxR, Z: p.Z - blank.front };
+  }
+
   /** Lineal anlegen: liest auf 0,5 mm genau ab und merkt sich den Wert. */
   readRuler(axis: Axis): number | null {
     const gap = this.canUseRuler ? this.realGap() : null;
@@ -918,6 +955,7 @@ export class MachineSession {
     for (const id of used) {
       const tool = findTool(this.toolTable, id);
       if (!tool || !this.toolTable.slots.includes(id)) items.push({ ok: false, text: `${id} fehlt im Revolver` });
+      else if (tool.broken) items.push({ ok: false, text: `${id}: Schneide gebrochen` });
       else items.push({ ok: tool.measured, text: tool.measured ? `${id} vermessen` : `${id} nicht vermessen` });
     }
     const zeroOk = this.clamp !== null && this.zero?.clampId === this.clamp.id;
@@ -953,6 +991,9 @@ export class MachineSession {
     if (hasErrors(issues)) return { ok: false, message: `Programmfehler: ${issues.find((i) => i.severity === 'fehler')!.message}` };
     if (job.program.steps.length === 0) return { ok: false, message: 'Das Programm hat keine Arbeitsschritte.' };
     if (missing) return { ok: false, message: `${missing.tool} ist nicht im Revolver (OFS → Werkzeugliste).` };
+
+    const broken = job.program.steps.find((s) => findTool(this.toolTable, s.tool)?.broken);
+    if (broken) return { ok: false, message: `Die Schneide von ${broken.tool} ist gebrochen. Setz unter OFS → Werkzeugverschleiß eine neue Platte ein.` };
 
     const open = this.checklist().filter((c) => !c.ok).map((c) => c.text);
     const key = open.join('|');
@@ -1026,7 +1067,8 @@ export class MachineSession {
 
   /** Laufzeit buchen und Verschleiß auf die Schneiden übertragen. */
   private closeRun(run: ProgramRun, how: string): void {
-    this.book(`Programm ${how}`, run.minutes);
+    // Die Laufzeit hat onTime schon während des Laufs gemeldet
+    this.ledger.push({ label: `Programm ${how}`, minutes: run.minutes, euros: 0 });
     for (const [id, added] of run.wearAdded) {
       const tool = findTool(this.toolTable, id);
       if (!tool) continue;
@@ -1037,11 +1079,38 @@ export class MachineSession {
     this.saveTables();
   }
 
-  private updateRun(dt: number): void {
+  // ---------------------------------------------------------------- Ohne Bediener
+
+  /** Der Bediener geht weg. Nur ein eingefahrenes Programm darf allein zu Ende laufen. */
+  walkAway(): void {
+    this.jogKey = null;
+    this.probeOut = false;
+    if (this.mode === 'JOG') this.stopSpindle();
+    if (this.run?.state === 'laeuft' && !this.released) {
+      this.ncStop();
+      this.say('Beim Einfahren bleibt man an der Maschine: Das Programm wurde angehalten. NC-Start fährt weiter.', 'warnung');
+    }
+  }
+
+  /** Programm ohne Bediener um dt Sekunden Maschinenzeit weiterlaufen lassen. */
+  runUnattended(dt: number): void {
+    if (dt <= 0 || this.crash || this.emergency || this.mode !== 'AUTO') return;
+    this.cutAge += dt;
+    this.updateRun(dt, true);
+  }
+
+  private updateRun(dt: number, unattended = false): void {
     const run = this.run;
     if (!run || run.state !== 'laeuft') return;
     const before = run.removed;
-    run.advance(dt, { override: this.override, single: this.single, tempo: this.tempo, fastRapids: this.released });
+    const minutesBefore = run.minutes;
+    run.advance(dt, {
+      override: this.override,
+      single: unattended ? 'aus' : this.single,
+      tempo: unattended ? 1 : this.tempo,
+      fastRapids: this.released,
+    });
+    if (run.minutes > minutesBefore) this.onTime(run.minutes - minutesBefore);
     if (run.toolId) this.toolId = run.toolId;
     if (run.cut) {
       this.cut = run.cut;
@@ -1134,6 +1203,7 @@ export class MachineSession {
       stepIndex,
       toolId,
       point,
+      loss: !toolId ? null : level === 'platte' && findTool(this.toolTable, toolId)?.kind !== 'bohrer' ? 'platte' : 'werkzeug',
     };
     this.events.push({ type: 'crash' });
   }
@@ -1230,6 +1300,18 @@ export class MachineSession {
     return { ok: true };
   }
 
+  /** Zerstörtes Werkzeug aus Revolver und Magazin werfen */
+  private scrapTool(id: string): void {
+    const slot = slotOf(this.toolTable, id);
+    if (slot !== null) {
+      const out = unloadTool(this.toolTable, slot);
+      if (out.ok) this.toolTable = out.table;
+    }
+    const gone = removeTool(this.toolTable, id);
+    if (gone.ok) this.toolTable = gone.table;
+    if (this.toolId === id) this.toolId = this.toolTable.slots.find((s) => s !== null) ?? null;
+  }
+
   /** Schaden bezahlen: Werkzeug und Teil sind verloren. */
   repair(): void {
     const crash = this.crash;
@@ -1240,10 +1322,11 @@ export class MachineSession {
     for (const id of broken) {
       const tool = findTool(this.toolTable, id);
       if (!tool) continue;
-      const replaced = id === crash.toolId ? { wear: 0, cuttingMinutes: 0, wearX: 0, wearZ: 0 } : {};
+      const replaced = id === crash.toolId && crash.loss === 'platte' ? { wear: 1, broken: true } : {};
       const result = updateTool(this.toolTable, { ...tool, ...replaced, measured: false, plateNo: tool.plateNo + 1 });
       if (result.ok) this.toolTable = result.table;
     }
+    if (crash.loss === 'werkzeug' && crash.toolId) this.scrapTool(crash.toolId);
     this.saveTables();
     this.clamp = null;
     this.fallen = null;
@@ -1255,11 +1338,7 @@ export class MachineSession {
     this.pos = { x: HOME.x, z: HOME.z };
     this.lastFree = { ...this.pos };
     this.door = 'offen';
-    this.say(
-      severe
-        ? 'Repariert. Alle Werkzeuge müssen neu vermessen werden, und das Rohteil ist Ausschuss.'
-        : `Neue Platte eingesetzt: ${crash.toolId ?? 'das Werkzeug'} neu vermessen. Das Rohteil ist Ausschuss.`,
-      'warnung',
-    );
+    const lost = crash.loss === 'werkzeug' ? `${crash.toolId} ist zerstört: Kauf am Büro-PC ein neues.` : crash.loss === 'platte' ? `Setz in ${crash.toolId} unter OFS eine neue Platte ein und vermiss es.` : '';
+    this.say(`${severe ? 'Repariert. Alle Werkzeuge müssen neu vermessen werden.' : 'Aufgeräumt, das Rohteil ist Ausschuss.'} ${lost}`, 'warnung');
   }
 }

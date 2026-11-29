@@ -24,6 +24,8 @@ export interface ToolEntry extends ToolData {
   plateNo: number;
   /** Zufallszahl 0 … 1 der Einbaulage: so weit liegen die Schätzwerte daneben, bis vermessen wird */
   mountSeed: number;
+  /** Schneide gebrochen: erst eine neue Platte einsetzen */
+  broken?: boolean;
 }
 
 export interface ToolTable {
@@ -234,7 +236,7 @@ export function removeTool(table: ToolTable, id: string): ToolResult {
 export function replaceCuttingEdge(table: ToolTable, id: string): ToolResult {
   const tool = findTool(table, id);
   if (!tool) return { ok: false, message: `Werkzeug „${id}“ gibt es nicht.` };
-  return updateTool(table, { ...tool, wear: 0, cuttingMinutes: 0, wearX: 0, wearZ: 0, measured: false, plateNo: tool.plateNo + 1 });
+  return updateTool(table, { ...tool, wear: 0, cuttingMinutes: 0, wearX: 0, wearZ: 0, measured: false, broken: false, plateNo: tool.plateNo + 1 });
 }
 
 export function createDefaultWorkOffsets(): WorkOffsets {

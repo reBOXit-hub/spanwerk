@@ -29,9 +29,13 @@ import { TESTBENCH_CSS } from './testbenchStyles';
 import { renderPartDrawing } from './partDrawing';
 import { el, EMPTY, NO_KEYS, type Softkey } from './dom';
 import { toolIcon } from './toolIcons';
-import { loadMachineSetup, saveMachineSetup, type MachineSetup } from './toolStorage';
+import { saveMachineSetup, type MachineSetup } from './toolStorage';
+import { ProgramManager } from './programManager';
 import { OffsetWindow, ToolPicker, type WindowHost } from './toolWindows';
-import { MachineSession, type MachineMode } from '../cnc/machineSession';
+import type { MachineMode, MachineSession } from '../cnc/machineSession';
+import { formatMoney } from '../core/economy';
+import type { Game } from '../core/game';
+import { plateType } from '../core/toolStore';
 import type { MachineRenderer } from '../scenes/machineRenderer';
 import { MACHINE_CSS } from './machineStyles';
 import { MachineUI } from './machineUI';
@@ -74,6 +78,8 @@ export interface TestbenchEvents {
   machineRenderer(): MachineRenderer | null;
   /** Mauszeiger über dem Spielbild */
   setCursor(cursor: string): void;
+  /** von der Maschine weg, zurück in die Werkstatt */
+  toWorkshop(): void;
 }
 
 export interface ViewLabel {
@@ -251,15 +257,6 @@ function issueMatches(issue: Issue, target: FocusTarget): boolean {
   return target === null ? issue.step === null : issue.step === target;
 }
 
-function uniqueProgramId(programs: readonly ManagedProgram[]): string {
-  const ids = new Set(programs.map((program) => program.id));
-  const base = `program-${Date.now()}`;
-  let id = base;
-  let suffix = 1;
-  while (ids.has(id)) id = `${base}-${suffix++}`;
-  return id;
-}
-
 export function speedUnit(mode: SpeedMode): '1/min' | 'm/min' {
   return mode === 'S' ? '1/min' : 'm/min';
 }
@@ -275,10 +272,9 @@ export class TestbenchUI {
   private readonly machineKeyBar: HTMLDivElement;
   private readonly clipboardMini: HTMLDivElement;
   private readonly style: HTMLStyleElement;
+  private readonly clockText = el('span', 'dt-clock');
   private clipboardWindow: HTMLDivElement | null = null;
-  private managerWindow: HTMLDivElement | null = null;
-  /** Werkzeugtabelle und Nullpunkte der Maschine */
-  private machineSetup: MachineSetup;
+  private manager: ProgramManager | null = null;
   private toolPicker: ToolPicker | null = null;
   private offsetWindow: OffsetWindow | null = null;
   private readonly windowHost: WindowHost = {
@@ -288,8 +284,8 @@ export class TestbenchUI {
   private clipboardPan = { x: 0, y: 0 };
   private selectedDimension: string | null = null;
   private lastPreview: SimulationResult | null = null;
-  private managerSelectedId: string | null = null;
-  private managerClipboard: { action: 'copy' | 'cut'; file: ManagedProgram } | null = null;
+  private active = true;
+  private clockKey = '';
   private softkeys: Softkey[] = [];
   private vSoftkeys: Softkey[] = [];
   /** Anker der Markierung (Zeilenindex) oder null, wenn nicht markiert wird */
@@ -310,6 +306,7 @@ export class TestbenchUI {
   private tutorial: boolean;
   private activeProgramId: string;
   private managerPrograms: ManagedProgram[];
+  private folders: string[];
   private cycleMenu: 'main' | 'drehen' = 'main';
   /** −1 = Programmkopf, 0…n−1 = Schritte, n = Programmende */
   private selected = -1;
@@ -327,7 +324,6 @@ export class TestbenchUI {
   private measureText = '';
   private simStatusBox: HTMLDivElement | null = null;
   private resultWindow: HTMLDivElement | null = null;
-  private lastFileClick: { id: string; time: number } | null = null;
   private lastRowClick: { index: number; time: number } | null = null;
 
   private readonly onKeyDown = (event: KeyboardEvent) => this.handleKey(event);
@@ -337,7 +333,9 @@ export class TestbenchUI {
     parent: HTMLElement,
     private readonly events: TestbenchEvents,
     initial: TestbenchState,
+    private readonly game: Game,
   ) {
+    this.session = game.session;
     this.program = initial.program;
     this.materialId = findMaterial(initial.materialId) ? initial.materialId : EXAMPLE_MATERIAL_ID;
     this.partId = initial.partId;
@@ -345,7 +343,7 @@ export class TestbenchUI {
     this.tutorial = initial.tutorial ?? true;
     this.activeProgramId = initial.activeProgramId;
     this.managerPrograms = initial.managerPrograms;
-    this.machineSetup = loadMachineSetup(BAUER_DL180.turretSlots);
+    this.folders = initial.folders;
 
     this.style = el('style');
     this.style.textContent = TESTBENCH_CSS + MACHINE_CSS;
@@ -383,15 +381,6 @@ export class TestbenchUI {
     );
     parent.appendChild(this.root);
 
-    this.session = new MachineSession(
-      BAUER_DL180,
-      this.machineSetup.toolTable,
-      this.machineSetup.workOffsets,
-      (toolTable, workOffsets) => {
-        this.machineSetup = { toolTable, workOffsets };
-        saveMachineSetup(this.machineSetup);
-      },
-    );
     this.machineUi = new MachineUI(this.root, this.softkeyBar, this.session, {
       setSoftkeys: (keys, vertical) => this.setSoftkeys(keys, vertical),
       renderer: () => this.events.machineRenderer(),
@@ -409,6 +398,35 @@ export class TestbenchUI {
   /** Werkzeuge für Vorschau und Simulation: alle aus der Tabelle, eingebaut nur die im Revolver */
   private toolInfo(): { tools: ToolCatalog; loadedTools: ReadonlySet<string> } {
     return { tools: toolCatalog(this.machineSetup.toolTable), loadedTools: loadedToolIds(this.machineSetup.toolTable) };
+  }
+
+  /** Werkzeugtabelle und Nullpunkte der Maschine */
+  private get machineSetup(): MachineSetup {
+    return { toolTable: this.session.toolTable, workOffsets: this.session.workOffsets };
+  }
+
+  /** Steuerung ein- oder ausblenden (Spieler steht an der Maschine oder in der Werkstatt) */
+  setActive(active: boolean): void {
+    this.active = active;
+    this.root.hidden = !active;
+    if (!active) {
+      this.machineUi.letGo();
+      return;
+    }
+    this.renderStatus();
+    // Während man weg war, kann ein Programm fertig geworden sein
+    if (this.mode === 'machine') this.machineUi.refreshAll();
+  }
+
+  /** Solange ein Crash offen ist oder eine Maske ausgefüllt wird, bleibt man an der Steuerung. */
+  private get canLeave(): boolean {
+    return this.mode !== 'mask' && this.session.crash === null;
+  }
+
+  private toWorkshop(): void {
+    if (!this.canLeave) return;
+    if (this.mode === 'sim') this.leaveSimulation();
+    this.events.toWorkshop();
   }
 
   destroy(): void {
@@ -629,11 +647,31 @@ export class TestbenchUI {
     this.status.replaceChildren(
       el('b', undefined, 'DIALOG-T'),
       document.createTextNode(
-        `  Testbank M3  │  ${area}  │  ${this.program.name}  │  ${part?.name ?? 'Freies Programm'} · Aufspannung ${this.setup}  │  ${material?.name ?? '?'}`,
+        `  │  ${area}  │  ${this.program.name}  │  ${part?.name ?? 'Freies Programm'} · Aufspannung ${this.setup}  │  ${material?.name ?? '?'}`,
       ),
     );
+    const leave = el('button', 'dt-leave', '◂ Werkstatt');
+    leave.type = 'button';
+    leave.tabIndex = -1;
+    leave.title = 'Von der Maschine weggehen. Nur ein eingefahrenes Programm läuft allein zu Ende.';
+    leave.disabled = !this.canLeave;
+    leave.addEventListener('click', () => this.toWorkshop());
+    const info = el('span', 'dt-status-info');
+    info.append(this.clockText, leave);
+    this.status.append(info);
+    this.clockKey = '';
+    this.updateClock();
     this.clipboardMini.hidden = !part || this.mode === 'sim' || this.mode === 'manager' || this.mode === 'offset';
     this.renderMachineKeys();
+  }
+
+  /** Uhr und Konto in der Statuszeile nachführen */
+  updateClock(): void {
+    const { clock, economy } = this.game;
+    const key = `Tag ${clock.day} · ${clock.text} · ${formatMoney(economy.balance)}`;
+    if (key === this.clockKey) return;
+    this.clockKey = key;
+    this.clockText.textContent = key;
   }
 
   private renderHint(): void {
@@ -761,8 +799,7 @@ export class TestbenchUI {
     this.offsetWindow?.element.remove();
     this.offsetWindow = null;
     this.offsetFromMachine = false;
-    this.managerWindow?.remove();
-    this.managerWindow = null;
+    this.dropManager();
     this.clipboardWindow?.remove();
     this.clipboardWindow = null;
     this.markAnchor = null;
@@ -806,6 +843,7 @@ export class TestbenchUI {
         partId: this.partId,
         setup: this.setup,
         tutorial: this.tutorial,
+        folder: this.managerPrograms[current]!.folder,
       };
     }
     saveTestbench({
@@ -816,6 +854,7 @@ export class TestbenchUI {
       tutorial: this.tutorial,
       activeProgramId: this.activeProgramId,
       managerPrograms: this.managerPrograms,
+      folders: this.folders,
     });
   }
 
@@ -1062,8 +1101,7 @@ export class TestbenchUI {
   // ------------------------------------------------------------ Offset (OFS) und Werkzeugauswahl
 
   private openOffset(): void {
-    this.managerWindow?.remove();
-    this.managerWindow = null;
+    this.dropManager();
     this.markAnchor = null;
     this.offsetFromMachine = this.mode === 'machine';
     this.machineUi.closePicker();
@@ -1073,10 +1111,15 @@ export class TestbenchUI {
       materialId: this.materialId,
       activeOffset: this.program.header.workOffset,
       onChange: (setup) => {
-        this.machineSetup = setup;
         saveMachineSetup(setup);
         this.session.setTables(setup.toolTable, setup.workOffsets);
       },
+      changePlate: (id) => this.game.changePlate(id),
+      plateStock: (tool) => {
+        const type = plateType(tool);
+        return type ? this.game.plateCount(type.key) : null;
+      },
+      currentSetup: () => this.machineSetup,
       onClose: () => this.closeOffset(),
     });
     this.root.insertBefore(this.offsetWindow.element, this.softkeyBar);
@@ -1130,69 +1173,31 @@ export class TestbenchUI {
 
   private openProgramManager(): void {
     this.mode = 'manager';
-    this.managerSelectedId = this.activeProgramId || this.managerPrograms[0]?.id || null;
     this.renderStatus();
     this.renderMiniClipboard();
-    this.renderProgramManager();
-  }
-
-  private setManagerSoftkeys(): void {
-    this.setSoftkeys([
-      { label: 'Öffnen', action: () => this.openSelectedProgram(), disabled: !this.managerSelectedId },
-      { label: 'Kopieren', action: () => this.copyManagedProgram(), disabled: !this.managerSelectedId },
-      { label: 'Ausschneiden', action: () => this.cutManagedProgram(), disabled: !this.managerSelectedId || this.managerPrograms.length <= 1 },
-      { label: 'Einfügen', action: () => this.pasteManagedProgram(), disabled: !this.managerClipboard },
-      { label: 'Löschen', action: () => this.deleteManagedProgram(), disabled: !this.managerSelectedId || this.managerPrograms.length <= 1 },
-      EMPTY,
-      { label: 'Schließen', action: () => this.closeProgramManager() },
-    ]);
-  }
-
-  private renderProgramManager(): void {
-    this.managerWindow?.remove();
-    const window = el('div', 'dt-program-manager');
-    const title = el('div', 'dt-window-title', 'Programm-Manager');
-    const content = el('div', 'dt-manager-content');
-    const tree = el('div', 'dt-manager-tree');
-    tree.append(
-      el('div', 'dt-manager-machine', `▾ ${BAUER_DL180.name}`),
-      el('div', 'dt-manager-folder', '└ Tutorials'),
+    this.manager = new ProgramManager(
+      {
+        setSoftkeys: (keys, vertical) => this.setSoftkeys(keys, vertical),
+        activeId: () => this.activeProgramId,
+        close: () => this.closeProgramManager(),
+        open: (file) => this.activateManagedProgram(file),
+        changed: (library) => {
+          this.managerPrograms = library.programs;
+          this.folders = library.folders;
+          const active = this.managerPrograms.find((file) => file.id === this.activeProgramId);
+          if (active) this.program.name = active.program.name;
+          this.changed();
+          this.renderStatus();
+        },
+      },
+      { programs: this.managerPrograms, folders: this.folders },
     );
-    const files = el('div', 'dt-manager-files');
-    files.append(el('div', 'dt-manager-path', `${BAUER_DL180.name} / Tutorials`));
-    if (this.managerPrograms.length === 0) {
-      files.append(el('div', 'dt-manager-empty', 'Der Ordner Tutorials ist leer.'));
-    }
-    for (const file of this.managerPrograms) {
-      const row = el('button', 'dt-manager-file', file.program.name);
-      row.type = 'button';
-      row.classList.toggle('dt-selected', file.id === this.managerSelectedId);
-      // Das Neuzeichnen verschluckt den Doppelklick des Browsers, darum selbst erkennen
-      row.addEventListener('click', () => {
-        const now = performance.now();
-        const isDouble = this.lastFileClick?.id === file.id && now - this.lastFileClick.time < 400;
-        this.lastFileClick = isDouble ? null : { id: file.id, time: now };
-        this.managerSelectedId = file.id;
-        if (isDouble) this.openSelectedProgram();
-        else this.renderProgramManager();
-      });
-      files.append(row);
-    }
-    content.append(tree, files);
-    window.append(title, content);
-    this.managerWindow = window;
-    this.root.insertBefore(window, this.softkeyBar);
-    this.setManagerSoftkeys();
+    this.root.insertBefore(this.manager.element, this.softkeyBar);
   }
 
-  private selectedManagedProgram(): ManagedProgram | undefined {
-    return this.managerPrograms.find((file) => file.id === this.managerSelectedId);
-  }
-
-  private openSelectedProgram(): void {
-    const file = this.selectedManagedProgram();
-    if (!file) return;
-    this.activateManagedProgram(file);
+  private dropManager(): void {
+    this.manager?.element.remove();
+    this.manager = null;
   }
 
   private activateManagedProgram(file: ManagedProgram): void {
@@ -1204,76 +1209,16 @@ export class TestbenchUI {
     this.tutorial = file.tutorial;
     this.selected = -1;
     this.markAnchor = null;
-    this.managerWindow?.remove();
-    this.managerWindow = null;
+    this.dropManager();
     this.mode = 'plan';
     this.changed();
     this.renderPlan();
   }
 
   private closeProgramManager(): void {
-    this.managerWindow?.remove();
-    this.managerWindow = null;
+    this.dropManager();
     this.mode = 'plan';
     this.renderPlan();
-  }
-
-  private copyManagedProgram(): void {
-    const file = this.selectedManagedProgram();
-    if (!file) return;
-    this.managerClipboard = { action: 'copy', file: structuredClone(file) };
-    this.renderProgramManager();
-  }
-
-  private cutManagedProgram(): void {
-    const file = this.selectedManagedProgram();
-    if (this.managerPrograms.length <= 1 || !file) return;
-    this.managerClipboard = { action: 'cut', file: structuredClone(file) };
-    this.removeManagedProgram(file);
-  }
-
-  private pasteManagedProgram(): void {
-    if (!this.managerClipboard) return;
-    const { action, file } = this.managerClipboard;
-    const duplicate = action === 'copy';
-    const id = duplicate || this.managerPrograms.some((existing) => existing.id === file.id)
-      ? uniqueProgramId(this.managerPrograms)
-      : file.id;
-    const pasted: ManagedProgram = {
-      ...structuredClone(file),
-      id,
-      program: {
-        ...structuredClone(file.program),
-        name: duplicate ? `${file.program.name}_KOPIE` : file.program.name,
-      },
-    };
-    this.managerPrograms.push(pasted);
-    this.managerSelectedId = pasted.id;
-    this.managerClipboard = null;
-    this.changed();
-    this.renderProgramManager();
-  }
-
-  private deleteManagedProgram(): void {
-    const file = this.selectedManagedProgram();
-    if (this.managerPrograms.length <= 1 || !file || !window.confirm(`„${file.program.name}“ aus Tutorials löschen?`)) return;
-    this.removeManagedProgram(file);
-  }
-
-  private removeManagedProgram(file: ManagedProgram): void {
-    if (this.managerPrograms.length <= 1) return;
-    this.managerPrograms = this.managerPrograms.filter((candidate) => candidate.id !== file.id);
-    this.managerSelectedId = this.managerPrograms[0]?.id ?? null;
-    if (file.id === this.activeProgramId) {
-      const next = this.managerPrograms[0];
-      if (next) {
-        this.activateManagedProgram(next);
-        this.openProgramManager();
-        return;
-      }
-    }
-    this.changed();
-    this.renderProgramManager();
   }
 
   // ------------------------------------------------------------ Eingabemasken
@@ -1520,7 +1465,7 @@ export class TestbenchUI {
 
   /** Softkey „Fase / Radius“: schaltet die Kante um, in deren Feld der Cursor steht. */
   private toggleFocusedEdge(): void {
-    const index = /^edge(d)/.exec(this.focusField ?? '')?.[1];
+    const index = /^edge(\d)/.exec(this.focusField ?? '')?.[1];
     this.toggleEdge(index === undefined ? 0 : Number(index));
   }
 
@@ -1838,6 +1783,7 @@ export class TestbenchUI {
   // ------------------------------------------------------------ Tastatur
 
   private handleKey(event: KeyboardEvent): void {
+    if (!this.active) return;
     if (this.clipboardWindow && event.key === 'Escape') {
       event.preventDefault();
       this.toggleClipboard();
@@ -1877,27 +1823,11 @@ export class TestbenchUI {
       return;
     }
 
-    if (this.mode === 'manager') {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        this.closeProgramManager();
-      } else if (event.key === 'Enter') {
-        event.preventDefault();
-        this.openSelectedProgram();
-      } else if (softkey !== null && !event.ctrlKey && !event.altKey) {
+    if (this.mode === 'manager' && this.manager) {
+      if (this.manager.handleKey(event)) return;
+      if (softkey !== null && !event.ctrlKey && !event.altKey && !(this.manager.editing && !event.shiftKey)) {
         event.preventDefault();
         this.pressSoftkey(softkey, event.shiftKey);
-      } else if (event.key === 'Delete') {
-        this.deleteManagedProgram();
-      } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'c') {
-        event.preventDefault();
-        this.copyManagedProgram();
-      } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'x') {
-        event.preventDefault();
-        this.cutManagedProgram();
-      } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'v') {
-        event.preventDefault();
-        this.pasteManagedProgram();
       }
       return;
     }

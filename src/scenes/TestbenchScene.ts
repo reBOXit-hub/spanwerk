@@ -8,17 +8,19 @@ import { StockProfile } from '../cnc/stock';
 import type { Move, PathPoint } from '../cnc/toolpath';
 import { buildToolShape, type ToolShape } from '../cnc/toolShape';
 import { formatDecimal } from '../core/decimal';
+import type { Game } from '../core/game';
 import { findPart } from '../data/parts';
 import { BAUER_DL180, JAWS } from '../data/machines';
 import { TOOL_CATALOG, type ToolCatalog } from '../data/tools';
 import { createDefaultTestbenchState, loadTestbench } from '../ui/testbenchStorage';
+import { saveGame } from '../ui/gameStorage';
 import { LAYOUT } from '../ui/testbenchStyles';
 import { MachineRenderer } from './machineRenderer';
 import { TestbenchUI, type PreviewRequest, type SimCommand, type SimStatus, type ViewLabel } from '../ui/TestbenchUI';
 import { clipLine, clipPolygon, ViewTransform, type Rect } from '../ui/viewTransform';
 
 /**
- * DIALOG-T-Testbank (M2): Programm eingeben, Vorschau sehen, simulieren und messen.
+ * Steuerung DIALOG-T an der Maschine: Programm eingeben, Vorschau sehen, simulieren und messen.
  * Die Szene zeichnet nur; Prüfung und Simulation macht der CNC-Kern.
  */
 
@@ -123,6 +125,7 @@ export class TestbenchScene extends Phaser.Scene {
 
     const parent = this.game.canvas.parentElement;
     if (!parent) throw new Error('Canvas hat kein Elternelement.');
+    const state = this.registry.get('game') as Game;
     const initial = loadTestbench() ?? createDefaultTestbenchState();
 
     this.ui = new TestbenchUI(
@@ -140,9 +143,20 @@ export class TestbenchScene extends Phaser.Scene {
         },
         machineRenderer: () => this.machine,
         setCursor: (cursor) => this.input.setDefaultCursor(cursor),
+        toWorkshop: () => {
+          state.leaveMachine();
+          this.scene.switch('Workshop');
+        },
       },
       initial,
+      state,
     );
+    this.events.on(Phaser.Scenes.Events.SLEEP, () => this.ui?.setActive(false));
+    this.events.on(Phaser.Scenes.Events.WAKE, () => {
+      this.lastFrame = performance.now();
+      this.ui?.setActive(true);
+      saveGame(state);
+    });
     // Die erste Vorschau lief schon im Konstruktor, als ui noch fehlte: Beschriftung nachholen
     if (this.preview) this.drawPreview();
 
@@ -173,6 +187,7 @@ export class TestbenchScene extends Phaser.Scene {
     const now = performance.now();
     const realSeconds = Math.min(0.25, (now - this.lastFrame) / 1000);
     this.lastFrame = now;
+    this.ui?.updateClock();
     if (this.atMachine && this.ui && this.machine) {
       this.ui.session.update(realSeconds);
       const labels = this.machine.draw(this.ui.session, realSeconds);

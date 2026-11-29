@@ -94,8 +94,31 @@ describe('T, S, M', () => {
     expect(s.spindle.on).toBe(false);
     ok(s.toggleDoor());
     expect(s.applyTsm('SCHLICHTER_35', 1000, 'M3').ok).toBe(false);
+    ok(s.toggleDoor());
     ok(s.applyTsm('SCHRUPPER_80', null, 'M3'));
     expect(s.applyTsm('SCHRUPPER_80', 0, 'M3').ok).toBe(false);
+  });
+});
+
+describe('Offene Tür', () => {
+  it('sperrt Achsen, Handrad, Revolver und Messtaster', () => {
+    const s = session();
+    ok(s.startToolMeasure());
+    ok(s.toggleDoor());
+    // der Taster klappt beim Öffnen ein
+    expect(s.probeOut).toBe(false);
+    const before = { ...s.pos };
+    jog(s, 'X', 1, 1);
+    s.handwheel('Z', -5, 1);
+    expect(s.pos).toEqual(before);
+    expect(s.swivelTurret(1).ok).toBe(false);
+    expect(s.startToolMeasure().ok).toBe(false);
+    expect(s.applyTsm('SCHLICHTER_35', null, 'M3').ok).toBe(false);
+    // Sollwert fürs Lineal gibt es auch in JOG
+    expect(s.controlGap()).not.toBeNull();
+    ok(s.toggleDoor());
+    jog(s, 'X', 1, 0.2);
+    expect(s.pos.x).toBeGreaterThan(before.x);
   });
 });
 

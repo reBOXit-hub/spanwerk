@@ -36,6 +36,14 @@ export function loadMachineSetup(slotCount: number): MachineSetup {
   }
 }
 
+export function clearMachineSetup(): void {
+  try {
+    window.localStorage.removeItem(KEY);
+  } catch {
+    // Speicher gesperrt: nichts zu löschen
+  }
+}
+
 export function saveMachineSetup(setup: MachineSetup): void {
   try {
     window.localStorage.setItem(KEY, JSON.stringify(setup));

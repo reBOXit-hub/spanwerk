@@ -265,6 +265,14 @@ export class ProgramRun {
     return { X: 2 * (move.to.r - p.r), Z: move.to.z - p.z };
   }
 
+  /** Fortschritt 0 … 1 nach gefahrenen Bewegungen */
+  get progressShare(): number {
+    if (this.state === 'fertig' || this.moves.length === 0) return 1;
+    const move = this.currentMove;
+    const length = move ? dist(move.from, move.to) : 0;
+    return Math.min(1, (this.moveIndex + (length > 0 ? Math.min(1, this.progress / length) : 0)) / this.moves.length);
+  }
+
   get stepIndex(): number {
     return this.state === 'fertig' ? -1 : (this.currentMove?.stepIndex ?? -1);
   }

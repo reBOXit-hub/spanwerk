@@ -139,6 +139,16 @@ export class MachineUI {
     for (const element of [this.display, this.panel, this.bubble]) element.remove();
   }
 
+  /** Bediener geht weg: nichts festhalten, kein Lineal, kein Taster */
+  letGo(): void {
+    this.releaseJog();
+    this.closePicker();
+    this.dropRuler();
+    if (this.dialogKind !== 'crash') this.closeDialog();
+    if (this.panelMode === 'werkzeug') this.panelMode = 'start';
+    this.host.setCursor('default');
+  }
+
   private readonly releaseJog = (): void => {
     this.session.jogKey = null;
     this.heldKeys.clear();
@@ -366,6 +376,11 @@ export class MachineUI {
       this.tell('Das Handrad geht nur in JOG.', 'warnung');
       return;
     }
+    const lock = this.session.doorLock;
+    if (!lock.ok) {
+      this.tell(lock.message, 'warnung');
+      return;
+    }
     this.wheelAngle += clicks * 7.5;
     this.wheelDial.setAttribute('transform', `rotate(${this.wheelAngle} 38 38)`);
     this.session.handwheel(this.wheelAxis, clicks, this.wheelStep);
@@ -378,6 +393,11 @@ export class MachineUI {
     }
     if (this.session.emergency) {
       this.tell('Not-Aus ist gedrückt. Löse ihn mit Reset.', 'warnung');
+      return;
+    }
+    const lock = this.session.doorLock;
+    if (!lock.ok) {
+      this.tell(lock.message, 'warnung');
       return;
     }
     this.session.jogKey = { axis, dir, rapid: this.rapid || shift };
@@ -396,6 +416,8 @@ export class MachineUI {
   private toggleDoor(): void {
     const result = this.session.toggleDoor();
     this.dropRuler();
+    // die offene Tür klappt den Messtaster ein
+    if (this.panelMode === 'werkzeug' && this.session.door === 'offen') this.panelMode = 'start';
     if (this.dialogKind === 'rohteil') this.closeDialog();
     if (result.ok) this.message = null;
     this.act(result);
@@ -596,6 +618,7 @@ export class MachineUI {
     this.sub.replaceChildren(
       el('div', 'mc-title', 'Einrichten'),
       ...this.checklistNodes(),
+      ...(this.rulerOn ? this.gapNodes() : []),
       ...(program ? [el('div', 'mc-dim', `Ausspannlänge laut Programm: ${num(s.requiredProtrusion, 1)} mm`)] : []),
     );
   }
@@ -735,6 +758,25 @@ export class MachineUI {
     return 'Auto nicht möglich: Aufmaß unbekannt';
   }
 
+  /** Abstand Schneide – Werkstück: Soll (Steuerung) gegen Ist (Lineal) */
+  private gapNodes(): HTMLElement[] {
+    const s = this.session;
+    const soll = s.controlGap();
+    if (!soll) return [];
+    const box = el('div', 'mc-gap');
+    const measured = (axis: Axis) => {
+      const value = s.ruler[axis];
+      if (value === null) return el('span', 'mc-dim', '–');
+      return el('span', Math.abs(value - soll[axis]) > 0.75 ? 'mc-off' : 'mc-ok', fixed(value, 1));
+    };
+    box.append(
+      el('span', undefined, 'Abstand mm'), el('span', undefined, 'X'), el('span', undefined, 'Z'),
+      el('span', undefined, 'Soll (Steuerung)'), el('span', undefined, fixed(soll.X, 1)), el('span', undefined, fixed(soll.Z, 1)),
+      el('span', undefined, 'Ist (Lineal)'), measured('X'), measured('Z'),
+    );
+    return [box];
+  }
+
   private renderAuto(): void {
     const s = this.session;
     const run = s.run;
@@ -749,22 +791,8 @@ export class MachineUI {
     });
     nodes.push(el('div', 'mc-title', program?.name ?? ''), steps);
     const checking = run && run.halt === 'pruefpunkt' && (run.state === 'halt' || run.state === 'stopp');
-    if (checking) {
-      const gap = s.gapCheck();
-      if (gap) {
-        const box = el('div', 'mc-gap');
-        const measured = (axis: Axis) => {
-          const value = s.ruler[axis];
-          if (value === null) return el('span', 'mc-dim', '–');
-          return el('span', Math.abs(value - gap.soll[axis]) > 0.75 ? 'mc-off' : 'mc-ok', fixed(value, 1));
-        };
-        box.append(
-          el('span', undefined, 'Abstand'), el('span', undefined, 'X'), el('span', undefined, 'Z'),
-          el('span', undefined, 'Steuerung'), el('span', undefined, fixed(gap.soll.X, 1)), el('span', undefined, fixed(gap.soll.Z, 1)),
-          el('span', undefined, 'Lineal'), measured('X'), measured('Z'),
-        );
-        nodes.push(box);
-      }
+    if (checking || this.rulerOn) {
+      nodes.push(...this.gapNodes());
     } else if (!s.busy && !s.clamp?.finished) {
       nodes.push(...this.checklistNodes().filter((n) => n.classList.contains('mc-bad')));
     }
@@ -1239,7 +1267,7 @@ export class MachineUI {
         this.closeDialog();
         this.act(s.timeTravel());
       }, !s.canTimeTravel),
-      this.dialogButton(`Reparieren\n(${fixed(crash.euros, 2)} €)`, () => {
+      this.dialogButton(crash.euros > 0 ? `Reparieren\n(${fixed(crash.euros, 2)} €)` : 'Aufräumen', () => {
         this.closeDialog();
         s.repair();
         this.render();
@@ -1248,7 +1276,7 @@ export class MachineUI {
     box.append(
       el('div', 'mc-dialog-title', `CRASH · ${crash.title}`),
       el('div', undefined, `Heinz: ${crash.explanation}`),
-      el('div', 'mc-cost', `Schaden: ${fixed(crash.euros, 2)} € und ${clock(crash.minutes)} Ausfall (Lernmodus: halbe Kosten).`),
+      el('div', 'mc-cost', `${crash.loss === 'werkzeug' ? `${crash.toolId} ist zerstört und muss neu gekauft werden. ` : crash.loss === 'platte' ? `Die Platte von ${crash.toolId} ist hin, du brauchst eine neue aus dem Lager. ` : ''}Schaden: ${fixed(crash.euros, 2)} € und ${clock(crash.minutes)} Ausfall (Lernmodus: halbe Kosten).`),
       buttons,
     );
     this.dialog = box;
@@ -1278,7 +1306,7 @@ export class MachineUI {
     box.append(
       el('div', 'mc-dialog-title', 'Rüstprotokoll'),
       s.ledger.length === 0 ? el('div', 'mc-dim', 'Noch nichts gebucht.') : table,
-      el('div', 'mc-dim', 'Zeit und Geld werden ab M4 in der Werkstatt abgebucht.'),
+      el('div', 'mc-dim', 'Zeit und Schäden sind auf Uhr und Konto gebucht.'),
     );
     this.dialog = box;
     this.dialogKind = 'protokoll';

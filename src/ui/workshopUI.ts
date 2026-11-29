@@ -1,0 +1,235 @@
+import { PALETTE as P } from '../art/palette';
+import type { GameSpeed } from '../core/clock';
+import { formatMoney } from '../core/economy';
+import type { Game } from '../core/game';
+import { el } from './dom';
+import { PcBrowser, PC_CSS } from './pcBrowser';
+
+/** Anzeigen und Fenster der Werkstatt als HTML über dem Spielbild (interne Pixel, 640 × 360). */
+
+const CSS = `
+.ws-root { position:absolute; width:640px; height:360px; transform-origin:0 0; pointer-events:none;
+  font-family:monospace; font-size:8px; line-height:10px; color:${P.white}; user-select:none; }
+.ws-root * { box-sizing:border-box; }
+.ws-root[hidden] { display:none; }
+.ws-bar { position:absolute; left:0; top:0; width:640px; height:18px; padding:0 6px; display:flex; align-items:center; gap:8px;
+  background:${P.woodDark}; border-bottom:2px solid ${P.wood}; pointer-events:auto; }
+.ws-day { color:${P.woodLight}; white-space:nowrap; }
+.ws-clock { font-size:12px; font-weight:bold; color:${P.warnYellow}; min-width:40px; }
+.ws-clock.late { color:${P.alarm}; }
+.ws-money { margin-left:auto; font-size:12px; font-weight:bold; color:${P.ok}; white-space:nowrap; }
+.ws-money.minus { color:${P.alarm}; }
+.ws-btn { font:inherit; font-size:8px; line-height:9px; padding:1px 5px; color:${P.night}; background:${P.concreteLight};
+  border:1px solid ${P.white}; border-bottom-color:${P.concrete}; border-right-color:${P.concrete}; cursor:pointer; white-space:nowrap; }
+.ws-btn:hover:not(:disabled) { background:${P.warnYellow}; }
+.ws-btn.on { background:${P.coolant}; }
+.ws-speeds { display:flex; gap:2px; }
+.ws-labels { position:absolute; inset:0; overflow:hidden; }
+.ws-label { position:absolute; transform:translate(-50%, -100%); padding:0 3px; white-space:nowrap; color:${P.white};
+  background:${P.night}d9; border:1px solid ${P.machineGrey}; }
+.ws-label.gruen { border-color:${P.ok}; }
+.ws-label.gelb { border-color:${P.warnYellow}; }
+.ws-label.rot { border-color:${P.alarm}; }
+.ws-progress { height:3px; margin:1px 0; background:${P.machineGrey}; }
+.ws-progress div { height:100%; background:${P.ok}; }
+.ws-hint { position:absolute; left:50%; bottom:0; transform:translateX(-50%); padding:1px 8px; white-space:nowrap;
+  background:${P.night}d9; border:1px solid ${P.wood}; border-bottom:0; }
+.ws-hint b { color:${P.warnYellow}; }
+.ws-window { position:absolute; left:190px; top:110px; width:260px; pointer-events:auto; color:${P.night}; background:${P.white};
+  border:2px solid ${P.woodDark}; box-shadow:0 0 0 2px ${P.wood}; }
+.ws-window-title { padding:2px 6px; color:${P.white}; background:${P.woodDark}; font-weight:bold; }
+.ws-window-body { padding:6px; }
+.ws-toast { position:absolute; left:50%; top:24px; transform:translateX(-50%); padding:2px 8px; color:${P.night}; background:${P.white};
+  border:1px solid ${P.woodDark}; white-space:nowrap; }
+.ws-toast[hidden] { display:none; }
+.ws-row { display:flex; justify-content:space-between; padding:1px 0; border-bottom:1px dotted ${P.concrete}; }
+.ws-buttons { display:flex; gap:6px; justify-content:flex-end; padding:0 6px 6px; }
+.ws-buttons .ws-btn { padding:3px 8px; border-color:${P.woodDark}; }
+`;
+
+export interface WorkshopUIHost {
+  endShift(): void;
+}
+
+export interface WorkshopLabel {
+  x: number;
+  y: number;
+  text: string;
+  tone: string;
+  progress: number | null;
+}
+
+export class WorkshopUI {
+  private readonly root = el('div', 'ws-root');
+  private readonly style = el('style');
+  private readonly day = el('span', 'ws-day');
+  private readonly clock = el('span', 'ws-clock');
+  private readonly money = el('span', 'ws-money');
+  private readonly speeds = new Map<GameSpeed, HTMLButtonElement>();
+  private readonly labels = el('div', 'ws-labels');
+  private readonly hint = el('div', 'ws-hint');
+  private window: HTMLElement | null = null;
+  private readonly toast = el('div', 'ws-toast');
+  private toastUntil = 0;
+  private onClose: (() => void) | null = null;
+  private labelKey = '';
+  private hintKey = '';
+
+  constructor(
+    parent: HTMLElement,
+    private readonly game: Game,
+    private readonly host: WorkshopUIHost,
+  ) {
+    this.style.textContent = CSS + PC_CSS;
+    document.head.appendChild(this.style);
+    const bar = el('div', 'ws-bar');
+    const speeds = el('div', 'ws-speeds');
+    const names: readonly (readonly [GameSpeed, string, string])[] = [[0, '❚❚', 'Pause (Leertaste)'], [1, '1×', 'Taste 1'], [2, '2×', 'Taste 2'], [4, '4×', 'Taste 3']];
+    for (const [speed, label, title] of names) {
+      const button = this.button(label, () => this.setSpeed(speed));
+      button.title = title;
+      this.speeds.set(speed, button);
+      speeds.append(button);
+    }
+    const end = this.button('Feierabend', () => this.host.endShift());
+    end.title = 'Den Tag beenden';
+    bar.append(this.day, this.clock, speeds, end, this.money);
+    this.toast.hidden = true;
+    this.root.append(this.labels, bar, this.hint, this.toast);
+    parent.appendChild(this.root);
+    this.update();
+  }
+
+  destroy(): void {
+    this.root.remove();
+    this.style.remove();
+  }
+
+  setActive(active: boolean): void {
+    this.root.hidden = !active;
+  }
+
+  sync(left: number, top: number, zoom: number): void {
+    this.root.style.left = `${left}px`;
+    this.root.style.top = `${top}px`;
+    this.root.style.transform = `scale(${zoom})`;
+  }
+
+  private button(label: string, action: () => void): HTMLButtonElement {
+    const b = el('button', 'ws-btn', label);
+    b.type = 'button';
+    // Tastatur bleibt bei der Spielfigur
+    b.tabIndex = -1;
+    b.addEventListener('click', () => {
+      b.blur();
+      action();
+    });
+    return b;
+  }
+
+  setSpeed(speed: GameSpeed): void {
+    this.game.speed = speed;
+    this.update();
+  }
+
+  /** Kurze Meldung, die von selbst verschwindet */
+  tell(text: string): void {
+    this.toast.textContent = text;
+    this.toast.hidden = false;
+    this.toastUntil = performance.now() + 7000;
+  }
+
+  update(): void {
+    if (!this.toast.hidden && performance.now() > this.toastUntil) this.toast.hidden = true;
+    const { clock, economy } = this.game;
+    this.day.textContent = `Tag ${clock.day} · ${clock.weekday}`;
+    this.clock.textContent = clock.text;
+    this.clock.classList.toggle('late', clock.minute >= 15 * 60);
+    this.money.textContent = formatMoney(economy.balance);
+    this.money.classList.toggle('minus', economy.balance < 0);
+    for (const [speed, button] of this.speeds) button.classList.toggle('on', speed === this.game.speed);
+  }
+
+  setLabels(labels: readonly WorkshopLabel[]): void {
+    const key = JSON.stringify(labels);
+    if (key === this.labelKey) return;
+    this.labelKey = key;
+    this.labels.replaceChildren(
+      ...labels.map((l) => {
+        const box = el('div', `ws-label ${l.tone}`, l.text);
+        box.style.left = `${Math.round(l.x)}px`;
+        box.style.top = `${Math.round(l.y)}px`;
+        if (l.progress !== null) {
+          const bar = el('div', 'ws-progress');
+          const fill = el('div');
+          fill.style.width = `${Math.round(l.progress * 100)}%`;
+          bar.append(fill);
+          box.append(bar);
+        }
+        return box;
+      }),
+    );
+  }
+
+  /** Hinweis unten: was die Taste E gerade tut (null = Laufhilfe) */
+  setHint(target: { label: string; action: string } | null): void {
+    const key = target ? `${target.label}|${target.action}` : '';
+    if (key === this.hintKey && this.hint.hasChildNodes()) return;
+    this.hintKey = key;
+    if (target) this.hint.replaceChildren(el('b', undefined, 'E'), document.createTextNode(`  ${target.label}: ${target.action}`));
+    else this.hint.replaceChildren(el('b', undefined, 'WASD'), document.createTextNode(' oder Pfeile: laufen · Mausklick: hingehen'));
+  }
+
+  // ------------------------------------------------------------ Fenster
+
+  get windowOpen(): boolean {
+    return this.window !== null;
+  }
+
+  openWindow(title: string, body: readonly Node[], closeLabel: string, onClose: () => void = () => {}, wide = false): void {
+    this.window?.remove();
+    const win = el('div', wide ? 'ws-window wide' : 'ws-window');
+    const content = el('div', 'ws-window-body');
+    content.append(...body);
+    const buttons = el('div', 'ws-buttons');
+    buttons.append(this.button(closeLabel, () => this.closeWindow()));
+    win.append(el('div', 'ws-window-title', title), content, buttons);
+    this.window = win;
+    this.onClose = onClose;
+    this.root.append(win);
+  }
+
+  /** Büro-PC als Fenster über der Werkstatt */
+  openPc(changed: () => void): void {
+    this.window?.remove();
+    const pc = new PcBrowser(this.game, { close: () => this.closeWindow(), changed });
+    this.window = pc.element;
+    this.onClose = changed;
+    this.root.append(pc.element);
+  }
+
+  closeWindow(): void {
+    const done = this.onClose;
+    this.window?.remove();
+    this.window = null;
+    this.onClose = null;
+    done?.();
+  }
+
+  /** Tagesabschluss */
+  showDayEnd(onNext: () => void): void {
+    const { clock, economy } = this.game;
+    const { income, expenses } = economy.daySummary(clock.day);
+    const row = (label: string, value: string) => {
+      const line = el('div', 'ws-row');
+      line.append(el('span', undefined, label), el('b', undefined, value));
+      return line;
+    };
+    this.openWindow(
+      `Feierabend · Tag ${clock.day}`,
+      [row('Einnahmen', formatMoney(income)), row('Ausgaben', formatMoney(expenses)), row('Kontostand', formatMoney(economy.balance))],
+      'Nächster Tag',
+      onNext,
+    );
+  }
+}

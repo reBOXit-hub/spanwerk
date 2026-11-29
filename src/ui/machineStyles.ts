@@ -40,7 +40,7 @@ export const MACHINE_CSS = `
 .mc-step { padding:0 3px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .mc-step.on { background:${P.coolant}; color:${P.night}; }
 .mc-step.done { color:${P.screenDim}; }
-.mc-gap { display:grid; grid-template-columns:1fr 50px 50px; margin-top:3px; padding:1px 3px; border:1px solid ${P.warnYellow}; }
+.mc-gap { display:grid; grid-template-columns:1fr 44px 44px; margin-top:3px; padding:1px 3px; border:1px solid ${P.warnYellow}; }
 .mc-gap span { text-align:right; }
 .mc-gap span:nth-child(3n+1) { text-align:left; color:${P.screenDim}; }
 .mc-gap .mc-off { color:${P.alarm}; font-weight:bold; }

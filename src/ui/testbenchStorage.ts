@@ -7,6 +7,8 @@ import {
   EXAMPLE_MATERIAL_ID,
 } from '../data/examplePrograms';
 
+import { DEFAULT_FOLDERS, normalizeFolders, TUTORIAL_FOLDER } from '../cnc/programLibrary';
+
 /**
  * Merkt sich Programmbibliothek und aktives Programm im Browser. Das vollständige
  * Speichersystem kommt in M5.
@@ -20,6 +22,8 @@ export interface ManagedProgram {
   partId: string;
   setup: 1 | 2;
   tutorial: boolean;
+  /** Ordner im Programm-Manager (Pfad) */
+  folder: string;
 }
 
 export interface TestbenchState {
@@ -30,6 +34,7 @@ export interface TestbenchState {
   tutorial: boolean;
   activeProgramId: string;
   managerPrograms: ManagedProgram[];
+  folders: string[];
 }
 
 const HEADER_NUMBERS: (keyof ProgramHeader)[] = ['XA', 'XI', 'ZA', 'ZI', 'ZB', 'XRA', 'ZRA', 'XT', 'ZT', 'SC', 'S1'];
@@ -148,6 +153,7 @@ function normalizeManagedProgram(value: unknown): ManagedProgram | null {
     partId: value.partId,
     setup: value.setup,
     tutorial: value.tutorial,
+    folder: typeof value.folder === 'string' && value.folder !== '' ? value.folder : TUTORIAL_FOLDER,
   };
 }
 
@@ -185,10 +191,10 @@ function addAllowance(file: ManagedProgram): void {
 
 export function createTutorialPrograms(): ManagedProgram[] {
   return [
-    { id: 't1-probestueck', program: createTutorialT1(), materialId: EXAMPLE_MATERIAL_ID, partId: 'probestueck', setup: 1, tutorial: true },
-    { id: 't2-anschlagbolzen', program: createTutorialT2(), materialId: EXAMPLE_MATERIAL_ID, partId: 'anschlagbolzen', setup: 1, tutorial: true },
-    { id: 't3-distanzbolzen-s1', program: createTutorialT3Setup1(), materialId: EXAMPLE_MATERIAL_ID, partId: 'distanzbolzen', setup: 1, tutorial: true },
-    { id: 't3-distanzbolzen-s2', program: createTutorialT3Setup2(), materialId: EXAMPLE_MATERIAL_ID, partId: 'distanzbolzen', setup: 2, tutorial: true },
+    { id: 't1-probestueck', program: createTutorialT1(), materialId: EXAMPLE_MATERIAL_ID, partId: 'probestueck', setup: 1, tutorial: true, folder: TUTORIAL_FOLDER },
+    { id: 't2-anschlagbolzen', program: createTutorialT2(), materialId: EXAMPLE_MATERIAL_ID, partId: 'anschlagbolzen', setup: 1, tutorial: true, folder: TUTORIAL_FOLDER },
+    { id: 't3-distanzbolzen-s1', program: createTutorialT3Setup1(), materialId: EXAMPLE_MATERIAL_ID, partId: 'distanzbolzen', setup: 1, tutorial: true, folder: TUTORIAL_FOLDER },
+    { id: 't3-distanzbolzen-s2', program: createTutorialT3Setup2(), materialId: EXAMPLE_MATERIAL_ID, partId: 'distanzbolzen', setup: 2, tutorial: true, folder: TUTORIAL_FOLDER },
   ];
 }
 
@@ -199,7 +205,7 @@ export function createDefaultTestbenchState(): TestbenchState {
   return stateFromProgram(starter, managerPrograms);
 }
 
-function stateFromProgram(file: ManagedProgram, managerPrograms: ManagedProgram[]): TestbenchState {
+function stateFromProgram(file: ManagedProgram, managerPrograms: ManagedProgram[], folders: string[] = [...DEFAULT_FOLDERS]): TestbenchState {
   return {
     program: file.program,
     materialId: file.materialId,
@@ -208,6 +214,7 @@ function stateFromProgram(file: ManagedProgram, managerPrograms: ManagedProgram[
     tutorial: file.tutorial,
     activeProgramId: file.id,
     managerPrograms,
+    folders,
   };
 }
 
@@ -228,6 +235,7 @@ function migrateLegacy(data: Record<string, unknown>): TestbenchState | null {
         partId,
         setup,
         tutorial,
+        folder: TUTORIAL_FOLDER,
       };
   if (matching) {
     const index = managerPrograms.findIndex((candidate) => candidate.id === matching.id);
@@ -251,7 +259,8 @@ export function loadTestbench(): TestbenchState | null {
     const activeId = typeof data.activeProgramId === 'string' ? data.activeProgramId : '';
     managerPrograms.forEach(makeRoomForJaws);
     const active = managerPrograms.find((file) => file.id === activeId) ?? managerPrograms[0];
-    if (active) return stateFromProgram(active, managerPrograms);
+    const folders = normalizeFolders(data.folders, managerPrograms.map((file) => file.folder));
+    if (active) return stateFromProgram(active, managerPrograms, folders);
 
     const fallback = createTutorialPrograms();
     const starter = fallback[0];
@@ -271,6 +280,7 @@ export function loadTestbench(): TestbenchState | null {
         tutorial: data.tutorial,
         activeProgramId: '',
         managerPrograms: [],
+        folders,
       };
     }
     return stateFromProgram({ ...starter, id: '' }, []);

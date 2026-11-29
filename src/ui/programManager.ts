@@ -1,0 +1,428 @@
+import {
+  createFolder,
+  cleanProgramName,
+  deleteFolder,
+  emptyProgram,
+  folderDepth,
+  folderName,
+  isInside,
+  MAX_DEPTH,
+  movedPath,
+  renameFolder,
+  TUTORIAL_FOLDER,
+} from '../cnc/programLibrary';
+import { BAUER_DL180 } from '../data/machines';
+import { findMaterial, MATERIALS } from '../data/materials';
+import { findPart, TUTORIAL_PARTS } from '../data/parts';
+import { el, EMPTY, NO_KEYS, type Softkey } from './dom';
+import type { ManagedProgram } from './testbenchStorage';
+
+/**
+ * Programm-Manager: Ordnerbaum links, Programme des Ordners rechts. Neue Programme und
+ * Ordner anlegen, umbenennen, kopieren, verschieben, löschen.
+ */
+export interface LibraryState {
+  programs: ManagedProgram[];
+  folders: string[];
+}
+
+export interface ProgramManagerHost {
+  setSoftkeys(keys: Softkey[], vertical?: Softkey[]): void;
+  /** Bibliothek hat sich geändert (übernehmen und speichern) */
+  changed(library: LibraryState): void;
+  open(file: ManagedProgram): void;
+  close(): void;
+  /** Programm, das gerade auf der Steuerung liegt */
+  activeId(): string;
+}
+
+type Form =
+  | { type: 'programm'; name: string; materialId: string; partId: string; setup: 1 | 2 }
+  | { type: 'ordner'; name: string }
+  | { type: 'umbenennen'; name: string };
+
+function uniqueId(programs: readonly ManagedProgram[]): string {
+  const ids = new Set(programs.map((p) => p.id));
+  const base = `program-${Date.now()}`;
+  let id = base;
+  for (let n = 1; ids.has(id); n++) id = `${base}-${n}`;
+  return id;
+}
+
+export class ProgramManager {
+  readonly element = el('div', 'dt-program-manager');
+  private programs: ManagedProgram[];
+  private folders: string[];
+  /** geöffneter Ordner */
+  private folder: string;
+  private selectedId: string | null;
+  private clipboard: { action: 'copy' | 'cut'; file: ManagedProgram } | null = null;
+  private form: Form | null = null;
+  private note = '';
+  private error = false;
+  private lastClick: { id: string; time: number } | null = null;
+
+  constructor(
+    private readonly host: ProgramManagerHost,
+    library: LibraryState,
+  ) {
+    this.programs = [...library.programs];
+    this.folders = [...library.folders];
+    const active = this.programs.find((p) => p.id === host.activeId());
+    this.folder = active?.folder ?? TUTORIAL_FOLDER;
+    this.selectedId = active?.id ?? null;
+    this.render();
+  }
+
+  get editing(): boolean {
+    return this.form !== null;
+  }
+
+  private get selected(): ManagedProgram | undefined {
+    return this.programs.find((p) => p.id === this.selectedId);
+  }
+
+  private get filesHere(): ManagedProgram[] {
+    return this.programs.filter((p) => p.folder === this.folder);
+  }
+
+  private commit(note: string): void {
+    this.note = note;
+    this.error = false;
+    this.host.changed({ programs: [...this.programs], folders: [...this.folders] });
+    this.render();
+  }
+
+  private fail(message: string): void {
+    this.note = message;
+    this.error = true;
+    this.render();
+  }
+
+  // ------------------------------------------------------------ Aktionen
+
+  private openSelected(): void {
+    const file = this.selected;
+    if (file) this.host.open(file);
+  }
+
+  private openForm(form: Form): void {
+    this.form = form;
+    this.note = '';
+    this.error = false;
+    this.render();
+  }
+
+  private cancelForm(): void {
+    this.form = null;
+    this.note = '';
+    this.error = false;
+    this.render();
+  }
+
+  private nameTaken(name: string, except: string | null): boolean {
+    return this.programs.some((p) => p.id !== except && p.folder === this.folder && p.program.name === name);
+  }
+
+  private acceptForm(): void {
+    const form = this.form;
+    if (!form) return;
+    if (form.type === 'ordner') {
+      const result = createFolder(this.folders, this.folder, form.name);
+      if (!result.ok) return this.fail(result.message);
+      this.folders = result.folders;
+      this.folder = result.path;
+      this.selectedId = null;
+      this.form = null;
+      return this.commit(`Ordner „${folderName(result.path)}“ angelegt.`);
+    }
+    if (form.type === 'umbenennen' && !this.selected) {
+      const from = this.folder;
+      const result = renameFolder(this.folders, from, form.name);
+      if (!result.ok) return this.fail(result.message);
+      this.folders = result.folders;
+      this.folder = result.path;
+      this.programs = this.programs.map((p) => ({ ...p, folder: movedPath(p.folder, from, result.path) }));
+      this.form = null;
+      return this.commit('Ordner umbenannt.');
+    }
+    const name = cleanProgramName(form.name);
+    if (!name) return this.fail('Gib dem Programm einen Namen.');
+    if (this.nameTaken(name, form.type === 'umbenennen' ? this.selectedId : null)) return this.fail(`Ein Programm „${name}“ gibt es in diesem Ordner schon.`);
+    if (form.type === 'umbenennen') {
+      this.programs = this.programs.map((p) => (p.id === this.selectedId ? { ...p, program: { ...p.program, name } } : p));
+      this.form = null;
+      return this.commit('Programm umbenannt.');
+    }
+    const part = findPart(form.partId);
+    const file: ManagedProgram = {
+      id: uniqueId(this.programs),
+      program: emptyProgram(name),
+      materialId: part?.material ?? form.materialId,
+      partId: part?.id ?? '',
+      setup: part?.setup2StockOutline ? form.setup : 1,
+      tutorial: false,
+      folder: this.folder,
+    };
+    this.programs.push(file);
+    this.selectedId = file.id;
+    this.form = null;
+    this.commit(`${name} angelegt.`);
+    // gleich weiter in den Arbeitsplan
+    this.host.open(file);
+  }
+
+  private copy(): void {
+    const file = this.selected;
+    if (!file) return;
+    this.clipboard = { action: 'copy', file: structuredClone(file) };
+    this.note = `${file.program.name} kopiert. Öffne den Zielordner und drück „Einfügen“.`;
+    this.error = false;
+    this.render();
+  }
+
+  private cut(): void {
+    const file = this.selected;
+    if (!file) return;
+    this.clipboard = { action: 'cut', file };
+    this.note = `${file.program.name} wird verschoben. Öffne den Zielordner und drück „Einfügen“.`;
+    this.error = false;
+    this.render();
+  }
+
+  private paste(): void {
+    if (!this.clipboard) return;
+    const { action, file } = this.clipboard;
+    let name = file.program.name;
+    if (action === 'cut') {
+      const still = this.programs.find((p) => p.id === file.id);
+      if (!still) return this.fail('Das Programm gibt es nicht mehr.');
+      if (this.nameTaken(name, file.id)) return this.fail(`Ein Programm „${name}“ gibt es in diesem Ordner schon.`);
+      this.programs = this.programs.map((p) => (p.id === file.id ? { ...p, folder: this.folder } : p));
+      this.selectedId = file.id;
+      this.clipboard = null;
+      return this.commit(`${name} verschoben.`);
+    }
+    for (let n = 1; this.nameTaken(name, null); n++) name = `${file.program.name}_KOPIE${n > 1 ? n : ''}`;
+    const copy: ManagedProgram = { ...structuredClone(file), id: uniqueId(this.programs), folder: this.folder };
+    copy.program.name = name;
+    this.programs.push(copy);
+    this.selectedId = copy.id;
+    this.commit(`${name} eingefügt.`);
+  }
+
+  private remove(): void {
+    const file = this.selected;
+    if (!file) {
+      const result = deleteFolder(this.folders, this.folder, this.programs.map((p) => p.folder));
+      if (!result.ok) return this.fail(result.message);
+      const name = folderName(this.folder);
+      this.folders = result.folders;
+      this.folder = result.path || TUTORIAL_FOLDER;
+      return this.commit(`Ordner „${name}“ gelöscht.`);
+    }
+    if (this.programs.length <= 1) return this.fail('Das letzte Programm bleibt erhalten.');
+    if (file.id === this.host.activeId()) return this.fail('Dieses Programm liegt gerade auf der Steuerung. Öffne zuerst ein anderes.');
+    if (!window.confirm(`„${file.program.name}“ löschen?`)) return;
+    this.programs = this.programs.filter((p) => p.id !== file.id);
+    if (this.clipboard?.file.id === file.id && this.clipboard.action === 'cut') this.clipboard = null;
+    this.selectedId = null;
+    this.commit(`${file.program.name} gelöscht.`);
+  }
+
+  private rename(): void {
+    if (!this.selected && this.folder === TUTORIAL_FOLDER) return this.fail('Der Ordner Tutorials behält seinen Namen.');
+    this.openForm({ type: 'umbenennen', name: this.selected?.program.name ?? folderName(this.folder) });
+  }
+
+  // ------------------------------------------------------------ Darstellung
+
+  private render(): void {
+    const tree = el('div', 'dt-manager-tree');
+    tree.append(el('div', 'dt-manager-machine', `▾ ${BAUER_DL180.name}`));
+    for (const path of this.folders) {
+      const count = this.programs.filter((p) => isInside(p.folder, path)).length;
+      const row = el('button', 'dt-manager-folder', `${'  '.repeat(folderDepth(path))}└ ${folderName(path)}`);
+      row.type = 'button';
+      row.append(el('span', 'dt-manager-count', String(count)));
+      row.classList.toggle('dt-selected', path === this.folder);
+      row.addEventListener('click', () => {
+        this.folder = path;
+        this.selectedId = null;
+        this.form = null;
+        this.note = '';
+        this.render();
+      });
+      tree.append(row);
+    }
+
+    const files = el('div', 'dt-manager-files');
+    files.append(el('div', 'dt-manager-path', `${BAUER_DL180.name} / ${this.folder.replaceAll('/', ' / ')}`));
+    if (this.filesHere.length === 0) files.append(el('div', 'dt-manager-empty', 'Hier liegen keine Programme. Mit „Neu“ legst du eins an.'));
+    for (const file of this.filesHere) files.append(this.fileRow(file));
+
+    const right = el('div', 'dt-manager-right');
+    right.append(files);
+    if (this.form) right.append(this.renderForm(this.form));
+    if (this.note) right.append(el('div', this.error ? 'dt-issue fehler' : 'dt-offset-note', this.error ? `✖ ${this.note}` : this.note));
+    const content = el('div', 'dt-manager-content');
+    content.append(tree, right);
+    this.element.replaceChildren(el('div', 'dt-window-title', 'Programm-Manager'), content);
+    this.setKeys();
+    const first = this.element.querySelector<HTMLInputElement>('input');
+    first?.focus();
+    first?.select();
+  }
+
+  private fileRow(file: ManagedProgram): HTMLButtonElement {
+    const row = el('button', 'dt-manager-file', file.program.name);
+    row.type = 'button';
+    const part = findPart(file.partId);
+    const steps = file.program.steps.length;
+    row.append(el('span', 'dt-manager-info', `${part ? part.name : 'frei'} · ${findMaterial(file.materialId)?.name ?? '?'} · ${steps} ${steps === 1 ? 'Schritt' : 'Schritte'}`));
+    row.classList.toggle('dt-selected', file.id === this.selectedId);
+    row.classList.toggle('dt-cut', this.clipboard?.action === 'cut' && this.clipboard.file.id === file.id);
+    // Das Neuzeichnen verschluckt den Doppelklick des Browsers, darum selbst erkennen
+    row.addEventListener('click', () => {
+      const now = performance.now();
+      const isDouble = this.lastClick?.id === file.id && now - this.lastClick.time < 400;
+      this.lastClick = isDouble ? null : { id: file.id, time: now };
+      this.selectedId = file.id;
+      this.form = null;
+      this.note = '';
+      if (isDouble) this.openSelected();
+      else this.render();
+    });
+    return row;
+  }
+
+  private renderForm(form: Form): HTMLElement {
+    const box = el('div', 'dt-manager-form');
+    const title = form.type === 'programm' ? `Neues Programm in „${folderName(this.folder)}“` : form.type === 'ordner' ? `Neuer Ordner in „${folderName(this.folder)}“` : 'Umbenennen';
+    box.append(el('div', 'dt-title', title));
+    const grid = el('div', 'dt-form');
+    const label = (text: string) => {
+      const l = el('label');
+      l.append(el('b', undefined, text));
+      return l;
+    };
+    const name = el('input', 'dt-input');
+    name.type = 'text';
+    name.spellcheck = false;
+    name.autocomplete = 'off';
+    name.maxLength = 24;
+    name.value = form.name;
+    name.addEventListener('input', () => {
+      form.name = name.value;
+    });
+    grid.append(label('Name'), name, el('span', 'dt-unit', form.type === 'programm' ? 'z. B. HB0042_S1' : ''));
+    if (form.type === 'programm') {
+      const select = (options: readonly (readonly [string, string])[], value: string, onChange: (v: string) => void, disabled = false) => {
+        const s = el('select', 'dt-input');
+        for (const [v, text] of options) {
+          const o = el('option', undefined, text);
+          o.value = v;
+          s.append(o);
+        }
+        s.value = value;
+        s.disabled = disabled;
+        s.addEventListener('change', () => {
+          onChange(s.value);
+          this.render();
+        });
+        return s;
+      };
+      const part = findPart(form.partId);
+      grid.append(
+        label('Zeichnung'),
+        select([['', 'keine (freies Programm)'], ...TUTORIAL_PARTS.filter((p) => p.dimensions.length > 0).map((p) => [p.id, `${p.name} ${p.drawingNumber}`] as const)], form.partId, (v) => {
+          form.partId = v;
+        }),
+        el('span', 'dt-unit', ''),
+        label('Werkstoff'),
+        select(MATERIALS.map((m) => [m.id, m.name] as const), part?.material ?? form.materialId, (v) => {
+          form.materialId = v;
+        }, part !== undefined),
+        el('span', 'dt-unit', part ? 'laut Zeichnung' : ''),
+      );
+      if (part?.setup2StockOutline) {
+        grid.append(
+          label('Aufspannung'),
+          select([['1', 'Seite 1'], ['2', 'Seite 2']], String(form.setup), (v) => {
+            form.setup = v === '2' ? 2 : 1;
+          }),
+          el('span', 'dt-unit', ''),
+        );
+      }
+    }
+    box.append(grid);
+    return box;
+  }
+
+  private setKeys(): void {
+    if (this.form) {
+      this.host.setSoftkeys(NO_KEYS, [
+        EMPTY, EMPTY, EMPTY, EMPTY, EMPTY, EMPTY,
+        { label: 'Ab-\nbrechen\n(Esc)', action: () => this.cancelForm() },
+        { label: 'Über-\nnehmen\n(Enter)', action: () => this.acceptForm() },
+      ]);
+      return;
+    }
+    const file = this.selected;
+    this.host.setSoftkeys([
+      { label: 'Öffnen', action: () => this.openSelected(), disabled: !file },
+      { label: 'Neu', action: () => this.openForm({ type: 'programm', name: '', materialId: '11SMnPb30', partId: '', setup: 1 }) },
+      { label: 'Neuer\nOrdner', action: () => this.openForm({ type: 'ordner', name: '' }), disabled: folderDepth(this.folder) >= MAX_DEPTH },
+      { label: 'Kopieren', action: () => this.copy(), disabled: !file },
+      { label: 'Aus-\nschneiden', action: () => this.cut(), disabled: !file },
+      { label: 'Einfügen', action: () => this.paste(), disabled: !this.clipboard },
+      { label: file ? 'Löschen' : 'Ordner\nlöschen', action: () => this.remove() },
+      { label: 'Schließen', action: () => this.host.close() },
+    ], [
+      { label: 'Um-\nbenennen', action: () => this.rename() },
+      { label: 'Ordner in\noberster\nEbene', action: () => this.newTopFolder() },
+      EMPTY, EMPTY, EMPTY, EMPTY, EMPTY, EMPTY,
+    ]);
+  }
+
+  private newTopFolder(): void {
+    this.folder = '';
+    this.selectedId = null;
+    this.openForm({ type: 'ordner', name: '' });
+  }
+
+  /** true, wenn die Taste hier verarbeitet wurde */
+  handleKey(event: KeyboardEvent): boolean {
+    if (this.form) {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        this.acceptForm();
+      } else if (event.key === 'Escape') {
+        event.preventDefault();
+        if (this.folder === '') this.folder = TUTORIAL_FOLDER;
+        this.cancelForm();
+      } else return false;
+      return true;
+    }
+    const ctrl = event.ctrlKey || event.metaKey;
+    const key = event.key.toLowerCase();
+    if (event.key === 'Escape') this.host.close();
+    else if (event.key === 'Enter') this.openSelected();
+    else if (event.key === 'Delete') this.remove();
+    else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') this.step(event.key === 'ArrowUp' ? -1 : 1);
+    else if (ctrl && key === 'c') this.copy();
+    else if (ctrl && key === 'x') this.cut();
+    else if (ctrl && key === 'v') this.paste();
+    else return false;
+    event.preventDefault();
+    return true;
+  }
+
+  private step(delta: number): void {
+    const files = this.filesHere;
+    if (files.length === 0) return;
+    const now = files.findIndex((f) => f.id === this.selectedId);
+    this.selectedId = files[Math.min(files.length - 1, Math.max(0, now + delta))]!.id;
+    this.render();
+  }
+}

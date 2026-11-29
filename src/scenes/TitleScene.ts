@@ -2,13 +2,14 @@ import * as Phaser from 'phaser';
 import { PALETTE, toColorNumber } from '../art/palette';
 import { TURNING_TOOL } from '../art/sprites';
 import { GAME_HEIGHT, GAME_WIDTH } from '../core/scaling';
+import { loadSave, startGame } from '../ui/gameStorage';
 
 const FONT = 'monospace';
 
 /**
  * Platzhalter-Titelbild: Schriftzug, ein Pixel-Drehmeißel und
  * „Klicken zum Starten“ (Browser erlauben Ton erst nach dem ersten Klick).
- * Ein Klick öffnet die DIALOG-T-Testbank.
+ * Gibt es einen Spielstand, kann man fortsetzen oder neu anfangen.
  */
 export class TitleScene extends Phaser.Scene {
   constructor() {
@@ -54,8 +55,9 @@ export class TitleScene extends Phaser.Scene {
       ease: 'Sine.easeInOut',
     });
 
+    const save = loadSave();
     const prompt = this.add
-      .text(centerX, 265, 'Klicken zum Starten', {
+      .text(centerX, 258, save ? `Fortsetzen (Tag ${save.day})` : 'Klicken zum Starten', {
         fontFamily: FONT,
         fontSize: '12px',
         color: PALETTE.white,
@@ -64,16 +66,36 @@ export class TitleScene extends Phaser.Scene {
     this.tweens.add({ targets: prompt, alpha: 0.2, duration: 600, yoyo: true, repeat: -1 });
 
     this.add
-      .text(GAME_WIDTH - 6, GAME_HEIGHT - 6, 'M3 · v0.1.0', {
+      .text(GAME_WIDTH - 6, GAME_HEIGHT - 6, 'M4 · v0.1.0', {
         fontFamily: FONT,
         fontSize: '8px',
         color: PALETTE.woodLight,
       })
       .setOrigin(1, 1);
 
-    this.input.once('pointerdown', () => {
-      // Die Werkstatt fehlt noch, darum geht es direkt zur Steuerung (Testbank)
-      this.scene.start('Testbench');
+    if (!save) {
+      this.input.once('pointerdown', () => this.begin(true));
+      return;
+    }
+    prompt.setInteractive({ useHandCursor: true }).on('pointerdown', () => this.begin(false));
+    const fresh = this.add
+      .text(centerX, 284, 'Neues Spiel', { fontFamily: FONT, fontSize: '10px', color: PALETTE.concreteLight })
+      .setOrigin(0.5)
+      .setInteractive({ useHandCursor: true });
+    let sure = false;
+    fresh.on('pointerdown', () => {
+      if (sure) {
+        this.begin(true);
+        return;
+      }
+      sure = true;
+      fresh.setText('Spielstand überschreiben? Noch einmal klicken').setColor(PALETTE.alarm);
     });
+  }
+
+  private begin(fresh: boolean): void {
+    this.input.setDefaultCursor('default');
+    this.registry.set('game', startGame(fresh));
+    this.scene.start('Workshop');
   }
 }

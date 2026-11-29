@@ -27,6 +27,14 @@ export const TESTBENCH_CSS = `
 .dt-status { position:absolute; ${box(LAYOUT.status)} background:${P.screenLine}; color:${P.white};
   padding:1px 4px; white-space:nowrap; overflow:hidden; pointer-events:auto; }
 .dt-status b { color:${P.warnYellow}; font-weight:bold; }
+.dt-root[hidden] { display:none; }
+.dt-status-info { position:absolute; right:0; top:0; height:12px; display:flex; align-items:center; gap:5px; padding-left:6px;
+  background:${P.screenLine}; }
+.dt-clock { color:${P.warnYellow}; }
+.dt-leave { height:12px; font:inherit; font-weight:bold; line-height:9px; padding:0 5px; border:1px solid ${P.white}; color:${P.night};
+  background:${P.warnYellow}; cursor:pointer; }
+.dt-leave:hover:not(:disabled) { background:${P.white}; }
+.dt-leave:disabled { color:${P.concrete}; background:${P.machineGrey}; border-color:${P.machineGrey}; cursor:default; }
 .dt-clipboard-toggle { position:absolute; right:2px; top:0; height:11px; font:inherit; font-size:8px;
   line-height:8px; padding:0 3px; border:1px solid ${P.white}; color:${P.night}; background:${P.warnYellow}; cursor:pointer; }
 .dt-left { position:absolute; ${box(LAYOUT.left)} background:${P.screenPanel}; border:1px solid ${P.screenLine};
@@ -161,14 +169,26 @@ select.dt-input { padding:0; height:11px; }
 .dt-clipboard-controls { flex:none; display:flex; gap:3px; justify-content:flex-end; padding:3px 0; }
 .dt-clipboard-control { font:inherit; font-size:8px; line-height:9px; color:${P.night}; background:${P.concreteLight};
   border:1px solid ${P.white}; padding:1px 4px; cursor:pointer; }
-.dt-program-manager { position:absolute; z-index:9; left:32px; top:22px; width:576px; height:292px;
+.dt-program-manager { position:absolute; z-index:9; left:8px; top:18px; width:578px; height:300px;
   display:flex; flex-direction:column; pointer-events:auto; background:${P.screenPanel};
   border:1px solid ${P.warnYellow}; box-shadow:0 0 0 2px ${P.screenBg}; }
 .dt-program-manager .dt-window-title { flex:none; margin:0; }
 .dt-manager-content { display:grid; grid-template-columns:172px 1fr; gap:5px; flex:1; min-height:0; padding:4px; }
 .dt-manager-tree { border-right:1px solid ${P.screenLine}; padding-right:4px; color:${P.screenDim}; }
 .dt-manager-machine { color:${P.warnYellow}; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-.dt-manager-folder { padding-left:8px; margin-top:3px; color:${P.screenText}; }
+.dt-manager-tree { overflow:auto; scrollbar-width:thin; }
+.dt-manager-folder { display:flex; justify-content:space-between; width:100%; padding:1px 3px; font:inherit; line-height:11px; text-align:left;
+  color:${P.screenText}; background:transparent; border:0; cursor:pointer; white-space:pre; overflow:hidden; }
+.dt-manager-folder:hover { background:${P.screenLine}; }
+.dt-manager-folder.dt-selected { background:${P.coolant}; color:${P.night}; }
+.dt-manager-count { opacity:0.7; }
+.dt-manager-right { min-width:0; min-height:0; display:flex; flex-direction:column; gap:4px; }
+.dt-manager-right .dt-manager-files { flex:1; }
+.dt-manager-info { float:right; color:${P.screenDim}; }
+.dt-manager-file.dt-selected .dt-manager-info, .dt-manager-file:hover .dt-manager-info { color:${P.night}; }
+.dt-manager-file.dt-cut { opacity:0.5; }
+.dt-manager-form { flex:none; padding:3px; border:1px solid ${P.warnYellow}; background:${P.screenBg}; }
+.dt-manager-form .dt-form { grid-template-columns:70px 170px 1fr; }
 .dt-manager-files { min-width:0; overflow:auto; border:1px solid ${P.screenLine}; background:${P.screenBg}; }
 .dt-manager-path { padding:2px 4px; color:${P.screenDim}; border-bottom:1px solid ${P.screenLine}; }
 .dt-manager-file { display:block; width:100%; padding:2px 4px; font:inherit; line-height:11px; text-align:left;

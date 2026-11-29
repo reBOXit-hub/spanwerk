@@ -1,6 +1,9 @@
+import { SHIFT_MINUTES } from './shift';
+
 /**
- * Zeit- und Geldwerte fürs Einrichten und für Schäden (M3). Alles Startwerte fürs Balancing.
- * In M3 landen sie nur im Rüstprotokoll, ab M4 bucht die Werkstatt sie wirklich ab.
+ * Zeit- und Geldwerte fürs Einrichten und für Schäden. Alles Startwerte fürs Balancing.
+ * Platten und Werkzeuge kosten hier nichts: Sie sind kaputt und müssen nachgekauft werden.
+ * Das Spiel bucht sie auf Uhr und Konto (core/game.ts).
  */
 export const ACTION_MINUTES = {
   /** Rohteil spannen oder umspannen */
@@ -13,6 +16,8 @@ export const ACTION_MINUTES = {
   nullpunktManuell: 3,
   /** Teil entnehmen */
   entnehmen: 1,
+  /** neue Platte einsetzen */
+  platteWechseln: 5,
   /** ein Merkmal mit dem Messschieber messen */
   messen: 0.5,
   /** Rohteil in der Serie wechseln */
@@ -33,12 +38,12 @@ export interface DamageData {
   timeText: string;
 }
 
-/** Ein Arbeitstag hat 16 Spielstunden (6 bis 22 Uhr). */
-const DAY = 16 * 60;
+/** Ein Arbeitstag im Einschichtbetrieb */
+const DAY = SHIFT_MINUTES;
 
 export const DAMAGES: Readonly<Record<DamageLevel, DamageData>> = {
-  platte: { label: 'Schneidplatte gebrochen', euros: 15, minutes: 20, timeText: '20 min' },
-  halter: { label: 'Werkzeug und Halter beschädigt', euros: 100, minutes: 60, timeText: '1 Stunde' },
+  platte: { label: 'Schneidplatte gebrochen', euros: 0, minutes: 20, timeText: '20 min' },
+  halter: { label: 'Werkzeug und Halter zerstört', euros: 0, minutes: 60, timeText: '1 Stunde' },
   revolver: { label: 'Revolver verstellt', euros: 350, minutes: DAY, timeText: '1 Tag Reparatur' },
   futter: { label: 'Futter und Revolver beschädigt', euros: 700, minutes: 2.5 * DAY, timeText: '2–3 Tage Reparatur' },
 };

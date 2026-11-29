@@ -1,11 +1,7 @@
 import {
-  addTool,
-  buildTool,
   findTool,
   loadTool,
   magazineTools,
-  removeTool,
-  replaceCuttingEdge,
   slotOf,
   unloadTool,
   updateTool,
@@ -226,7 +222,7 @@ interface FormField {
 }
 
 interface FormState {
-  type: 'neu' | 'aendern' | 'verschleiss' | 'nullpunkt';
+  type: 'aendern' | 'verschleiss' | 'nullpunkt';
   draft: Record<string, string>;
   error: string;
 }
@@ -237,6 +233,12 @@ export interface OffsetWindowOptions {
   /** Nullpunkt, den das aktive Programm verwendet */
   activeOffset: string;
   onChange(setup: MachineSetup): void;
+  /** neue Platte aus dem Lager einsetzen */
+  changePlate(toolId: string): { ok: boolean; message: string };
+  /** Platten im Lager für dieses Werkzeug, null = braucht keine */
+  plateStock(tool: ToolEntry): number | null;
+  /** Werkzeuge und Nullpunkte, wie sie gerade gelten */
+  currentSetup(): MachineSetup;
   onClose(): void;
 }
 
@@ -332,31 +334,18 @@ export class OffsetWindow {
     this.render();
   }
 
-  private deleteSelected(): void {
-    const row = this.currentRow();
-    if (!row?.tool) return;
-    const id = row.tool.id;
-    if (row.slot === null && !window.confirm(`Werkzeug „${id}“ löschen?`)) return;
-    if (this.apply(removeTool(this.setup.toolTable, id), `${id} gelöscht.`)) this.rowKey = 'P1';
-    this.render();
-  }
-
   private newEdge(): void {
     const tool = this.currentRow()?.tool;
     if (!tool) return;
-    this.apply(replaceCuttingEdge(this.setup.toolTable, tool.id), `${tool.id}: neue Schneide, Verschleiß und Korrektur auf 0.`);
+    const result = this.options.changePlate(tool.id);
+    this.setup = this.options.currentSetup();
+    this.note = result.ok ? result.message : `✖ ${result.message}`;
     this.render();
   }
 
   private openForm(type: FormState['type']): void {
     const tool = this.currentRow()?.tool;
-    if (type === 'neu') {
-      this.form = {
-        type,
-        error: '',
-        draft: { kind: 'drehen-aussen', id: '', insertAngle: '55', noseRadius: '0,4', cuttingWidth: '3', diameter: '8', lengthX: '60', lengthZ: '30' },
-      };
-    } else if (type === 'aendern' && tool) {
+    if (type === 'aendern' && tool) {
       this.form = {
         type,
         error: '',
@@ -401,18 +390,18 @@ export class OffsetWindow {
     }
     const kind = form.draft.kind as ToolKind;
     const fields: FormField[] = [
-      { key: 'kind', label: 'Typ', options: KIND_OPTIONS, readOnly: form.type === 'aendern' },
-      { key: 'id', label: 'Name', readOnly: form.type === 'aendern' },
+      { key: 'kind', label: 'Typ', options: KIND_OPTIONS, readOnly: true },
+      { key: 'id', label: 'Name', readOnly: true },
     ];
     if (kind === 'drehen-aussen') {
       fields.push(
-        { key: 'insertAngle', label: 'Plattenwinkel', unit: '°', options: ['35', '55', '80'].map((v) => ({ value: v, label: `${v}°` })) },
-        { key: 'noseRadius', label: 'Eckenradius rε', unit: 'mm' },
+        { key: 'insertAngle', label: 'Plattenwinkel', readOnly: true, unit: '°', options: ['35', '55', '80'].map((v) => ({ value: v, label: `${v}°` })) },
+        { key: 'noseRadius', label: 'Eckenradius rε', readOnly: true, unit: 'mm' },
       );
     } else if (kind === 'abstecher') {
-      fields.push({ key: 'cuttingWidth', label: 'Schneidenbreite', unit: 'mm' });
+      fields.push({ key: 'cuttingWidth', label: 'Schneidenbreite', readOnly: true, unit: 'mm' });
     } else {
-      fields.push({ key: 'diameter', label: 'Bohrer-Ø', unit: 'mm' });
+      fields.push({ key: 'diameter', label: 'Bohrer-Ø', readOnly: true, unit: 'mm' });
     }
     fields.push({ key: 'lengthX', label: 'Länge X', unit: 'mm' }, { key: 'lengthZ', label: 'Länge Z', unit: 'mm' });
     return fields;
@@ -448,37 +437,11 @@ export class OffsetWindow {
       this.render();
       return;
     }
-    const built = buildTool({
-      id: form.draft.id ?? '',
-      kind: form.draft.kind as ToolKind,
-      insertAngle: Number(form.draft.insertAngle),
-      noseRadius: numberOf('noseRadius') ?? undefined,
-      cuttingWidth: numberOf('cuttingWidth') ?? undefined,
-      diameter: numberOf('diameter') ?? undefined,
-      lengthX: numberOf('lengthX')!,
-      lengthZ: numberOf('lengthZ')!,
-    });
-    if (form.type === 'neu') {
-      if (this.apply(addTool(table, built), `${built.id} liegt im Magazin. Mit „Laden“ kommt es in den Revolver.`)) {
-        this.rowKey = `M:${built.id}`;
-        this.form = null;
-      }
-    } else {
-      const old = findTool(table, built.id);
-      if (!old) return;
-      // Einsatzgrenzen und Verschleiß bleiben, Geometrie und Längen ändern sich
-      const changed: ToolEntry = {
-        ...old,
-        label: built.label,
-        insertAngle: built.insertAngle,
-        noseRadius: built.noseRadius,
-        cuttingWidth: built.cuttingWidth,
-        diameter: built.diameter,
-        lengthX: built.lengthX,
-        lengthZ: built.lengthZ,
-      };
-      if (this.apply(updateTool(table, changed), `${built.id} geändert.`)) this.form = null;
-    }
+    // Die Geometrie gehört zum gekauften Werkzeug; ändern lassen sich nur die Längen
+    const old = findTool(table, form.draft.id ?? '');
+    if (!old) return;
+    const changed: ToolEntry = { ...old, lengthX: numberOf('lengthX')!, lengthZ: numberOf('lengthZ')! };
+    if (this.apply(updateTool(table, changed), `${old.id} geändert.`)) this.form = null;
     this.render();
   }
 
@@ -516,7 +479,7 @@ export class OffsetWindow {
   }
 
   private defaultNote(): string {
-    if (this.tab === 'liste') return 'Werkzeuge im Revolver sind eingebaut und im Programm wählbar. Länge X und Z misst du in JOG mit „Werkzeug vermessen“.';
+    if (this.tab === 'liste') return 'Neue Werkzeuge kaufst du am Büro-PC. Werkzeuge im Revolver sind eingebaut und im Programm wählbar. Länge X und Z misst du in JOG mit „Werkzeug vermessen“.';
     if (this.tab === 'verschleiss') return 'Verschleiß entsteht beim Bearbeiten an der Maschine. ΔX/ΔZ korrigieren das Maß, z. B. ΔX = −0,05 macht den Ø 0,05 mm kleiner.';
     return 'Nullpunkte setzt du in JOG mit „Werkstück vermessen“ (Auto oder Z ankratzen). Das Programm nutzt ' + this.options.activeOffset + '.';
   }
@@ -584,7 +547,7 @@ export class OffsetWindow {
 
   private wearList(): HTMLElement {
     const material = findMaterial(this.options.materialId);
-    const { table, body } = this.table(['Platz', 'Typ', 'Name', 'ΔX', 'ΔZ', 'Standzeit', 'Schnittzeit', 'Verschleiß'], 'dt-wear-list');
+    const { table, body } = this.table(['Platz', 'Typ', 'Name', 'ΔX', 'ΔZ', 'Standzeit', 'Schnittzeit', 'Verschleiß', 'Platten'], 'dt-wear-list');
     for (const row of this.rows()) {
       const t = row.tool;
       if (!t) continue;
@@ -598,8 +561,9 @@ export class OffsetWindow {
       fill.style.width = `${Math.min(100, percent)}%`;
       bar.append(fill);
       const cell = el('div', 'dt-wear-cell');
-      cell.append(bar, el('span', undefined, `${percent} %`));
-      body.append(this.toolRowElement(row, [placeText(row), toolIcon(t), t.id, num(t.wearX), num(t.wearZ), life, `${num(t.cuttingMinutes, 1)} min`, cell]));
+      cell.append(bar, el('span', undefined, t.broken ? 'gebrochen' : `${percent} %`));
+      const plates = this.options.plateStock(t);
+      body.append(this.toolRowElement(row, [placeText(row), toolIcon(t), t.id, num(t.wearX), num(t.wearZ), life, `${num(t.cuttingMinutes, 1)} min`, cell, plates === null ? '–' : String(plates)]));
     }
     return table;
   }
@@ -624,8 +588,7 @@ export class OffsetWindow {
     const form = this.form!;
     const box = el('div', 'dt-offset-form');
     const titles: Record<FormState['type'], string> = {
-      neu: 'Neues Werkzeug (kommt ins Magazin)',
-      aendern: 'Werkzeug ändern',
+      aendern: 'Werkzeuglängen ändern',
       verschleiss: 'Verschleißkorrektur',
       nullpunkt: 'Nullpunkt ändern',
     };
@@ -699,11 +662,11 @@ export class OffsetWindow {
     let vertical: Softkey[];
     if (this.tab === 'liste') {
       vertical = [
-        { label: 'Neues\nWerkzeug', action: () => this.openForm('neu') },
-        { label: 'Ändern', action: () => this.openForm('aendern'), disabled: !tool },
+        { label: 'Längen\nändern', action: () => this.openForm('aendern'), disabled: !tool },
         { label: 'Laden', action: () => this.loadSelected(), disabled: !tool || row?.slot !== null },
         { label: 'Entladen', action: () => this.unloadSelected(), disabled: !tool || row?.slot === null },
-        { label: 'Löschen', action: () => this.deleteSelected(), disabled: !tool || row?.slot !== null },
+        EMPTY,
+        EMPTY,
         EMPTY,
         EMPTY,
         EMPTY,
@@ -711,7 +674,7 @@ export class OffsetWindow {
     } else if (this.tab === 'verschleiss') {
       vertical = [
         { label: 'Ändern\nΔX / ΔZ', action: () => this.openForm('verschleiss'), disabled: !tool },
-        { label: 'Neue\nSchneide', action: () => this.newEdge(), disabled: !tool },
+        { label: 'Neue\nPlatte', action: () => this.newEdge(), disabled: !tool || this.options.plateStock(tool) === null },
         EMPTY,
         EMPTY,
         EMPTY,

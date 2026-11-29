@@ -55,14 +55,15 @@ Automation und Personal übernehmen nach und nach Einrichten, Fertigen und Liefe
 
 ### Zeit im Spiel
 
-- Ein Spieltag läuft von 6 bis 22 Uhr und dauert bei 1× etwa 12 Minuten Echtzeit.
+- Ein Arbeitstag im Einschichtbetrieb hat 10 Stunden (6 bis 16 Uhr) und dauert in der Werkstatt bei 1× etwa 8 Minuten Echtzeit; „Feierabend“ beendet ihn früher.
 - Geschwindigkeiten: Pause, 1×, 2×, 4×. Nachts laufen nur automatisierte Maschinen weiter.
-- Im Programmier-Editor, in der Zeichnung und im Shop steht die Zeit still (Einstellung, Standard: an).
+- An der Steuerung, in der Zeichnung und am PC steht die Zeit still (Einstellung, Standard: an); an der Maschine vergeht sie durch Handgriffe und echte Laufzeit. Reicht eine Arbeit über den Feierabend, geht sie am nächsten Morgen weiter.
+- Verlässt man die Maschine, läuft nur ein eingefahrenes Programm bis zum Ende durch; sie ist dabei in der Werkstatt sichtbar in Bewegung. Beim Einfahren hält sie an und wartet. Umspannen, Entnehmen und Messen macht man ohne Automation immer selbst.
 - Bearbeitungszeiten berechnet das Spiel echt aus deinem Programm; die Spieluhr läuft nur schneller als die Echtzeit.
 
 ### Ein typischer Spieltag
 
-1. Morgens liegen zwei Anfragen im Fax. Du nimmst fünf Lagerbolzen für Hof Brinkmann an und lehnst die Titanwelle ab, weil dir das Werkzeug fehlt.
+1. Morgens liegen zwei Anfragen im E-Mail-Postfach. Du nimmst fünf Lagerbolzen für Hof Brinkmann an und lehnst die Titanwelle ab, weil dir das Werkzeug fehlt.
 2. Du bestellst Rundstahl Ø 30 und kaufst eine Schlichtplatte mit kleinerem Eckenradius.
 3. Im Editor programmierst du Seite 1 und Seite 2, simulierst und behebst eine Kollision mit dem Futter.
 4. An der Maschine vermisst du die Werkzeuge, setzt den Nullpunkt und fährst das Erstteil im Einzelsatz ein.
@@ -75,9 +76,9 @@ Das Tutorial ist der erste Spieltag in der Garage: Meister Heinz führt dich in 
 
 ### Startsituation
 
-- Du erbst die Garagenwerkstatt deines Großonkels: eine CNC-Drehmaschine von 1994, Werkbank, Regal, Bandsäge, Faxgerät und 2.000 € Startkapital.
+- Du erbst die Garagenwerkstatt deines Großonkels: eine CNC-Drehmaschine von 1994, Werkbank, Regal, Bandsäge, Büro-PC und 2.000 € Startkapital.
 - Meister Heinz, pensionierter Zerspanungsmeister von nebenan, ist Mentor und Erklärer. Er hat für jede Lage einen Spruch („Früher haben wir das mit der Feile gemacht.“).
-- Startwerkzeuge: HSS-Spiralbohrer Ø 6, 8 und 10 mm, ein Schrupp-Drehmeißel und ein Schlicht-Drehmeißel, beide mit Wendeschneidplatte (WSP).
+- Startwerkzeuge: HSS-Spiralbohrer Ø 6, 8 und 10 mm, ein Schrupp- und ein Schlicht-Drehmeißel mit Wendeschneidplatte (WSP), ein 3-mm-Abstecher und je zwei Ersatzplatten. Im Regal liegen ein paar Stangenreste.
 
 ### Tutorial-Lektionen
 
@@ -120,7 +121,7 @@ Aufträge sind die Haupteinnahmequelle; ob sich einer lohnt, entscheidest du anh
 - **Angebot schreiben** (ab Kapitel 3): Bei Anfragen kalkulierst du den Preis selbst und trittst gegen andere Betriebe an.
 - **Zu spät oder fehlerhaft geliefert:** Vertragsstrafe, Reklamation, Ruf sinkt deutlich.
 
-Die Auftragsquellen wachsen mit: Faxgerät in der Garage, E-Mail am Büro-PC ab der kleinen Halle, Telefon für Eilaufträge, Messe-Events für neue Kunden und Rahmenverträge mit wiederkehrenden Lieferungen.
+Die Auftragsquellen wachsen mit: E-Mail am Büro-PC, Telefon für Eilaufträge, Messe-Events für neue Kunden und Rahmenverträge mit wiederkehrenden Lieferungen.
 
 ### Kunden (alle Namen fiktiv)
 
@@ -216,8 +217,9 @@ m = \frac{\pi}{4} \cdot d^2 \cdot L \cdot \rho
 Beispiel: Rundstahl Ø 30 mm wiegt bei ρ = 7,85 g/cm³ etwa 5,55 kg pro Meter.
 
 - Lieferung sofort (+40 %), am nächsten Morgen (Normalpreis) oder als Großmenge (−15 %, 3 Tage).
-- Die Bandsäge schneidet Stangen auf Länge; das kostet Zeit und 2 mm Schnittverlust je Schnitt.
-- Das Stangenregal hat begrenzten Platz.
+- Die Säge am Materiallager schneidet Stangen zu Scheiben; das kostet 2 min und 2 mm Schnittverlust je Schnitt. Reste ab 100 mm kommen zurück ins Regal.
+- Das Stangenregal hat Platz für 24 Stangen. Gesägte Scheiben kann man auch fertig kaufen (1,50 € je Stück Zuschlag); Großmenge gibt es ab 50 kg.
+- Gekauft wird am Büro-PC im Browser. Das ERP zeigt Bestand, Lieferungen und Konto; die Suche findet alle Werkstoffe und führt zum Händler.
 - Späne sammelst du im Container und verkaufst sie als Schrott; Messingspäne bringen am meisten.
 
 ## 8. Werkzeuge & Werkzeugshop
@@ -245,7 +247,7 @@ Werkzeuge sind dein wichtigstes Kapital: Ohne passendes Werkzeug ist ein Merkmal
 | Messmittel | siehe Abschnitt 11 | Start bis Kapitel 5 |
 | Spannmittel | harte und weiche Backen, Spannzangen, Reitstockspitze | Start bis Kapitel 3 |
 
-Händler und Marken im Shop sind fiktiv; Sonderangebote und ein Gebrauchtmarkt sorgen für Abwechslung.
+Werkzeuge verkauft „Schneidwerk Kuhn“. Artikel, deren Zyklus es noch nicht gibt, sind sichtbar, aber gesperrt. Händler und Marken im Shop sind fiktiv; Sonderangebote und ein Gebrauchtmarkt sorgen für Abwechslung.
 
 ### Werkzeugeigenschaften
 
@@ -254,7 +256,7 @@ Händler und Marken im Shop sind fiktiv; Sonderangebote und ein Gebrauchtmarkt s
 - **Spanformer F / M / R** (Schlichten, Mittel, Schruppen): entscheidet, ob Späne brechen.
 - **Einsatzbereich:** maximale Schnitttiefe, Vorschubbereich, Einstellwinkel, Schneidenlage.
 - **Standzeit** in Schnittminuten und Zahl der nutzbaren Ecken je Platte (z. B. 2 oder 4).
-- **Kosten:** Halter einmalig, Platten als Verbrauchsmaterial.
+- **Kosten:** Halter einmalig, Platten als Verbrauchsmaterial. Gekaufte Werkzeuge liegen sofort im virtuellen Magazin; jedes steckt nur in einer Maschine gleichzeitig. Platten wechselt man an der Maschine unter OFS aus dem Lager.
 
 ### Verschleiß
 
@@ -310,11 +312,12 @@ Die fiktive Steuerung DIALOG-T (Arbeitsname) ist an Siemens ShopTurn angelehnt: 
 - **Maschinenansicht:** JOG und AUTO wechseln von der Steuerung vor die Maschine; man schaut durchs Fenster in den Arbeitsraum. Eine eigene Taste „Zur Maschine“ gibt es nicht.
 - **Maschinensteuertafel:** Achstasten mit Eilgang, Handrad, NC-Start (grün), NC-Stopp (rot), Reset, Tür, Not-Aus und **ein** Drehregler für den Vorschub (0–120 %, wirkt auch auf den Eilgang). Die Drehzahl bestimmt immer das Programm, in JOG die Eingabe unter T, S, M. JOG, Einzelsatz, AUTO, Programm und Programm-Manager sind separate, kleinere quadratische Tasten.
 - **Handrad:** elektronisch, Achse X oder Z wählbar, Schrittweiten 0,001 / 0,01 / 0,1 / 1 mm (X als Durchmesser).
+- **Tür:** Bei offener Tür bewegt sich nichts: keine Achse, kein Handrad, kein Revolver; der Messtaster klappt ein und fährt nicht aus.
 - **Revolver:** Alle Plätze sind zu sehen, belegte mit ihrem Werkzeug, freie mit Verschlussdeckel (Start: 3 von 8 belegt). Beim Werkzeugwechsel dreht er sich sichtbar.
 - **Revolver schwenken:** Zwei Tasten (Rev. vor und zurück) holen in JOG die Werkzeuge der Reihe nach in Arbeitsstellung, auch bei ausgeklapptem Messtaster.
 - **JOG-Softkeys:** T, S, M · Werkzeug vermessen · Werkstück vermessen. Unter T, S, M wählt man das Werkzeug im selben Fenster wie in den Zyklen, dazu Drehzahl S und Drehrichtung M3 oder M4 (S leer = nur Werkzeugwechsel). Ausgeschaltet wird die Spindel mit Reset. Die Werkzeuge schneiden mit M3; mit M4 bricht die Schneide beim Kontakt.
 - **Bedienbereiche:** Maschine, Parameter (Werkzeugliste, Verschleiß, Nullpunkte), Programm, Programm-Manager, Diagnose.
-- **Programm-Manager:** Über die separate Taste erreichbar; die CNC-Dateien liegen unter `Bauer DL 180 / Tutorials`. T1–T3 lassen sich öffnen, kopieren, ausschneiden, einfügen und löschen. Neue Programme werden vorerst nicht angelegt.
+- **Programm-Manager:** Über die separate Taste erreichbar. „Neu“ legt ein Programm an (zu einer Zeichnung oder frei, einfach zum Ausprobieren). Ordner und Unterordner (bis 4 Ebenen) sortieren die Programme, etwa nach Kunden; alles lässt sich öffnen, umbenennen, kopieren, verschieben und löschen. Die Tutorials T1–T3 liegen im Ordner `Tutorials`.
 - **Werkzeugliste:** Platz, Typ, Name, Schneide D, Länge X und Z, Radius, Schneidenlage, Plattenwinkel, Verschleiß ΔX und ΔZ.
 - **Hilfebild:** Jede Eingabemaske zeigt eine Skizze, die den gerade gewählten Parameter markiert.
 - **Eingabe:** Maus und Tastatur; Dezimalpunkt und Dezimalkomma werden beide angenommen.
@@ -414,7 +417,7 @@ Vor jedem neuen Teil richtest du die Maschine ein; ein sauber eingefahrenes und 
 5. Werkzeuge vermessen: immer mit dem ausklappenden Messtaster; seine Flächen werden mit Achstasten oder Handrad in X und Z angefahren, die Achse hält beim Antasten von selbst. Nach einem Plattenwechsel oder Crash neu vermessen. Ungemessene Werkzeuge liegen zufällig um 0,2 bis 1,5 mm daneben.
 6. Werkstück-Nullpunkt setzen: bei der Stange mit **Auto** (Backenvorderkante plus Bearbeitungsmaß ZB). Bei der zweiten Seite oder einem gesägten Stück **manuell**: Werkzeug und Drehzahl wählen, mit dem Handrad an die Planfläche kratzen und das Aufmaß eingeben (steht noch 0,5 mm, dann 0,5). In der Serie gilt der Nullpunkt weiter, weil das nächste Teil am selben Anschlag sitzt.
 7. Programm wählen und simulieren.
-8. Einfahren: AUTO, Einzelsatz an, Vorschubregler herunter. Vor dem ersten Schnitt jedes Werkzeugs hält die Maschine am **Prüfpunkt**. Zum Nachmessen: NC-Stopp (hält auch die Spindel an), Tür auf, Lineal mit der Maus ans Teil halten und mit dem Abstand der Steuerung vergleichen; dann Tür zu und NC-Start oder Reset. Halt 1 stoppt nach jedem Satz, Halt 2 nach jedem Zyklus.
+8. Einfahren: AUTO, Einzelsatz an, Vorschubregler herunter. Vor dem ersten Schnitt jedes Werkzeugs hält die Maschine am **Prüfpunkt**. Zum Nachmessen: NC-Stopp (hält auch die Spindel an), Tür auf, Lineal mit der Maus ans Teil halten; Soll (Steuerung) und Ist (Lineal) stehen nebeneinander; dann Tür zu und NC-Start oder Reset. Halt 1 stoppt nach jedem Satz, Halt 2 nach jedem Zyklus.
 9. Nach dem Abstechen fällt das Teil in die Späne. Tür öffnen, der Zeiger wird zur Hand, Teil herausnehmen, am Messplatz messen und entscheiden (verwenden oder Ausschuss).
 10. Mit dem ersten verwendeten Teil ist das Programm freigegeben. In der Serie läuft es ohne Halt durch; ohne Automation wird jedes Teil von Hand herausgenommen und neu gespannt. Gespannt wird direkt nach dem Herausnehmen, gemessen (freiwillig) auch, während das nächste Teil läuft.
 
@@ -422,7 +425,7 @@ Zwei Welten: Die Simulation kennt nur, was die Steuerung glaubt (Werkzeuglängen
 
 **Späne und Funken:** Späne haben die Farbe des Werkstoffs. Über der Grenze von Schnittgeschwindigkeit, Vorschub, Schnitttiefe oder Spindelleistung werden sie zu Funken, der Verschleiß steigt stark; ab 160 % bricht die Schneide. Jede Überlast nennt Zyklus, Werkzeug, Wert und Grenze; kurze Berührungen an einer Schulter zählen nicht.
 
-**Zeit und Geld:** Beim Überlegen steht die Uhr. Handlungen kosten feste Zeit (Startwerte: spannen 5, Werkzeug vermessen 4, Nullpunkt 1 bis 3, entnehmen 1 min, je Maß 0,5 min), dazu die echte Laufzeit und 10 s je Halt. Geld kosten nur Schäden: Platte 15 €, Halter 100 €, Revolver 350 € und 1 Tag, Futter 700 € und 2–3 Tage; bis 30 % Vorschub eine Stufe milder. In M3 steht das im Rüstprotokoll, ab M4 wird es abgebucht.
+**Zeit und Geld:** Beim Überlegen steht die Uhr. Handlungen kosten feste Zeit (Startwerte: spannen 5, Werkzeug vermessen 4, Nullpunkt 1 bis 3, entnehmen 1 min, je Maß 0,5 min), dazu die echte Laufzeit und 10 s je Halt. Geld kosten nur Schäden: Platte und Halter sind kaputt und müssen nachgekauft werden (Platte etwa 15 €, Werkzeug etwa 100 €), Revolver 350 € und 1 Arbeitstag, Futter 700 € und 2–3 Tage; bis 30 % Vorschub eine Stufe milder. Zeit und Schäden werden sofort auf Uhr und Konto gebucht; das Rüstprotokoll listet sie auf.
 
 ### Messen & Qualität
 
@@ -510,7 +513,7 @@ Die Werkstatt baust du auf einem Kachelraster aus; kurze Wege und eine kluge Ano
 
 | Ausbaustufe | Fläche in Kacheln | Platz für | Kosten (Startwert) |
 | --- | --- | --- | --- |
-| Garage | 10 × 8 | 1 Maschine, Werkbank, Regal, Bandsäge | Start |
+| Garage | 10 × 8 | 1 Maschine, Materiallager, Werkbank, Werkzeugwagen, Büroecke, Versandtisch | Start |
 | Kleine Halle | 24 × 16 | 3 Maschinen, Büro, Messplatz | 30.000 € |
 | Große Halle | 40 × 24 | 8 Maschinen, Messraum, Pausenraum | 120.000 € |
 | Gewerbepark | 2 Hallen und Hof | 15 und mehr Maschinen, Roboterzellen | 400.000 € |
@@ -662,7 +665,7 @@ Sounds und Musik erzeugt das Spiel live über die Web-Audio-Schnittstelle des Br
 | Kühlmittel | Plätschern |
 | Futter spannt | hydraulisches Zischen |
 | Alarm und Crash | Piepen, Metallknall, kurzer Moment Stille |
-| Oberfläche | Softkey-Klick, Kasse bei Lieferung, Fax oder Telefon bei neuem Auftrag |
+| Oberfläche | Softkey-Klick, Kasse bei Lieferung, E-Mail-Ton oder Telefon bei neuem Auftrag |
 
 ### Musik
 
@@ -723,11 +726,11 @@ Gespielt wird mit Maus und Tastatur; die CNC-Steuerung lässt sich komplett per 
 | Taste | Funktion |
 | --- | --- |
 | W, A, S, D oder Pfeiltasten | Spielfigur bewegen |
-| E | interagieren (Maschine, Regal, PC) |
+| E oder Mausklick | hingehen und benutzen (Maschine, Regal, PC) |
 | Mausrad | zoomen |
 | rechte Maustaste ziehen | Kamera verschieben |
 | Leertaste | Zeit anhalten oder fortsetzen |
-| 1 bis 4 (Werkstatt) | Spielgeschwindigkeit |
+| 1 bis 3 (Werkstatt) | Spielgeschwindigkeit 1×, 2×, 4× |
 | B | Bau-Modus |
 | Tab | Auftragsbuch |
 | Esc | Fenster schließen oder Pausenmenü |
@@ -806,7 +809,7 @@ Gebaut wird in elf Meilensteinen; nach M5 gibt es eine spielbare Demo mit Tutori
 | M1 CNC-Kern | Programmkopf, Zyklus Abspanen, Werkzeugbahn, 2D-Materialabtrag, Tests | ein Testprogramm das richtige Profil erzeugt und alle Tests grün sind |
 | M2 Zeichnung & Prüfung | Bauteildaten, Programm-Manager für T1–T3, dauerhaftes Klemmbrett mit Zoom/Verschieben, genaues Simulationsprofil, Messung, einfacher Abstich, T2 und T3 mit Umspannen | T2 und T3 spielbar sind und die Messwerte stimmen |
 | M3 Maschine bedienen | Maschinenansicht, JOG, Handrad, Messtaster, Nullpunkt, Einzelsatz, Vorschubregler, Crash, Messplatz mit Prüfprotokoll, Serie von Hand | ein fehlerhaftes Programm crasht und ein richtiges sauber einfährt |
-| M4 Werkstatt | Draufsicht, Spielfigur, Zeit, Aufträge per Fax, Geld, Werkzeugshop | ein Auftrag vom Fax bis zur Lieferung durchläuft |
+| M4 Werkstatt | Draufsicht, Spielfigur, Zeit, Aufträge per E-Mail, ERP, Lager, Einkauf, Geld, Versand, Maschinenpflege | ein Auftrag von der E-Mail bis zur Lieferung durchläuft |
 | M5 Menüs & Speichern | Startmenü, Pausenmenü, Einstellungen, Speicherplätze, Autosave, Export und Import | Speichern, Neuladen und Import ohne Verlust klappen (Demo-Stand) |
 | M6 Sound & Musik | Synth-Geräusche, Musik-Sequenzer, Lautstärke-Kanäle | jedes Ereignis aus Abschnitt 17 hörbar ist |
 | M7 Mehr Zyklen | Kontur, Bohren, Einstich, Freistich, Gewinde, Verschleiß, weiche Backen | Tutorial T1–T6 und Kapitel 1 komplett spielbar sind |

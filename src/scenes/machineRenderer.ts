@@ -572,7 +572,9 @@ export class MachineRenderer {
     const gap = session.realGap();
     const value = session.readRuler(axis);
     if (!gap || value === null) return;
-    const text = `${formatDecimal(value, 1)} mm`;
+    const soll = session.controlGap();
+    const text = `Ist ${formatDecimal(value, 1)}${soll ? ` · Soll ${formatDecimal(soll[axis], 1)}` : ''} mm`;
+    const tone = !soll ? PALETTE.warnYellow : Math.abs(value - soll[axis]) > 0.75 ? PALETTE.alarm : PALETTE.ok;
     if (axis === 'X') {
       const z0 = this.z(mouse.x);
       this.box(z0, z0 + width, maxR, maxR + length, COLOR.steelLight);
@@ -580,7 +582,7 @@ export class MachineRenderer {
       for (let n = 10; n < length; n += 10) this.pushLabel(labels, this.x(z0 + 3.4), this.y(maxR + n), String(n), PALETTE.night);
       const y = this.y(tip.r - rho);
       this.pxRect(this.x(z0) - 4, y, this.x(tip.z) - this.x(z0) + 8, 1, COLOR.alarm);
-      this.pushLabel(labels, this.x(z0) - 22, y - 1, text, PALETTE.warnYellow);
+      this.pushLabel(labels, Math.max(INNER.x + 56, this.x(z0) - 56), y - 7, text, tone);
     } else {
       const r0 = this.r(mouse.y);
       const dir = gap.Z >= 0 ? 1 : -1;
@@ -589,7 +591,7 @@ export class MachineRenderer {
       for (let n = 10; n < length; n += 10) this.pushLabel(labels, this.x(front + dir * n), this.y(r0 - 3.9), String(n), PALETTE.night);
       const x = this.x(tip.z - rho);
       this.pxRect(x, this.y(tip.r), 1, this.y(r0 - width) - this.y(tip.r) + 4, COLOR.alarm);
-      this.pushLabel(labels, x, this.y(r0 - width) + 9, text, PALETTE.warnYellow);
+      this.pushLabel(labels, x, this.y(r0 - width) + 9, text, tone);
     }
   }
 

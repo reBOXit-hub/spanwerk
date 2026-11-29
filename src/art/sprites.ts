@@ -1,4 +1,5 @@
 import { PALETTE } from './palette';
+import { WORKSHOP_SPRITES } from './workshopSprites';
 
 /**
  * Ein Sprite ist ein kleines Pixelraster als Text.
@@ -45,4 +46,4 @@ export const TURNING_TOOL: PixelSprite = {
 };
 
 /** Alle Sprites, die beim Start erzeugt werden. */
-export const ALL_SPRITES: readonly PixelSprite[] = [TURNING_TOOL];
+export const ALL_SPRITES: readonly PixelSprite[] = [TURNING_TOOL, ...WORKSHOP_SPRITES];

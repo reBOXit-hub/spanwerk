@@ -1,0 +1,510 @@
+import * as Phaser from 'phaser';
+import { PALETTE, toColorNumber } from '../art/palette';
+import { LATHE_LAMP, LATHE_WINDOW, playerKey, WALK_FRAMES, type Facing } from '../art/workshopSprites';
+import { LIMITS } from '../cnc/machineSession';
+import type { Game } from '../core/game';
+import { TILE, TileMap, type Point } from '../core/grid';
+import { machineStatus, type MachineStatus } from '../core/machineStatus';
+import { describeStock } from '../core/materialStore';
+import { GAME_HEIGHT, GAME_WIDTH } from '../core/scaling';
+import { CHIP_COLORS } from '../data/materials';
+import { SHIFT_END, SHIFT_START } from '../data/shift';
+import { DECOR_TILES, GARAGE, PLACE_TEXTS, PLAYER_START, REACH, WALK_SPEED, WORKSHOP_OBJECTS, type WorkshopObject } from '../data/workshop';
+import { el } from '../ui/dom';
+import { saveGame } from '../ui/gameStorage';
+import { materialView, toolView } from '../ui/warehouseViews';
+import { WorkshopUI } from '../ui/workshopUI';
+
+/** Werkstatt in der Draufsicht: herumlaufen und Plätze benutzen. Zeichnet nur den Zustand des Kerns. */
+
+const ZOOM = 2;
+const ROOM_W = GARAGE.width * TILE;
+const ROOM_H = GARAGE.height * TILE;
+const WALL_H = 32;
+const CENTER = { x: ROOM_W / 2, y: 52 } as const;
+const c = toColorNumber;
+
+const MOVE_KEYS: Readonly<Record<string, readonly [number, number]>> = {
+  KeyW: [0, -1], ArrowUp: [0, -1],
+  KeyS: [0, 1], ArrowDown: [0, 1],
+  KeyA: [-1, 0], ArrowLeft: [-1, 0],
+  KeyD: [1, 0], ArrowRight: [1, 0],
+};
+
+interface Chip {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  life: number;
+  color: number;
+}
+
+export class WorkshopScene extends Phaser.Scene {
+  private state!: Game;
+  private ui: WorkshopUI | null = null;
+  private readonly map = new TileMap<WorkshopObject>(GARAGE.width, GARAGE.height, WORKSHOP_OBJECTS, DECOR_TILES);
+  private pos: Point = { ...PLAYER_START };
+  private facing: Facing = 'down';
+  private walkTime = 0;
+  private readonly held = new Set<string>();
+  /** Weg nach einem Mausklick und was am Ende benutzt wird */
+  private path: Point[] = [];
+  private pending: WorkshopObject | null = null;
+  private player!: Phaser.GameObjects.Image;
+  private latheImage!: Phaser.GameObjects.Image;
+  private fx!: Phaser.GameObjects.Graphics;
+  private marker!: Phaser.GameObjects.Graphics;
+  private light!: Phaser.GameObjects.Graphics;
+  private wallClock!: Phaser.GameObjects.Graphics;
+  private readonly images = new Map<string, Phaser.GameObjects.Image>();
+  private chips: Chip[] = [];
+  private spindlePhase = 0;
+  private lastFrame = performance.now();
+  private overlayKey = '';
+  private savedMinute = 0;
+  private dayEndShown = false;
+
+  constructor() {
+    super('Workshop');
+  }
+
+  create(): void {
+    this.state = this.registry.get('game') as Game;
+    this.pos = { ...(this.state.player ?? PLAYER_START) };
+    // Steht die gespeicherte Stelle jetzt im Weg, beginnt man am Startplatz
+    if (!this.map.fits(this.pos.x, this.pos.y)) this.pos = { ...PLAYER_START };
+    this.cameras.main.setBackgroundColor(PALETTE.night).setZoom(ZOOM).centerOn(CENTER.x, CENTER.y);
+
+    this.buildRoom();
+    const parent = this.game.canvas.parentElement;
+    if (!parent) throw new Error('Canvas hat kein Elternelement.');
+    this.ui = new WorkshopUI(parent, this.state, { endShift: () => this.endShift() });
+
+    window.addEventListener('keydown', this.onKeyDown);
+    window.addEventListener('keyup', this.onKeyUp);
+    window.addEventListener('blur', this.onBlur);
+    this.input.on('pointerdown', (p: Phaser.Input.Pointer) => this.onClick(p.worldX, p.worldY));
+    this.input.on('pointermove', (p: Phaser.Input.Pointer) => {
+      this.input.setDefaultCursor(this.objectAt(p.worldX, p.worldY) ? 'pointer' : 'default');
+    });
+    this.events.on(Phaser.Scenes.Events.SLEEP, () => {
+      this.ui?.setActive(false);
+      this.onBlur();
+      this.input.setDefaultCursor('default');
+      saveGame(this.state);
+    });
+    this.events.on(Phaser.Scenes.Events.WAKE, () => {
+      this.ui?.setActive(true);
+      this.lastFrame = performance.now();
+      saveGame(this.state);
+    });
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      window.removeEventListener('keydown', this.onKeyDown);
+      window.removeEventListener('keyup', this.onKeyUp);
+      window.removeEventListener('blur', this.onBlur);
+      this.ui?.destroy();
+      this.ui = null;
+    });
+    this.syncOverlay();
+  }
+
+  private get active(): boolean {
+    return this.ui !== null && this.scene.isActive();
+  }
+
+  // ------------------------------------------------------------ Raum aufbauen
+
+  private buildRoom(): void {
+    const place = (key: string, x: number, y: number, depth: number) => this.add.image(x, y, key).setOrigin(0, 0).setDepth(depth);
+    this.add.rectangle(-6, -WALL_H, ROOM_W + 12, ROOM_H + WALL_H + 8, c(PALETTE.wallDark)).setOrigin(0, 0).setDepth(-200);
+    this.add.rectangle(-5, -WALL_H, ROOM_W + 10, ROOM_H + WALL_H + 6, c(PALETTE.wall)).setOrigin(0, 0).setDepth(-199);
+    for (let y = 0; y < GARAGE.height; y++) {
+      for (let x = 0; x < GARAGE.width; x++) place(`ws-floor-${(x * 7 + y * 5 + ((x * y) % 3)) % 3}`, x * TILE, y * TILE, -190);
+    }
+    for (let x = 0; x < GARAGE.width; x++) place('ws-wall', x * TILE, -WALL_H, -180);
+    place('ws-window', 64, -WALL_H + 2, -179);
+    place('ws-rug', 0, 80, -178);
+    place('ws-gate', 56, ROOM_H, -178);
+    for (const t of DECOR_TILES) place('ws-plant', t.x * TILE, (t.y + 1) * TILE - 26, (t.y + 1) * TILE);
+    for (const object of WORKSHOP_OBJECTS) {
+      const t = object.tiles;
+      const bottom = (t.y + t.height) * TILE;
+      const image = this.add.image(t.x * TILE, bottom, object.sprite).setOrigin(0, 1).setDepth(bottom);
+      this.images.set(object.id, image);
+    }
+    this.latheImage = this.images.get('drehmaschine')!;
+    this.fx = this.add.graphics().setDepth(this.latheImage.depth + 0.5);
+    this.player = this.add.image(this.pos.x, this.pos.y, playerKey('down', 0)).setOrigin(0.5, 1);
+    this.light = this.add.graphics().setDepth(900);
+    this.marker = this.add.graphics().setDepth(1000);
+    this.wallClock = this.add.graphics().setDepth(-177);
+  }
+
+  // ------------------------------------------------------------ Eingabe
+
+  private readonly onKeyDown = (event: KeyboardEvent): void => {
+    if (!this.active || !this.ui || event.ctrlKey || event.altKey || event.metaKey) return;
+    if (this.ui.windowOpen) {
+      const typing = event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement;
+      // Esc schließt immer; die anderen Tasten nur, wenn nichts ausgefüllt wird
+      if (event.repeat || (event.code !== 'Escape' && (typing || !['Enter', 'KeyE'].includes(event.code)))) return;
+      event.preventDefault();
+      this.ui.closeWindow();
+      return;
+    }
+    if (MOVE_KEYS[event.code]) {
+      event.preventDefault();
+      this.held.add(event.code);
+      this.path = [];
+      this.pending = null;
+      return;
+    }
+    if (event.repeat) return;
+    if (event.code === 'KeyE' || event.code === 'Enter') {
+      event.preventDefault();
+      const target = this.map.nearest(this.pos, REACH);
+      if (target) this.use(target);
+    } else if (event.code === 'Space') {
+      event.preventDefault();
+      this.ui.setSpeed(this.state.speed === 0 ? 1 : 0);
+    } else if (event.code === 'Digit1') this.ui.setSpeed(1);
+    else if (event.code === 'Digit2') this.ui.setSpeed(2);
+    else if (event.code === 'Digit3') this.ui.setSpeed(4);
+  };
+
+  private readonly onKeyUp = (event: KeyboardEvent): void => {
+    this.held.delete(event.code);
+  };
+
+  private readonly onBlur = (): void => {
+    this.held.clear();
+    this.path = [];
+    this.pending = null;
+  };
+
+  private objectAt(x: number, y: number): WorkshopObject | null {
+    // weiter vorne stehende Dinge verdecken die dahinter
+    let best: WorkshopObject | null = null;
+    for (const object of WORKSHOP_OBJECTS) {
+      const image = this.images.get(object.id);
+      if (!image?.getBounds().contains(x, y)) continue;
+      if (!best || image.depth > this.images.get(best.id)!.depth) best = object;
+    }
+    return best;
+  }
+
+  private onClick(x: number, y: number): void {
+    if (!this.ui || this.ui.windowOpen) return;
+    const object = this.objectAt(x, y);
+    if (object) {
+      if (this.map.distanceTo(object, this.pos) <= REACH) {
+        this.use(object);
+        return;
+      }
+      this.path = this.map.pathTo(object, this.pos) ?? [];
+      this.pending = this.path.length > 0 ? object : null;
+      return;
+    }
+    this.pending = null;
+    const tx = Math.floor(x / TILE);
+    const ty = Math.floor(y / TILE);
+    this.path = this.map.findPath(this.pos, (gx, gy) => gx === tx && gy === ty) ?? [];
+  }
+
+  private use(object: WorkshopObject): void {
+    this.onBlur();
+    this.face(object);
+    if (object.id === 'drehmaschine') {
+      this.state.player = { ...this.pos };
+      this.state.enterMachine();
+      this.scene.switch('Testbench');
+      return;
+    }
+    const changed = () => {
+      saveGame(this.state);
+      this.ui?.update();
+    };
+    switch (object.id) {
+      case 'buero':
+        this.ui?.openPc(changed);
+        break;
+      case 'materiallager':
+        this.ui?.openWindow(object.label, [materialView(this.state, { changed })], 'Schließen', changed, true);
+        break;
+      case 'werkzeugwagen':
+        this.ui?.openWindow(object.label, [toolView(this.state)], 'Schließen', undefined, true);
+        break;
+      default:
+        this.ui?.openWindow(object.label, [el('div', undefined, PLACE_TEXTS[object.id])], 'Schließen');
+    }
+  }
+
+  // ------------------------------------------------------------ Tagesablauf
+
+  private endShift(): void {
+    if (!this.ui || this.dayEndShown) return;
+    this.ui.closeWindow();
+    this.onBlur();
+    this.dayEndShown = true;
+    this.state.finishShift();
+    this.ui.update();
+    this.ui.showDayEnd(() => {
+      this.dayEndShown = false;
+      this.state.startNextDay();
+      saveGame(this.state);
+      this.ui?.update();
+    });
+  }
+
+  // ------------------------------------------------------------ Ablauf
+
+  override update(): void {
+    this.syncOverlay();
+    const now = performance.now();
+    const dt = Math.min(0.25, (now - this.lastFrame) / 1000);
+    this.lastFrame = now;
+    const ui = this.ui;
+    if (!ui) return;
+    if (!ui.windowOpen) {
+      this.state.tick(dt);
+      this.walk(dt);
+      if (this.state.clock.shiftOver) this.endShift();
+    }
+    const arrived = this.state.arrivals.splice(0);
+    if (arrived.length > 0) ui.tell(`Lieferung im Materiallager: ${arrived.map((d) => `${d.count} × ${describeStock(d)}`).join(' · ')}`);
+    // einmal je Spielstunde sichern
+    if (Math.abs(this.state.clock.total - this.savedMinute) >= 60) {
+      this.savedMinute = this.state.clock.total;
+      this.state.player = { ...this.pos };
+      saveGame(this.state);
+    }
+    this.drawPlayer(dt);
+    const status = machineStatus(this.state.session);
+    this.drawLathe(dt, status);
+    this.drawLight();
+    this.drawMarker(now);
+    ui.update();
+    this.updateLabels(status);
+  }
+
+  private walk(dt: number): void {
+    let dx = 0;
+    let dy = 0;
+    for (const code of this.held) {
+      const way = MOVE_KEYS[code];
+      if (!way) continue;
+      dx += way[0];
+      dy += way[1];
+    }
+    const step = WALK_SPEED * dt;
+    if (dx !== 0 || dy !== 0) {
+      const length = Math.hypot(dx, dy);
+      this.turn(dx, dy);
+      const next = this.map.move(this.pos, (Math.sign(dx) / length) * step, (Math.sign(dy) / length) * step);
+      const moved = Math.hypot(next.x - this.pos.x, next.y - this.pos.y) > 0.01;
+      this.pos = next;
+      this.walkTime = moved ? this.walkTime + dt : 0;
+      return;
+    }
+    let rest = step;
+    while (this.path.length > 0 && rest > 0) {
+      const target = this.path[0]!;
+      const vx = target.x - this.pos.x;
+      const vy = target.y - this.pos.y;
+      const distance = Math.hypot(vx, vy);
+      if (distance <= rest) {
+        this.pos = { ...target };
+        this.path.shift();
+        rest -= distance;
+        continue;
+      }
+      this.turn(vx, vy);
+      this.pos = { x: this.pos.x + (vx / distance) * rest, y: this.pos.y + (vy / distance) * rest };
+      rest = 0;
+    }
+    if (rest < step) this.walkTime += dt;
+    else this.walkTime = 0;
+    if (this.path.length === 0 && this.pending) {
+      const object = this.pending;
+      this.pending = null;
+      this.use(object);
+    }
+  }
+
+  /** Zum benutzten Platz hinschauen */
+  private face(object: WorkshopObject): void {
+    const t = object.tiles;
+    if (this.pos.x < t.x * TILE) this.facing = 'right';
+    else if (this.pos.x > (t.x + t.width) * TILE) this.facing = 'left';
+    else this.facing = t.y * TILE < this.pos.y ? 'up' : 'down';
+  }
+
+  private turn(dx: number, dy: number): void {
+    if (Math.abs(dx) > Math.abs(dy)) this.facing = dx < 0 ? 'left' : 'right';
+    else this.facing = dy < 0 ? 'up' : 'down';
+  }
+
+  private drawPlayer(dt: number): void {
+    const frame = this.walkTime > 0 && dt > 0 ? (1 + Math.floor(this.walkTime * 8)) % WALK_FRAMES : 0;
+    this.player.setTexture(playerKey(this.facing, frame));
+    // auf halbe Kacheleinheiten runden: ein Bildpixel bei Zoom 2
+    this.player.setPosition(Math.round(this.pos.x * ZOOM) / ZOOM, Math.round(this.pos.y * ZOOM) / ZOOM + 1);
+    this.player.setDepth(this.pos.y);
+  }
+
+  /** Drehmaschine: Futter, Revolver und Späne hinter dem Fenster, Signalleuchte */
+  private drawLathe(dt: number, status: MachineStatus): void {
+    const g = this.fx;
+    const s = this.state.session;
+    g.clear();
+    const t = WORKSHOP_OBJECTS.find((o) => o.id === 'drehmaschine')!.tiles;
+    const homeX = t.x * TILE;
+    const top = (t.y + t.height) * TILE - 56;
+    const running = status.lamp === 'gruen';
+    const paused = this.state.speed === 0 || (this.ui?.windowOpen ?? false);
+    const cutting = running && s.cut !== null;
+    // beim Schnitt zittert die Maschine ganz leicht
+    const shake = cutting && !paused && Math.floor(performance.now() / 60) % 2 === 0 ? 0.5 : 0;
+    this.latheImage.setX(homeX + shake);
+    const ox = homeX + shake;
+
+    const w = { x: ox + LATHE_WINDOW.x, y: top + LATHE_WINDOW.y, width: LATHE_WINDOW.width, height: LATHE_WINDOW.height };
+    if (running) g.fillStyle(c('#39464c'), 1).fillRect(w.x, w.y, w.width, w.height);
+    if (s.spindle.on && running && !paused) this.spindlePhase += dt * Math.min(18, s.spindle.rpm / 90);
+    const axis = w.y + 8;
+    // Futter mit umlaufenden Backen
+    g.fillStyle(c(PALETTE.machineGrey), 1).fillRect(w.x, axis - 5, 5, 10);
+    for (let i = 0; i < 3; i++) {
+      const a = this.spindlePhase + (i * 2 * Math.PI) / 3;
+      const y = axis + Math.sin(a) * 4;
+      g.fillStyle(c(Math.cos(a) > 0 ? PALETTE.steelLight : PALETTE.steel), 1).fillRect(w.x + 4, Math.round(y) - 1, 2, 2);
+    }
+    // Werkstück
+    const clamp = s.clamp;
+    const chip = c((s.job && CHIP_COLORS[s.job.materialId]) ?? PALETTE.steelLight);
+    let front = 0;
+    if (clamp) {
+      front = Math.max(0, Math.min(16, (clamp.stock.materialFront() ?? 0) * 0.28));
+      const radius = Math.max(1.5, Math.min(4, clamp.stock.maxRadius() * 0.2));
+      g.fillStyle(c(PALETTE.steel), 1).fillRect(w.x + 5, axis - radius, front, radius * 2);
+      const line = axis - radius + ((this.spindlePhase * 1.4) % (radius * 2));
+      g.fillStyle(c(PALETTE.steelLight), 1).fillRect(w.x + 5, running ? Math.round(line) : axis - radius, front, 1);
+    }
+    // Revolver an seiner wirklichen Stelle, auf das Fenster gestaucht
+    const pos = s.carriage();
+    const fx = Math.max(0, Math.min(1, (pos.z - LIMITS.zMin) / (LIMITS.zMax - LIMITS.zMin)));
+    const fy = Math.max(0, Math.min(1, (pos.x - 40) / 160));
+    const tipX = Math.min(w.x + w.width - 8, w.x + 6 + fx * 18);
+    const tipY = axis + 3 - fy * 6 + 1;
+    g.fillStyle(c(PALETTE.concrete), 1).fillRect(Math.round(tipX), Math.round(tipY), 8, w.y + w.height - Math.round(tipY));
+    g.fillStyle(c(PALETTE.brass), 1).fillRect(Math.round(tipX) - 1, Math.round(tipY), 2, 1);
+
+    // Späne und Kühlmittel
+    if (cutting && !paused) {
+      for (let i = 0; i < 2; i++) {
+        const coolant = Math.random() < 0.4;
+        this.chips.push({
+          x: tipX, y: tipY, vx: -8 + Math.random() * 18, vy: -22 + Math.random() * 16, life: 0.45,
+          color: coolant ? c(PALETTE.coolant) : chip,
+        });
+      }
+    }
+    this.chips = this.chips.filter((p) => p.life > 0);
+    for (const p of this.chips) {
+      if (!paused) {
+        p.life -= dt;
+        p.vy += 90 * dt;
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+      }
+      if (p.x < w.x || p.x >= w.x + w.width || p.y < w.y || p.y >= w.y + w.height) continue;
+      g.fillStyle(p.color, 1).fillRect(Math.round(p.x * 2) / 2, Math.round(p.y * 2) / 2, 1, 1);
+    }
+    // Spiegelung der Scheibe
+    g.fillStyle(c(PALETTE.white), 0.12).fillRect(w.x + w.width - 7, w.y, 2, w.height).fillRect(w.x + w.width - 4, w.y, 1, w.height);
+
+    // Signalleuchte: Feld nach Farbe, rot und gelb blinken
+    const blink = Math.floor(performance.now() / 450) % 2 === 0;
+    const field = { rot: 0, gelb: 1, gruen: 2, aus: -1 }[status.lamp];
+    if (field >= 0 && (status.lamp === 'gruen' || blink)) {
+      const color = [PALETTE.alarm, PALETTE.warnYellow, PALETTE.ok][field]!;
+      const lx = ox + LATHE_LAMP.x;
+      const ly = top + LATHE_LAMP.y + field * 2;
+      g.fillStyle(c(color), 0.25).fillCircle(lx + 1.5, ly + 1, 5);
+      g.fillStyle(c(color), 1).fillRect(lx, ly, 3, 2);
+    }
+  }
+
+  /** Sonnenfleck vom Fenster, Abendstimmung und Wanduhr */
+  private drawLight(): void {
+    const { minute } = this.state.clock;
+    const day = Math.max(0, Math.min(1, (minute - SHIFT_START) / (SHIFT_END - SHIFT_START)));
+    const g = this.light;
+    g.clear();
+    // Der Fleck wandert im Lauf des Tages von links nach rechts
+    const x = 34 + day * 60;
+    const strength = 0.1 * Math.sin(Math.PI * Math.min(0.95, 0.12 + day * 0.8));
+    g.fillStyle(0xfff2c0, strength);
+    g.fillPoints([new Phaser.Math.Vector2(x, 44), new Phaser.Math.Vector2(x + 34, 44), new Phaser.Math.Vector2(x + 48, 96), new Phaser.Math.Vector2(x + 8, 96)], true);
+    const evening = Math.max(0, (day - 0.7) / 0.3);
+    const morning = Math.max(0, 1 - day / 0.12);
+    if (evening > 0) g.fillStyle(0xd9632a, 0.14 * evening).fillRect(-6, -WALL_H, ROOM_W + 12, ROOM_H + WALL_H + 8);
+    if (morning > 0) g.fillStyle(0x3d5a8c, 0.14 * morning).fillRect(-6, -WALL_H, ROOM_W + 12, ROOM_H + WALL_H + 8);
+
+    const k = this.wallClock;
+    k.clear();
+    const cx = 40;
+    const cy = -20;
+    k.fillStyle(c(PALETTE.woodDark), 1).fillCircle(cx, cy, 6);
+    k.fillStyle(c(PALETTE.white), 1).fillCircle(cx, cy, 5);
+    const hand = (angle: number, length: number) => {
+      k.lineStyle(1, c(PALETTE.night), 1).lineBetween(cx, cy, cx + Math.sin(angle) * length, cy - Math.cos(angle) * length);
+    };
+    hand(((minute / 60) % 12) * (Math.PI / 6), 2.5);
+    hand((minute % 60) * (Math.PI / 30), 4);
+  }
+
+  /** Pfeil über dem Platz, den E gerade benutzt */
+  private drawMarker(now: number): void {
+    const g = this.marker;
+    g.clear();
+    const target = this.ui?.windowOpen ? null : this.map.nearest(this.pos, REACH);
+    this.ui?.setHint(target);
+    if (!target) return;
+    const image = this.images.get(target.id)!;
+    // Über der Drehmaschine steht schon die Statusanzeige, darum zeigt der Pfeil auf ihr Bedienpult
+    const lathe = target.id === 'drehmaschine';
+    const x = target.tiles.x * TILE + (lathe ? 54 : (target.tiles.width * TILE) / 2);
+    const base = lathe ? image.y - 39 : image.y - image.height - 2;
+    const y = Math.round((base + Math.sin(now / 200) * 1.5) * 2) / 2;
+    g.fillStyle(c(PALETTE.night), 1).fillTriangle(x - 5, y - 7, x + 5, y - 7, x, y + 1);
+    g.fillStyle(c(PALETTE.warnYellow), 1).fillTriangle(x - 3.5, y - 6, x + 3.5, y - 6, x, y - 0.5);
+  }
+
+  private updateLabels(status: MachineStatus): void {
+    if (status.lamp === 'aus') {
+      this.ui?.setLabels([]);
+      return;
+    }
+    const t = WORKSHOP_OBJECTS.find((o) => o.id === 'drehmaschine')!.tiles;
+    this.ui?.setLabels([
+      {
+        x: (t.x * TILE + (t.width * TILE) / 2 - CENTER.x) * ZOOM + GAME_WIDTH / 2,
+        y: ((t.y + t.height) * TILE - 48 - CENTER.y) * ZOOM + GAME_HEIGHT / 2,
+        text: status.progress === null ? status.text : `${status.text} ${Math.round(status.progress * 100)} %`,
+        tone: status.lamp,
+        progress: status.progress === null ? null : Math.round(status.progress * 100) / 100,
+      },
+    ]);
+  }
+
+  private syncOverlay(): void {
+    const canvas = this.game.canvas;
+    const zoom = this.scale.zoom;
+    const key = `${canvas.offsetLeft},${canvas.offsetTop},${zoom}`;
+    if (key === this.overlayKey || !this.ui) return;
+    this.overlayKey = key;
+    this.ui.sync(canvas.offsetLeft, canvas.offsetTop, zoom);
+  }
+}

@@ -56,7 +56,19 @@ const LIST = {
 
   // ---------------------------------------------------------------- Werkstatt
   saege: { channel: 'effekte', volume: 1.4, gap: 1, room: 0.3, layers: [{ source: 'sawtooth', freq: 92, gain: 0.14, attack: 0.25, hold: 1.5, release: 0.4, filter: { type: 'lowpass', freq: 800 } }, { source: 'weiss', gain: 0.28, at: 0.25, attack: 0.15, hold: 1.2, release: 0.2, filter: { type: 'bandpass', freq: 2300, to: 1900, q: 1.6 }, tremolo: { rate: 11, depth: 0.5 } }, ring(1250, 0.1, 1.75, 0.4), thud(160, 0.3, 1.78)] },
-  kaffee: { channel: 'effekte', gap: 1, room: 0.15, layers: [{ source: 'sawtooth', freq: 100, gain: 0.05, attack: 0.1, hold: 1.1, release: 0.3, filter: { type: 'lowpass', freq: 700 } }, hiss(2500, 1500, 0.09, 1, 0.1, 0.4), { source: 'blasen', gain: 0.3, at: 0.35, attack: 0.1, hold: 0.9, release: 0.5, freq: 0.9 }] },
+  kaffee: {
+    // Taste, leises Pumpensummen, Kaffee läuft in die Tasse, zwei Tropfen, Tasse wird abgestellt
+    channel: 'effekte', gap: 1, room: 0.12,
+    layers: [
+      tick(1800, 0.18),
+      { source: 'triangle', freq: 100, gain: 0.035, at: 0.05, attack: 0.15, hold: 1.2, release: 0.25, filter: { type: 'lowpass', freq: 400 }, tremolo: { rate: 50, depth: 0.3 } },
+      { source: 'rosa', gain: 0.12, at: 0.3, attack: 0.15, hold: 1, release: 0.35, filter: { type: 'bandpass', freq: 650, to: 900, q: 2 }, tremolo: { rate: 7, depth: 0.35 } },
+      { source: 'blasen', gain: 0.07, at: 0.35, attack: 0.2, hold: 0.9, release: 0.3, freq: 0.6, filter: { type: 'lowpass', freq: 1200 } },
+      { source: 'sine', freq: 950, to: 1500, gain: 0.07, at: 1.85, attack: 0.002, release: 0.07 },
+      { source: 'sine', freq: 1050, to: 1650, gain: 0.05, at: 2.15, attack: 0.002, release: 0.06 },
+      ring(2350, 0.05, 2.45, 0.25), tick(1500, 0.18, 2.45),
+    ],
+  },
   schnurren: { channel: 'effekte', gap: 1.5, layers: [{ source: 'sawtooth', freq: 26, gain: 0.4, attack: 0.2, hold: 1.7, release: 0.5, filter: { type: 'bandpass', freq: 210, q: 0.8 }, tremolo: { rate: 1.6, depth: 0.5 } }, { source: 'rosa', gain: 0.1, attack: 0.2, hold: 1.7, release: 0.5, filter: { type: 'bandpass', freq: 500, q: 0.8 }, tremolo: { rate: 24, depth: 0.8 } }] },
   miau: { channel: 'effekte', volume: 2.5, gap: 2, vary: 0.1, room: 0.2, layers: [{ source: 'sawtooth', freq: 520, to: 690, gain: 0.1, attack: 0.07, hold: 0.12, release: 0.22, filter: { type: 'bandpass', freq: 1100, to: 1900, q: 2 }, vibrato: { rate: 6, depth: 35 } }] },
   schritt: { channel: 'effekte', volume: 1.3, gap: 0.16, vary: 0.18, layers: [{ source: 'rosa', gain: 0.1, attack: 0.002, release: 0.06, filter: { type: 'lowpass', freq: 620 } }, thud(105, 0.07, 0, 0.05)] },

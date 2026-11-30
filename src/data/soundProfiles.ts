@@ -62,20 +62,21 @@ const PER_TURN: NonNullable<LoopLayer['tremolo']> = { rate: linear('rpm', 1 / 60
 const TURNING: readonly LoopLayer[] = [
   {
     // das eigentliche Zerspanen: Lautstärke aus Schnitttiefe × Vorschub, Höhe aus vc und Werkstoff
-    id: 'span', source: 'weiss',
-    gain: { by: 'chipArea', points: [[0, 0.015], [0.05, 0.07], [0.2, 0.15], [0.6, 0.27], [1.5, 0.42], [3, 0.52]] },
+    // rosa Rauschen und ein schmaleres Band: weich wie ein Span, nicht breit wie ein Gebläse
+    id: 'span', source: 'rosa',
+    gain: { by: 'chipArea', points: [[0, 0.012], [0.05, 0.05], [0.2, 0.1], [0.6, 0.17], [1.5, 0.25], [3, 0.3]] },
     filter: {
       type: 'bandpass',
-      freq: { by: 'speed', points: [[0, 450], [60, 850], [150, 1350], [300, 2100], [600, 3200]], times: { by: 'bright', points: [[0, 0.5], [0.5, 1], [1, 1.7]] } },
-      q: { by: 'rough', points: [[0, 0.5], [1, 1.1]] },
+      freq: { by: 'speed', points: [[0, 400], [60, 700], [150, 1100], [300, 1600], [600, 2400]], times: { by: 'bright', points: [[0, 0.55], [0.5, 1], [1, 1.5]] } },
+      q: { by: 'rough', points: [[0, 1.2], [1, 1.8]] },
     },
     tremolo: PER_TURN,
   },
   {
     // tiefes Grollen: je tiefer der Schnitt, desto voller
     id: 'tiefe', source: 'rosa',
-    gain: { by: 'depth', points: [[0, 0], [0.3, 0.03], [1, 0.11], [2.5, 0.26], [4, 0.4], [6, 0.5]], times: { by: 'rough', points: [[0, 0.45], [1, 1.1]] } },
-    filter: { type: 'lowpass', freq: { by: 'rpm', points: [[0, 180], [1000, 320], [3000, 620]] } },
+    gain: { by: 'depth', points: [[0, 0], [0.3, 0.02], [1, 0.07], [2.5, 0.16], [4, 0.24], [6, 0.3]], times: { by: 'rough', points: [[0, 0.45], [1, 1.1]] } },
+    filter: { type: 'lowpass', freq: { by: 'rpm', points: [[0, 150], [1000, 260], [3000, 450]] } },
     tremolo: PER_TURN,
   },
   {
@@ -101,9 +102,9 @@ const TURNING: readonly LoopLayer[] = [
     tremolo: { rate: linear('rpm', 1 / 30), depth: 0.6 },
   },
   {
-    id: 'verschleiss-rau', source: 'weiss',
-    gain: { by: 'wear', points: [[0, 0], [0.4, 0], [1, 0.11]] },
-    filter: { type: 'highpass', freq: 3600 },
+    id: 'verschleiss-rau', source: 'rosa',
+    gain: { by: 'wear', points: [[0, 0], [0.4, 0], [1, 0.08]] },
+    filter: { type: 'bandpass', freq: 3000, q: 1.2 },
     tremolo: PER_TURN,
   },
   {
@@ -117,15 +118,23 @@ const TURNING: readonly LoopLayer[] = [
   {
     // kurze Späne knistern, schneller bei mehr vc und Vorschub
     id: 'knistern', source: 'knister',
-    gain: { by: 'crumble', points: [[0, 0], [0.2, 0.03], [1, 0.3]] },
-    freq: { by: 'speed', points: [[0, 0.5], [100, 0.9], [300, 1.7], [600, 2.6]], times: { by: 'feed', points: [[0, 0.8], [0.4, 1.2]] } },
-    filter: { type: 'highpass', freq: 1500 },
+    gain: { by: 'crumble', points: [[0, 0], [0.2, 0.02], [1, 0.13]] },
+    freq: { by: 'speed', points: [[0, 0.4], [100, 0.7], [300, 1.2], [600, 1.8]], times: { by: 'feed', points: [[0, 0.8], [0.4, 1.2]] } },
+    filter: { type: 'bandpass', freq: 2600, q: 0.9 },
+  },
+  {
+    // Spanbrocken fallen in die Wanne: einzelnes, leises Klimpern
+    id: 'klimpern', source: 'knister',
+    gain: { by: 'crumble', points: [[0, 0], [0.3, 0.02], [1, 0.07]] },
+    freq: { by: 'speed', points: [[0, 0.12], [300, 0.25], [600, 0.35]] },
+    filter: { type: 'bandpass', freq: { by: 'bright', points: [[0, 2600], [1, 4200]] }, q: 6 },
   },
   {
     // lange Späne zischen gleichmäßig
-    id: 'zischen', source: 'weiss',
-    gain: { by: 'stringy', points: [[0, 0], [0.3, 0.015], [1, 0.07]] },
-    filter: { type: 'highpass', freq: { by: 'speed', points: [[0, 4200], [400, 6500]] } },
+    id: 'zischen', source: 'rosa',
+    gain: { by: 'stringy', points: [[0, 0], [0.3, 0.01], [1, 0.04]] },
+    filter: { type: 'bandpass', freq: { by: 'speed', points: [[0, 3000], [400, 4200]] }, q: 1.1 },
+    tremolo: { rate: 3, depth: 0.4 },
   },
   {
     // Überlast: Funken prasseln
@@ -140,8 +149,8 @@ const pick = (...ids: string[]) => TURNING.filter((l) => ids.includes(l.id));
 
 const PARTING: readonly LoopLayer[] = [
   {
-    id: 'stechen', source: 'weiss',
-    gain: { by: 'feed', points: [[0, 0.08], [0.05, 0.16], [0.15, 0.32]] },
+    id: 'stechen', source: 'rosa',
+    gain: { by: 'feed', points: [[0, 0.06], [0.05, 0.11], [0.15, 0.2]] },
     filter: { type: 'bandpass', freq: { by: 'speed', points: [[0, 700], [80, 1500], [250, 2700]], times: { by: 'bright', points: [[0, 0.5], [0.5, 1], [1, 1.5]] } }, q: 1.8 },
     tremolo: PER_TURN,
   },
@@ -157,13 +166,13 @@ const PARTING: readonly LoopLayer[] = [
     gain: { by: 'power', points: [[0, 0.06], [0.3, 0.2], [1, 0.4]] },
     filter: { type: 'lowpass', freq: 380 },
   },
-  ...pick('kreischen', 'verschleiss', 'rattern', 'knistern', 'zischen', 'ueberlast'),
+  ...pick('kreischen', 'verschleiss', 'rattern', 'knistern', 'klimpern', 'zischen', 'ueberlast'),
 ];
 
 const DRILLING: readonly LoopLayer[] = [
   {
     id: 'bohren', source: 'rosa',
-    gain: { by: 'feed', points: [[0, 0.1], [0.1, 0.22], [0.3, 0.38]] },
+    gain: { by: 'feed', points: [[0, 0.07], [0.1, 0.15], [0.3, 0.24]] },
     filter: { type: 'bandpass', freq: { by: 'rpm', points: [[0, 350], [1500, 800], [3000, 1300]] }, q: 1.2 },
     // zwei Schneiden: zweimal je Umdrehung
     tremolo: { rate: linear('rpm', 1 / 30), depth: 0.45 },
@@ -174,7 +183,7 @@ const DRILLING: readonly LoopLayer[] = [
     freq: linear('rpm', 1 / 30),
     filter: { type: 'lowpass', freq: 600 },
   },
-  ...pick('kreischen', 'verschleiss', 'knistern', 'zischen', 'ueberlast'),
+  ...pick('kreischen', 'verschleiss', 'knistern', 'klimpern', 'zischen', 'ueberlast'),
 ];
 
 export const CUT_SOUNDS: Readonly<Record<CutSoundId, readonly LoopLayer[]>> = { drehen: TURNING, stechen: PARTING, bohren: DRILLING };
@@ -198,19 +207,19 @@ const OLD_LATHE: MachineSound = {
   brake: 0.45,
   layers: [
     { id: 'netzbrummen', source: 'sine', gain: { by: 'on', points: [[0, 0], [1, 0.016]] }, freq: 100 },
-    { id: 'luefter', source: 'braun', gain: { by: 'on', points: [[0, 0], [1, 0.05]] }, filter: { type: 'lowpass', freq: 420 } },
+    { id: 'luefter', source: 'braun', gain: { by: 'on', points: [[0, 0], [1, 0.03]] }, filter: { type: 'lowpass', freq: 300 } },
     {
-      id: 'motor', source: 'sawtooth',
-      gain: { by: 'rpm', points: [[0, 0], [120, 0.03], [800, 0.055], [3000, 0.075]], times: { by: 'spinUp', points: [[0, 1], [1, 1.7]] } },
+      id: 'motor', source: 'triangle',
+      gain: { by: 'rpm', points: [[0, 0], [120, 0.04], [800, 0.06], [3000, 0.07]], times: { by: 'spinUp', points: [[0, 1], [1, 1.7]] } },
       freq: linear('rpm', 1 / 20),
       filter: { type: 'lowpass', freq: { by: 'rpm', points: [[0, 160], [3000, 700]] } },
     },
     {
       // unter Last wird der Motor hörbar angestrengt und etwas tiefer
       id: 'last', source: 'sawtooth',
-      gain: { by: 'power', points: [[0, 0], [0.1, 0.015], [0.5, 0.09], [1, 0.17], [1.4, 0.24]] },
+      gain: { by: 'power', points: [[0, 0], [0.1, 0.01], [0.5, 0.06], [1, 0.11], [1.4, 0.16]] },
       freq: { by: 'rpm', points: [[0, 28], [3000, 135]], times: { by: 'power', points: [[0, 1], [1.4, 0.88]] } },
-      filter: { type: 'lowpass', freq: { by: 'power', points: [[0, 200], [1, 480]] } },
+      filter: { type: 'lowpass', freq: { by: 'power', points: [[0, 180], [1, 360]] } },
     },
     {
       // Zahnräder: der Ton, an dem man die Drehzahl erkennt
@@ -220,9 +229,11 @@ const OLD_LATHE: MachineSound = {
       tremolo: { rate: linear('rpm', 1 / 60), depth: 0.2 },
     },
     {
+      // Riemen: leises Schleifen statt Rauschen, damit es nicht nach Staubsauger klingt
       id: 'riemen', source: 'rosa',
-      gain: { by: 'rpm', points: [[0, 0], [300, 0.02], [1500, 0.07], [3000, 0.13]] },
-      filter: { type: 'bandpass', freq: { by: 'rpm', points: [[0, 250], [3000, 1100]] }, q: 0.7 },
+      gain: { by: 'rpm', points: [[0, 0], [300, 0.012], [1500, 0.03], [3000, 0.05]] },
+      filter: { type: 'bandpass', freq: { by: 'rpm', points: [[0, 200], [3000, 600]] }, q: 1.4 },
+      tremolo: { rate: linear('rpm', 1 / 60), depth: 0.3 },
     },
     {
       // Umrichter: singt beim Beschleunigen und Bremsen
@@ -255,10 +266,10 @@ const OLD_LATHE: MachineSound = {
       filter: { type: 'lowpass', freq: 1300 },
     },
     {
-      id: 'kuehlmittel', source: 'weiss',
-      gain: { by: 'coolant', points: [[0, 0], [1, 0.055]], times: { by: 'coolantLevel', points: [[0, 0], [0.08, 0.35], [0.4, 1], [1, 1]] } },
-      filter: { type: 'bandpass', freq: 1900, q: 0.5 },
-      tremolo: { rate: 5.5, depth: 0.25 },
+      id: 'kuehlmittel', source: 'rosa',
+      gain: { by: 'coolant', points: [[0, 0], [1, 0.04]], times: { by: 'coolantLevel', points: [[0, 0], [0.08, 0.35], [0.4, 1], [1, 1]] } },
+      filter: { type: 'bandpass', freq: 1300, q: 1 },
+      tremolo: { rate: 3.5, depth: 0.35 },
     },
     {
       // fast leerer Tank: es blubbert, dafür rauscht es weniger

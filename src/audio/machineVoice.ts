@@ -12,8 +12,8 @@ const KEEP_SECONDS = 3;
 /** Nachführen mit dieser Zeitkonstante (s), damit nichts knackt */
 const SMOOTH = 0.035;
 /** Abgleich gegenüber den einmaligen Geräuschen und der Musik: Der Schnitt soll deutlich über dem Leerlauf liegen. */
-const MACHINE_LEVEL = 2;
-const CUT_LEVEL = 5;
+const MACHINE_LEVEL = 1.8;
+const CUT_LEVEL = 4.2;
 
 class LoopVoice {
   private readonly out: GainNode;

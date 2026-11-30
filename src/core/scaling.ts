@@ -1,27 +1,23 @@
 /**
  * Interne Bildgröße des Spiels (Konzept Abschnitt 16).
- * Alles wird in dieser Auflösung gezeichnet und dann ganzzahlig hochskaliert.
+ * Alles wird in dieser Auflösung gezeichnet und dann auf das Fenster hochskaliert.
  */
 export const GAME_WIDTH = 640;
 export const GAME_HEIGHT = 360;
 
+/** Kleiner wird das Bild nie, auch wenn das Fenster winzig ist. */
+const MIN_ZOOM = 0.5;
+
 /**
- * Berechnet den größten ganzzahligen Zoom (×1, ×2, ×3 …), bei dem das Spiel
- * noch komplett in den verfügbaren Platz passt. Ganzzahlig, damit Pixel scharf
- * bleiben und nicht unterschiedlich breit werden.
- *
- * Der Zoom ist nie kleiner als 1, auch wenn das Fenster winzig ist.
+ * Größter Zoom, bei dem das ganze Spielbild ins Fenster passt. Das Seitenverhältnis 16:9 bleibt;
+ * an mindestens zwei gegenüberliegenden Rändern füllt das Bild das Fenster ganz aus.
  */
-export function computeIntegerZoom(
+export function computeZoom(
   availableWidth: number,
   availableHeight: number,
   gameWidth: number = GAME_WIDTH,
   gameHeight: number = GAME_HEIGHT,
 ): number {
-  if (!Number.isFinite(availableWidth) || !Number.isFinite(availableHeight)) {
-    return 1;
-  }
-  const zoomX = Math.floor(availableWidth / gameWidth);
-  const zoomY = Math.floor(availableHeight / gameHeight);
-  return Math.max(1, Math.min(zoomX, zoomY));
+  if (!Number.isFinite(availableWidth) || !Number.isFinite(availableHeight)) return 1;
+  return Math.max(MIN_ZOOM, Math.min(availableWidth / gameWidth, availableHeight / gameHeight));
 }

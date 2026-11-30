@@ -52,7 +52,7 @@ function toolRows(table: ToolTable): ToolRow[] {
 }
 
 function placeText(row: ToolRow): string {
-  return row.slot === null ? 'M' : `P${row.slot}`;
+  return row.slot === null ? 'W' : `P${row.slot}`;
 }
 
 // ------------------------------------------------------------------ Werkzeugauswahl
@@ -98,7 +98,7 @@ export class ToolPicker {
 
   private reason(tool: ToolEntry): string {
     if (slotOf(this.options.table, tool.id) === null) {
-      return `${tool.id} liegt im Magazin. Lade es zuerst unter OFS → Werkzeugliste in den Revolver.`;
+      return `${tool.id} liegt im Werkzeugwagen. Lade es zuerst unter OFS → Werkzeugliste in den Revolver.`;
     }
     const wanted = this.options.allowedKinds.map((kind) => TOOL_KIND_LABEL[kind]).join(' oder ');
     return `${tool.id} passt nicht: ${this.options.cycleName} braucht einen ${wanted}.`;
@@ -113,7 +113,7 @@ export class ToolPicker {
     tree.append(
       el('div', 'dt-manager-machine', '▾ Werkzeuge'),
       el('div', 'dt-manager-folder', `├ Revolver ${loaded}/${table.slots.length}`),
-      el('div', 'dt-manager-folder', `└ Magazin ${magazineTools(table).length}`),
+      el('div', 'dt-manager-folder', `└ Werkzeugwagen ${magazineTools(table).length}`),
     );
     const list = el('div', 'dt-manager-files');
     list.append(this.header());
@@ -122,7 +122,7 @@ export class ToolPicker {
     for (const row of toolRows(table)) {
       if (row.slot === null && !magazineStarted) {
         magazineStarted = true;
-        list.append(el('div', 'dt-tool-section', 'Magazin (virtuell)'));
+        list.append(el('div', 'dt-tool-section', 'Werkzeugwagen'));
       }
       list.append(this.row(row));
     }
@@ -335,7 +335,7 @@ export class OffsetWindow {
   private unloadSelected(): void {
     const row = this.currentRow();
     if (!row?.tool || row.slot === null) return;
-    if (this.apply(unloadTool(this.setup.toolTable, row.slot), `${row.tool.id} liegt wieder im Magazin.`)) {
+    if (this.apply(unloadTool(this.setup.toolTable, row.slot), `${row.tool.id} liegt wieder im Werkzeugwagen.`)) {
       this.rowKey = `M:${row.tool.id}`;
     }
     this.render();
@@ -538,7 +538,7 @@ export class OffsetWindow {
       if (row.slot === null && !magazine) {
         magazine = true;
         const tr = el('tr', 'dt-tool-section-row');
-        const td = el('td', undefined, 'Magazin (virtuell)');
+        const td = el('td', undefined, 'Werkzeugwagen');
         td.colSpan = 11;
         tr.append(td);
         body.append(tr);

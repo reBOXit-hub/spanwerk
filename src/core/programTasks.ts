@@ -112,16 +112,30 @@ export function headerDeviations(program: Program, task: ProgramTask): Deviation
   return checkValues(task.header, program.header as unknown as Record<string, string | number>);
 }
 
-/** Alle Schritte da, passend und in der Reihenfolge der Aufgabe? */
-export function programDone(program: Program, task: ProgramTask): boolean {
-  if (headerDeviations(program, task).length > 0) return false;
-  let last = -1;
-  for (const t of task.steps) {
+/** Schritte, die in dieser Aufgabe nichts zu suchen haben (Zeilenindex) */
+export function extraSteps(program: Program, task: ProgramTask): number[] {
+  const used = new Set(task.steps.map((t) => findStep(program, t)?.index));
+  return program.steps.map((_, i) => i).filter((i) => !used.has(i));
+}
+
+/** Reihenfolge, die wirklich zählt: erst schruppen, dann dieselbe Fläche schlichten, abstechen zuletzt */
+export function orderProblem(program: Program, task: ProgramTask): { later: number; earlier: number } | null {
+  const places = task.steps.flatMap((t) => {
     const found = findStep(program, t);
-    if (!found || found.deviations.length > 0 || found.index <= last) return false;
-    last = found.index;
+    return found ? [{ t, index: found.index }] : [];
+  });
+  for (const a of places) {
+    for (const b of places) {
+      const before = (b.t.kind === 'abstechen' && a.t.kind !== 'abstechen') || (a.t.kind === b.t.kind && a.t.machining === 'schruppen' && b.t.machining === 'schlichten');
+      if (before && a.index > b.index) return { earlier: a.index, later: b.index };
+    }
   }
-  return true;
+  return null;
+}
+
+/** Alle Schritte da, passend, in sinnvoller Reihenfolge und keiner zu viel? */
+export function programDone(program: Program, task: ProgramTask): boolean {
+  return headerDeviations(program, task).length === 0 && task.steps.every((t) => stepDone(program, t)) && orderProblem(program, task) === null && extraSteps(program, task).length === 0;
 }
 
 /** Ein Satz zur ersten Abweichung; exact nennt den Wert */

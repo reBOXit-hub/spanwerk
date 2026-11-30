@@ -42,10 +42,12 @@ export const THEME_CSS = `
 .dt-root .dt-softkey:disabled .dt-key { color:#6f7a83; }
 
 /* Bedientasten unten rechts */
-.dt-root .dt-mode-key { ${keycap('#ffffff', '#b9c4cf', P.night)} font-size:8.5px; line-height:9px; }
-.dt-root .dt-mode-key:hover:not(:disabled) { background:linear-gradient(180deg, #fff6d0, ${P.warnYellow}); }
-.dt-root .dt-mode-key.dt-active { background:linear-gradient(180deg, #d6f7f1, ${P.coolant}); transform:none; box-shadow:inset 0 1px 0 #ffffff99, 0 0 4px ${P.coolant}; }
-.dt-root .dt-mode-key:disabled { color:#8f9aa3; background:linear-gradient(180deg, #4f5963, #434c55); box-shadow:none; }
+.dt-root .dt-mode-key { background:linear-gradient(180deg, #fbf8f0 0%, #dcd6c8 48%, #c3bcad 52%, #aaa392 100%); border-color:${P.night};
+  box-shadow:inset 0 1px 0 #ffffffcc, inset 1px 0 0 #ffffff55, inset 0 -2px 0 #00000030, 0 2px 0 #14181c, 0 3px 3px #00000080; }
+.dt-root .dt-mode-key:hover:not(:disabled) { background:linear-gradient(180deg, #fffdf2, #f7e7a8 60%, #e0c869); }
+.dt-root .dt-mode-key:active:not(:disabled) { transform:translateY(2px); box-shadow:inset 0 2px 3px #00000066; }
+.dt-root .dt-mode-key.dt-active { transform:translateY(1px); background:linear-gradient(180deg, #e9f7df, #bfe0b1 55%, #93bf86); box-shadow:inset 0 1px 2px #00000055, 0 1px 0 #14181c; }
+.dt-root .dt-mode-key:disabled { color:#7c858d; background:linear-gradient(180deg, #5c656d, #474f56); box-shadow:inset 0 1px 0 #ffffff1f, 0 2px 0 #14181c; }
 .dt-root .dt-leave { ${keycap('#ffe28a', P.warnYellow, P.night)} height:11px; line-height:8px; border-radius:2px; margin-right:2px; font-size:8.5px; }
 
 /* Maschinensteuertafel */

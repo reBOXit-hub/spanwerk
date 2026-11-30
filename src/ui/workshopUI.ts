@@ -1,13 +1,15 @@
 import { PALETTE as P } from '../art/palette';
 import type { GameSpeed } from '../core/clock';
-import { formatDecimal } from '../core/decimal';
 import { formatMoney } from '../core/economy';
 import type { Game } from '../core/game';
+import { standingOf } from '../core/standing';
 import { workshopTip } from '../core/tips';
 import type { PcView } from '../core/tutorial';
 import { findCustomer } from '../data/customers';
+import { LESSONS } from '../data/lessons';
 import { findPart } from '../data/parts';
 import { el } from './dom';
+import { actionKey } from './keyBindings';
 import { dueText } from './orderViews';
 import { PROGRESS_CSS, progressBar, progressText } from './orderProgress';
 import { UPKEEP_CSS } from './upkeepView';
@@ -35,7 +37,7 @@ const CSS = `
 .ws-btn.on { background:${P.coolant}; }
 .ws-speeds { display:flex; gap:2px; }
 .ws-labels { position:absolute; inset:0; overflow:hidden; }
-.ws-label { position:absolute; transform:translate(-50%, -100%); padding:0 3px; white-space:nowrap; color:${P.white};
+.ws-label { position:absolute; transform:translate(-100%, -100%); padding:0 3px; white-space:nowrap; color:${P.white};
   background:${P.night}d9; border:1px solid ${P.machineGrey}; }
 .ws-label.gruen { border-color:${P.ok}; }
 .ws-label.gelb { border-color:${P.warnYellow}; }
@@ -85,6 +87,7 @@ export class WorkshopUI {
   private readonly clock = el('span', 'ws-clock');
   private readonly money = el('span', 'ws-money');
   private readonly reputation = el('span', 'ws-rep');
+  private shownStanding = Number.NaN;
   private readonly speeds = new Map<GameSpeed, HTMLButtonElement>();
   private readonly labels = el('div', 'ws-labels');
   private readonly hint = el('div', 'ws-hint');
@@ -112,7 +115,7 @@ export class WorkshopUI {
     document.head.appendChild(this.style);
     const bar = el('div', 'ws-bar');
     const speeds = el('div', 'ws-speeds');
-    const names: readonly (readonly [GameSpeed, string, string])[] = [[0, '❚❚', 'Pause (Leertaste)'], [1, '1×', 'Taste 1'], [2, '2×', 'Taste 2'], [4, '4×', 'Taste 3']];
+    const names: readonly (readonly [GameSpeed, string, string])[] = [[0, '❚❚', 'Zeit anhalten'], [1, '1×', 'normales Tempo'], [2, '2×', 'doppeltes Tempo'], [4, '4×', 'vierfaches Tempo']];
     for (const [speed, label, title] of names) {
       const button = this.button(label, () => this.setSpeed(speed));
       button.title = title;
@@ -124,7 +127,7 @@ export class WorkshopUI {
     const menu = this.button('☰ Menü', () => this.host.openMenu());
     menu.title = 'Pausenmenü (Esc)';
     bar.append(menu, this.day, this.clock, speeds, end, this.reputation, this.money);
-    this.reputation.title = 'Ruf (0 bis 10): steigt mit pünktlichen, fehlerfreien Lieferungen';
+    this.reputation.title = 'Marktstellung: steigt mit pünktlichen, fehlerfreien Lieferungen';
     this.toast.hidden = true;
     this.root.append(this.labels, this.quests, this.tip, bar, this.hint, this.toast);
     parent.appendChild(this.root);
@@ -183,7 +186,17 @@ export class WorkshopUI {
     this.clock.textContent = clock.text;
     this.clock.classList.toggle('late', clock.minute >= 15 * 60);
     this.money.textContent = formatMoney(economy.balance);
-    this.reputation.textContent = `Ruf ${formatDecimal(this.game.orders.reputation, 2)}`;
+    const points = this.game.orders.reputation;
+    if (points !== this.shownStanding) {
+      this.shownStanding = points;
+      const standing = standingOf(points);
+      const bar = el('i');
+      const fill = el('u');
+      fill.style.width = `${Math.round(standing.share * 100)}%`;
+      bar.append(fill);
+      this.reputation.replaceChildren(standing.level.name, bar);
+      this.reputation.title = `Marktstellung: ${standing.level.name}${standing.next ? `, ${Math.round(standing.share * 100)} % bis „${standing.next.name}“` : ''}. Sie steigt mit pünktlichen, fehlerfreien Lieferungen.`;
+    }
     this.money.classList.toggle('minus', economy.balance < 0);
     for (const [speed, button] of this.speeds) button.classList.toggle('on', speed === this.game.speed);
     this.updateQuests();
@@ -203,10 +216,20 @@ export class WorkshopUI {
   private updateQuests(): void {
     const { orders, clock } = this.game;
     const active = orders.active;
-    const key = JSON.stringify([clock.day, active.map((o) => [o.id, o.status, o.begun, o.supply !== null, this.game.progress(o)])]);
+    const paused = this.game.tutorial.paused;
+    const key = JSON.stringify([clock.day, paused, active.map((o) => [o.id, o.status, o.begun, o.supply !== null, this.game.progress(o)])]);
     if (key === this.questKey) return;
     this.questKey = key;
-    const nodes: Node[] = active.length > 0 ? [el('div', 'ws-quests-title', 'Aufträge')] : [];
+    const nodes: Node[] = [];
+    const lesson = LESSONS.find((l) => l.id === paused?.lesson);
+    if (lesson) {
+      const card = el('div', 'ws-quest lesson');
+      const head = el('div', 'ws-quest-head');
+      head.append(el('span', undefined, 'Meister Heinz'), el('span', undefined, `${LESSONS.indexOf(lesson) + 1}/${LESSONS.length}`));
+      card.append(head, el('b', undefined, `Tutorial: ${lesson.title}`), el('div', 'state', 'unterbrochen'), el('div', 'due', 'Sprich mit Heinz, dann geht es weiter.'));
+      nodes.push(el('div', 'ws-quests-title', 'Tutorial'), card);
+    }
+    if (active.length > 0) nodes.push(el('div', 'ws-quests-title', 'Aufträge'));
     for (const o of active.slice(0, 7)) {
       const part = findPart(o.partId);
       const late = clock.day > o.dueDay;
@@ -252,11 +275,13 @@ export class WorkshopUI {
 
   /** Hinweis unten: was die Taste E gerade tut (null = Laufhilfe) */
   setHint(target: { label: string; action: string } | null): void {
-    const key = target ? `${target.label}|${target.action}` : '';
+    const use = actionKey('benutzen');
+    const walk = [actionKey('hoch'), actionKey('links'), actionKey('runter'), actionKey('rechts')].join(' ');
+    const key = target ? `${use}|${target.label}|${target.action}` : walk;
     if (key === this.hintKey && this.hint.hasChildNodes()) return;
     this.hintKey = key;
-    if (target) this.hint.replaceChildren(el('b', undefined, 'E'), document.createTextNode(`  ${target.label}: ${target.action}`));
-    else this.hint.replaceChildren(el('b', undefined, 'WASD'), document.createTextNode(' oder Pfeile: laufen · Mausklick: hingehen'));
+    if (target) this.hint.replaceChildren(el('b', undefined, use), document.createTextNode(`  ${target.label}: ${target.action}`));
+    else this.hint.replaceChildren(el('b', undefined, walk), document.createTextNode(' laufen · Mausklick: hingehen'));
   }
 
   // ------------------------------------------------------------ Fenster
@@ -330,7 +355,7 @@ export class WorkshopUI {
     };
     this.openWindow(
       `Feierabend · Tag ${clock.day}`,
-      [row('Einnahmen', formatMoney(income)), row('Ausgaben', formatMoney(expenses)), row('Kontostand', formatMoney(economy.balance)), row('Ruf', formatDecimal(this.game.orders.reputation, 2))],
+      [row('Einnahmen', formatMoney(income)), row('Ausgaben', formatMoney(expenses)), row('Kontostand', formatMoney(economy.balance)), row('Marktstellung', standingOf(this.game.orders.reputation).level.name)],
       'Nächster Tag',
       onNext,
       false,

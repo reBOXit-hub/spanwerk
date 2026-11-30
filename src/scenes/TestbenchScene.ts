@@ -13,7 +13,7 @@ import { BAUER_DL180, JAWS } from '../data/machines';
 import { TOOL_CATALOG, type ToolCatalog } from '../data/tools';
 import { saveGame } from '../ui/gameStorage';
 import { settings } from '../ui/settingsStore';
-import { openPause, paused, registerControl, tickPlay, tutorialActive } from '../ui/playSession';
+import { openPause, paused, registerControl, tickPlay, tutorialActive, tutorialCard } from '../ui/playSession';
 import { LAYOUT } from '../ui/testbenchStyles';
 import { MachineRenderer } from './machineRenderer';
 import { TestbenchUI, type PreviewRequest, type SimCommand, type SimStatus, type ViewLabel } from '../ui/TestbenchUI';
@@ -210,6 +210,8 @@ export class TestbenchScene extends Phaser.Scene {
     this.ui?.updateClock();
     if (this.atMachine && this.ui && this.machine) {
       this.ui.session.update(realSeconds);
+      const card = tutorialCard();
+      this.machine.guide = card?.kind === 'schritt' ? card.arrow : null;
       const labels = this.machine.draw(this.ui.session, realSeconds);
       this.ui.setViewLabels(labels);
       if (this.ui.atMachine) this.ui.machineUi.update();

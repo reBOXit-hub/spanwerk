@@ -1,3 +1,5 @@
+import { parseBindings, type KeyBindings } from './keys';
+
 /** Einstellungen (Konzept Abschnitt 18). Sie gelten für alle Spielstände und liegen getrennt davon. */
 
 export type ParticleAmount = 'aus' | 'wenig' | 'viel';
@@ -18,6 +20,8 @@ export interface Settings {
   /** Heinz gibt in der Werkstatt Tipps */
   tips: boolean;
   textSpeed: TextSpeed;
+  /** geänderte Tasten, getrennt nach Werkstatt und Maschine */
+  keys: KeyBindings;
 }
 
 export const AUTOSAVE_CHOICES: readonly number[] = [0, 2, 5, 10, 20];
@@ -31,6 +35,7 @@ export const DEFAULT_SETTINGS: Settings = {
   autosaveMinutes: 5,
   tips: true,
   textSpeed: 'normal',
+  keys: {},
 };
 
 /** Zeichen je Sekunde beim Einblenden von Texten */
@@ -51,5 +56,6 @@ export function parseSettings(value: unknown): Settings {
     tips: flag('tips'),
     autosaveMinutes: AUTOSAVE_CHOICES.find((n) => n === v.autosaveMinutes) ?? DEFAULT_SETTINGS.autosaveMinutes,
     textSpeed: v.textSpeed === 'langsam' || v.textSpeed === 'normal' || v.textSpeed === 'sofort' ? v.textSpeed : DEFAULT_SETTINGS.textSpeed,
+    keys: parseBindings(v.keys),
   };
 }

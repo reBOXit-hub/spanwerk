@@ -109,13 +109,6 @@ export function createAnschlagbolzen(): AbspanenProgram {
 
 export const EXAMPLE_MATERIAL_ID = '11SMnPb30';
 
-export function createTutorialT1(): Program {
-  const program = createAnschlagbolzen();
-  program.name = 'T1_PROBESTUECK_JOG';
-  program.steps = [];
-  return program;
-}
-
 export function createTutorialT2(): Program {
   const program: Program = createAnschlagbolzen();
   program.name = 'T2_ANSCHLAGBOLZEN';
@@ -206,26 +199,18 @@ export function createTutorialT3Setup2(): Program {
       speed: 200,
       machining: 'schlichten',
       direction: 'plan',
-      X0: 22,
+      X0: 20,
       Z0: 0.5,
       X1: -0.8,
       Z1: 0,
       infeed: 0,
       UX: 0,
       UZ: 0,
-      edges: noEdges(3) as [EdgeTreatment, EdgeTreatment, EdgeTreatment],
-    },
-    {
-      ...createAnschlagbolzen().steps[3]!,
-      direction: 'laengs',
-      X0: 20,
-      Z0: 0,
-      X1: 20,
-      Z1: -1,
+      // die Fase an der Außenkante macht der Planzyklus gleich mit (Kante 3)
       edges: [
+        { mode: 'none', value: 0 },
+        { mode: 'none', value: 0 },
         { mode: 'chamfer', value: 1 },
-        { mode: 'none', value: 0 },
-        { mode: 'none', value: 0 },
       ],
     },
   ];

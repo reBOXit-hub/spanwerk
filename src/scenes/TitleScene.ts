@@ -84,6 +84,7 @@ export class TitleScene extends Phaser.Scene {
   private heinzRest = 2;
   private layers: { object: { x: number; y: number }; x: number; y: number; depth: number }[] = [];
   private look = { x: 0, y: 0 };
+  private drift = { x: 0, y: 0 };
 
   constructor() {
     super('Title');
@@ -114,6 +115,7 @@ export class TitleScene extends Phaser.Scene {
       this.style?.remove();
       this.root = null;
       this.style = null;
+      this.menu?.destroy();
       this.menu = null;
     });
   }
@@ -165,17 +167,15 @@ export class TitleScene extends Phaser.Scene {
     }
     floor.fillStyle(c('#2b1a0e'), 1).fillRect(-10, FLOOR_Y - 8, GAME_WIDTH + 20, 8);
     floor.fillStyle(c('#6a4429'), 1).fillRect(-10, FLOOR_Y - 8, GAME_WIDTH + 20, 2);
-    this.layer(floor, 3);
     // Maschine mit laufendem Innenleben
-    const lathe = this.add.image(LATHE.x, LATHE.y, BIG_LATHE.key).setOrigin(0, 0).setScale(2);
-    this.layer(lathe, 4);
+    this.add.image(LATHE.x, LATHE.y, BIG_LATHE.key).setOrigin(0, 0).setScale(2);
+    // die Maschine steht fest auf dem Boden, nur die Wand dahinter folgt der Maus
     this.machine = this.add.graphics();
-    this.layer(this.machine, 4);
     const win = BIG_LATHE.window;
     this.show = new TurningShow({ x: LATHE.x + win.x * 2, y: LATHE.y + win.y * 2, width: win.width * 2, height: win.height * 2 });
     // Fass, Kisten, Werkzeugwagen
-    this.layer(this.add.image(628, FLOOR + 22, 'ws-wagen').setOrigin(1, 1).setScale(3), 5);
-    this.layer(this.add.image(302, FLOOR + 8, 'ws-fass').setOrigin(1, 1).setScale(2), 4);
+    this.add.image(628, FLOOR + 22, 'ws-wagen').setOrigin(1, 1).setScale(3);
+    this.add.image(302, FLOOR + 8, 'ws-fass').setOrigin(1, 1).setScale(2);
     this.heinz = this.add.image(this.heinzX, FLOOR + 34, heinzKey('down', 0)).setOrigin(0.5, 1).setScale(3);
     this.cat = this.add.image(560, FLOOR + 44, catKey('sleepA')).setOrigin(0.5, 1).setScale(3);
     // Lampen und Licht
@@ -243,7 +243,7 @@ export class TitleScene extends Phaser.Scene {
       'haupt',
     );
     holder.append(this.menu.element);
-    this.root.append(el('div', 'tm-sub', 'DIE CNC-WERKSTATT'), holder, el('div', 'tm-hint', 'Pfeiltasten und Enter oder Maus'), el('div', 'tm-version', 'M5 · v0.5.0'), el('div', 'tm-fade'));
+    this.root.append(el('div', 'tm-sub', 'DIE CNC-WERKSTATT'), holder, el('div', 'tm-hint', 'Pfeiltasten und Enter oder Maus'), el('div', 'tm-version', 'M5 · v0.5.1'), el('div', 'tm-fade'));
     parent.append(this.root);
     this.syncOverlay();
   }
@@ -288,12 +288,13 @@ export class TitleScene extends Phaser.Scene {
 
   /** Die Kulisse folgt der Maus ein paar Pixel weit */
   private parallax(dt: number): void {
-    const ease = Math.min(1, dt * 4);
+    const ease = Math.min(1, dt * 3);
+    this.drift.x += (this.look.x - this.drift.x) * ease;
+    this.drift.y += (this.look.y - this.drift.y) * ease;
+    // ganze Pixel für alle gemeinsam, sonst zittern die Teile gegeneinander
     for (const l of this.layers) {
-      const tx = l.x - this.look.x * l.depth * 1.6;
-      const ty = l.y - this.look.y * l.depth * 0.8;
-      l.object.x += (tx - l.object.x) * ease;
-      l.object.y += (ty - l.object.y) * ease;
+      l.object.x = l.x - Math.round(this.drift.x * l.depth * 1.6);
+      l.object.y = l.y - Math.round(this.drift.y * l.depth * 0.8);
     }
   }
 

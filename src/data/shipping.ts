@@ -1,12 +1,12 @@
 import type { IssueCause } from '../cnc/inspection';
 
-/** Abrechnung, Ruf und Reklamation (Konzept Abschnitte 5 und 14, Startwerte). */
+/** Abrechnung, Marktstellung und Reklamation (Konzept Abschnitte 5 und 14, Startwerte). */
 
 /** Vertragsstrafe bei Verspätung, Anteil vom bezahlten Warenwert */
 export const LATE_PENALTY = 0.2;
 
 export const MAX_REPUTATION = 10;
-/** alles gut und pünktlich: zehn saubere Aufträge ergeben Ruf 2 (Kapitel 1) */
+/** alles gut und pünktlich: zehn saubere Aufträge ergeben 2 Punkte, „Gefragter Zulieferer“ (Kapitel 1) */
 export const REPUTATION_GOOD = 0.2;
 export const REPUTATION_LATE = -0.2;
 /** schlechte Teile: fester Abzug und ein Abzug nach ihrem Anteil */

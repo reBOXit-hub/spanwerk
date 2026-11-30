@@ -1,5 +1,5 @@
 import type { Lesson } from '../../core/tutorial';
-import { activeProgram, measured, offsetTool } from './helpers';
+import { activeProgram, measured, offsetTool, probeMove } from './helpers';
 
 /** Lektion 8: den Betrieb am Laufen halten */
 export const LESSON_8: Lesson = {
@@ -26,7 +26,7 @@ export const LESSON_8: Lesson = {
       done: (c) => c.since('platte-gekauft') > 0,
     },
     {
-      id: 'saege', goal: 'Säg an der Bandsäge ein Stück ab', place: 'werkstatt', object: 'saege', teaches: ['saegen'],
+      id: 'saege', goal: 'Säg an der Bandsäge ein Stück ab', place: 'werkstatt', object: 'saege', windows: ['saege', 'materiallager'], teaches: ['saegen'],
       voll: 'Manchmal willst du keine ganze Stange spannen. Geh an die Bandsäge links, klick bei einer Stange auf „Sägen“ und säg ein Stück mit 60 mm ab. Das kostet 2 mm Material und 2 Minuten je Schnitt.',
       normal: 'An der Bandsäge: bei einer Stange „Sägen“, zum Beispiel 60 mm. Jeder Schnitt kostet 2 mm und 2 Minuten.',
       values: () => [['Länge', '60 mm'], ['Stück', '1']],
@@ -47,8 +47,9 @@ export const LESSON_8: Lesson = {
     },
     {
       id: 'neu-vermessen', goal: 'Vermiss den Schlichter neu', place: 'jog', teaches: ['werkzeug-vermessen', 'platte-wechseln'],
-      voll: 'Jede Platte sitzt ein paar Hundertstel anders, darum wird neu vermessen. JOG, mit „Rev.“ zum Schlichter, „Werkzeug vermessen“, X und Z antasten.',
-      marks: (c) => (c.game.session.toolId !== 'SCHLICHTER_35' ? ['panel:Rev. ▸'] : c.game.session.probeOut ? ['panel:−X', 'panel:−Z'] : ['soft:Werkzeug vermessen']),
+      voll: 'Jede Platte sitzt ein paar Hundertstel anders, darum wird neu vermessen. JOG, mit „Rev.“ zum Schlichter, „Werkzeug vermessen“, dann X und Z vor den Knopf stellen und mit NC-Start messen.',
+      advice: (c) => (c.game.session.toolId === 'SCHLICHTER_35' ? (probeMove(c)?.text ?? null) : null),
+      marks: (c) => (c.game.session.toolId !== 'SCHLICHTER_35' ? ['panel:Rev. ▸'] : c.game.session.probeOut ? [probeMove(c)?.key ?? 'soft:Fertig'] : ['soft:Werkzeug vermessen']),
       done: (c) => measured(c, 'SCHLICHTER_35'),
     },
     {
@@ -96,7 +97,7 @@ export const LESSON_8: Lesson = {
       normal: 'Beim Crash nenne ich dir die Ursache. Zeitreise (nur im Lernmodus) macht ihn ungeschehen, Reparieren kostet Zeit und Geld.',
     },
     {
-      id: 'feierabend', goal: 'Mach Feierabend', place: 'werkstatt', teaches: ['feierabend'],
+      id: 'feierabend', goal: 'Mach Feierabend', place: 'werkstatt', windows: ['feierabend'], teaches: ['feierabend'],
       voll: 'Ein guter Tag! Klick oben auf „Feierabend“ und dann auf „Nächster Tag“. Morgens um 6 kommen Lieferungen und neue Anfragen, und das Spiel speichert von selbst.',
       marks: (c) => (c.ui.window === 'feierabend' ? ['text:Nächster Tag'] : ['text:Feierabend']),
       done: (c) => c.since('feierabend') > 0,

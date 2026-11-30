@@ -1,12 +1,14 @@
 import { PALETTE as P } from '../art/palette';
 import type { Game, NewGameSetup } from '../core/game';
 import { cleanCompany, createSave, DEFAULT_COMPANY, MAX_COMPANY, type SaveData } from '../core/save';
-import { AUTO_SLOTS, describeInfo, exportName, exportText, formatSavedAt, importText, MANUAL_SLOTS, QUICK_SLOT, saveInfo, slotLabel, type SaveInfo, type SlotEntry, type SlotId } from '../core/saveSlots';
+import { describeInfo, exportName, exportText, formatSavedAt, importText, MANUAL_SLOTS, newestFirst, saveInfo, slotLabel, type SaveInfo, type SlotEntry, type SlotId } from '../core/saveSlots';
+import { bindKey, canBind, KEY_ACTIONS, keysOf, keyToken, MAX_KEYS, unbound, type KeyActionId, type KeyArea } from '../core/keys';
 import { AUTOSAVE_CHOICES, type ParticleAmount, type Settings, type TextSpeed } from '../core/settings';
 import { HELP_LEVELS, type HelpLevel } from '../core/tutorialState';
 import { DIFFICULTIES, type DifficultyId } from '../data/difficulty';
 import { LESSONS } from '../data/lessons';
 import { el } from './dom';
+import { tokenName } from './keyBindings';
 import { keycap, keycapPressed } from './theme';
 import { freeSlot, loadCurrent, manualSaveAllowed, saveToSlot } from './gameStorage';
 import { saveStore } from './saveStore';
@@ -62,6 +64,8 @@ export const MENU_CSS = `
 .mn-card b { display:block; font-size:10px; }
 .mn-card span { color:#5a4630; }
 .mn-slot { display:grid; grid-template-columns:78px 1fr auto; gap:6px; align-items:center; margin-bottom:3px; padding:4px 6px; background:#f3e9d2; border:1px solid #cdb98f; border-radius:4px; }
+.mn-slot.flat { grid-template-columns:1fr auto; }
+.mn-slot.flat .mn-what span { font-size:8.5px; font-weight:400; color:#8a6a44; }
 .mn-slot.empty { background:#f6f1e4; border-style:dashed; }
 .mn-slot > b { color:#6a4429; }
 .mn-slot .mn-what b { font-size:10px; }
@@ -71,8 +75,28 @@ export const MENU_CSS = `
 .mn-lesson.done { background:#e4f1dc; border-color:#a7c99a; }
 .mn-lesson > i { font-style:normal; font-weight:bold; font-size:11px; text-align:center; color:#8a5a34; }
 .mn-lesson.done > i { color:${P.greenDark}; }
-.mn-keys { display:grid; grid-template-columns:130px 1fr; gap:2px 8px; }
+.mn-keys { display:grid; grid-template-columns:1fr 74px 74px; gap:2px 5px; align-items:center; }
 .mn-keys b { color:#6a4429; }
+.mn-key { font:inherit; font-size:9px; line-height:11px; font-weight:600; min-height:15px; padding:1px 4px; text-align:center; color:${P.night}; background:linear-gradient(180deg, #ffffff, #e2d8c2); border:1px solid #8a5a34; border-bottom-width:2px; border-radius:3px; cursor:pointer; }
+.mn-key:hover { background:linear-gradient(180deg, #fff6d0, ${P.warnYellow}); }
+.mn-key.wait { color:#fff; background:#b8321f; }
+.mn-key.none { color:#a08f78; font-weight:400; }
+.mn-keys .fix { grid-column:2 / 4; text-align:center; color:#6a5138; }
+.mn-tabs { display:flex; gap:4px; margin-bottom:6px; }
+.mn-steps { display:flex; gap:5px; align-items:center; }
+.mn-steps i { width:7px; height:7px; border-radius:50%; background:#d8c9a8; box-shadow:inset 0 0 0 1px #8a5a34; }
+.mn-steps i.on { background:${P.machineGreen}; }
+.mn-ask { font-size:13px; line-height:17px; font-weight:bold; color:#4a2f1d; }
+.mn-ask + .mn-note { margin:-2px 0 6px; }
+.mn-menu[data-page=neu] { --mn-width:430px; }
+.mn-menu[data-page=neu] .mn-body { padding:5px 9px; }
+.mn-menu[data-page=neu] .mn-card { margin-bottom:3px; padding:2px 7px 3px 24px; line-height:10.5px; }
+.mn-menu[data-page=neu] .mn-card::before { top:5px; }
+.mn-menu[data-page=neu] .mn-ask { margin-bottom:4px; }
+.mn-two { display:grid; grid-template-columns:1fr 1fr; gap:0 5px; align-content:start; }
+.mn-input.big { font-size:13px; height:24px; padding:0 8px; }
+.mn-sum { display:grid; grid-template-columns:104px 1fr; gap:5px 8px; margin-top:4px; }
+.mn-sum span { color:#6a5138; }
 `;
 
 export type MenuPage = 'haupt' | 'pause' | 'neu' | 'laden' | 'speichern' | 'optionen' | 'tasten' | 'credits' | 'tutorial';
@@ -101,6 +125,12 @@ export class Menu {
   /** zweiter Klick nötig: Überschreiben oder Löschen */
   private armed = '';
   private setup: NewGameSetup = { company: '', difficulty: 'lernmodus', help: 'voll' };
+  /** Seite beim neuen Spiel: Name, Hilfe, Schwierigkeit, Speichern, Überblick */
+  private wizard = 0;
+  private autosave: number | null = null;
+  private keyArea: KeyArea = 'werkstatt';
+  /** Tastenfeld, das gerade auf einen Tastendruck wartet */
+  private waiting: { id: KeyActionId; index: number } | null = null;
 
   constructor(
     private readonly host: MenuHost,
@@ -108,6 +138,12 @@ export class Menu {
   ) {
     this.page = root;
     this.render();
+    window.addEventListener('keydown', this.captureKey, true);
+  }
+
+  /** Menü schließen: keine Tasten mehr abfangen */
+  destroy(): void {
+    window.removeEventListener('keydown', this.captureKey, true);
   }
 
   get atRoot(): boolean {
@@ -118,6 +154,8 @@ export class Menu {
     this.page = page;
     this.note = { text: '', tone: '' };
     this.armed = '';
+    this.waiting = null;
+    if (page === 'neu') this.wizard = 0;
     if (page === 'laden' || page === 'speichern') {
       this.slots = null;
       void this.refreshSlots();
@@ -128,7 +166,10 @@ export class Menu {
   /** Esc: eine Seite zurück. Liefert false, wenn es nichts zurückzugehen gibt. */
   back(): boolean {
     if (this.atRoot) return false;
-    this.open(this.root);
+    if (this.page === 'neu' && this.wizard > 0) {
+      this.wizard--;
+      this.render();
+    } else this.open(this.page === 'tasten' ? 'optionen' : this.root);
     return true;
   }
 
@@ -166,7 +207,7 @@ export class Menu {
     const content = el('div', 'mn-body');
     content.append(...body);
     const footer = el('div', 'mn-foot');
-    footer.append(el('div', `mn-note ${this.note.tone}`, this.note.text), ...foot, this.button('Zurück', () => this.open(this.root)));
+    footer.append(el('div', `mn-note ${this.note.tone}`, this.note.text), ...foot, this.button('Zurück', () => void this.back()));
     box.append(el('div', 'mn-title', title), content, footer);
     return box;
   }
@@ -245,26 +286,29 @@ export class Menu {
       this.item('Spiel laden', () => this.open('laden')),
       this.item('Tutorial', () => this.open('tutorial'), game && game.tutorial.lesson ? 'Lektion läuft' : ''),
       this.item('Optionen', () => this.open('optionen')),
-      this.item('Tastenbelegung', () => this.open('tasten')),
       this.item('Zum Hauptmenü', () => this.host.toTitle(), 'Der Stand wird gesichert'),
     );
     return list;
   }
 
+  /** Neues Spiel: eine Frage je Seite */
   private newGame(): HTMLElement {
     const setup = this.setup;
-    const name = el('input', 'mn-input');
-    name.value = setup.company;
-    name.placeholder = DEFAULT_COMPANY;
-    name.maxLength = MAX_COMPANY;
-    name.addEventListener('input', () => {
-      setup.company = name.value;
-    });
-    const cards = <T extends string>(list: readonly { id: T; label: string; note: string }[], value: T, pick: (id: T) => void) =>
+    const last = 4;
+    const next = () => {
+      if (this.wizard === last) {
+        if (this.autosave !== null) changeSettings({ autosaveMinutes: this.autosave });
+        this.host.startNew({ ...setup, company: cleanCompany(setup.company) });
+        return;
+      }
+      this.wizard++;
+      this.render();
+    };
+    const cards = <T extends string | number>(list: readonly { id: T; label: string; note: string }[], value: T | null, pick: (id: T) => void) =>
       list.map((entry) => {
         const card = el('button', entry.id === value ? 'mn-card on' : 'mn-card');
         card.type = 'button';
-        card.dataset.choice = entry.id;
+        card.dataset.choice = String(entry.id);
         card.append(el('b', undefined, entry.label), el('span', undefined, entry.note));
         card.addEventListener('click', () => {
           pick(entry.id);
@@ -272,19 +316,68 @@ export class Menu {
         });
         return card;
       });
-    const start = this.button('Spiel beginnen', () => this.host.startNew({ ...setup, company: cleanCompany(setup.company) }), 'go');
-    return this.panel('Neues Spiel', [
-      el('div', 'mn-sub', 'Wie heißt deine Werkstatt?'),
-      name,
-      el('div', 'mn-sub', 'Wie viel Hilfe möchtest du im Tutorial?'),
-      ...cards(HELP_LEVELS, setup.help, (id) => {
-        setup.help = id;
-      }),
-      el('div', 'mn-sub', 'Schwierigkeitsgrad'),
-      ...cards<DifficultyId>(DIFFICULTIES, setup.difficulty, (id) => {
-        setup.difficulty = id;
-      }),
-    ], [start]);
+    const ask = (question: string, note = '') => [el('div', 'mn-ask', question), ...(note ? [el('div', 'mn-note', note)] : [])];
+    const help = HELP_LEVELS.find((l) => l.id === setup.help)!;
+    const difficulty = DIFFICULTIES.find((d) => d.id === setup.difficulty)!;
+    const body: Node[] = [];
+    let ready = true;
+    switch (this.wizard) {
+      case 0: {
+        const name = el('input', 'mn-input big');
+        name.value = setup.company;
+        name.placeholder = DEFAULT_COMPANY;
+        name.maxLength = MAX_COMPANY;
+        name.addEventListener('input', () => {
+          setup.company = name.value;
+        });
+        name.addEventListener('keydown', (event) => {
+          if (event.key !== 'Enter') return;
+          event.preventDefault();
+          next();
+        });
+        body.push(...ask('Wie heißt deine Werkstatt?', 'Der Name steht auf deinen Spielständen und auf dem Spanführerschein.'), name);
+        window.setTimeout(() => name.focus(), 0);
+        break;
+      }
+      case 1:
+        body.push(...ask('Wie viel Hilfe möchtest du im Tutorial?'), ...cards(HELP_LEVELS, setup.help, (id) => {
+          setup.help = id;
+        }));
+        break;
+      case 2:
+        body.push(...ask('Welcher Schwierigkeitsgrad?', 'Er gilt für den ganzen Spielstand.'), ...cards<DifficultyId>(DIFFICULTIES, setup.difficulty, (id) => {
+          setup.difficulty = id;
+        }));
+        break;
+      case 3: {
+        const choices = AUTOSAVE_CHOICES.map((n) => ({
+          id: n,
+          label: n === 0 ? 'Nur morgens' : `Alle ${n} Minuten`,
+          note: n === 0 ? 'Das Spiel sichert einmal am Anfang jedes Arbeitstags.' : `Das Spiel sichert morgens und alle ${n} Minuten.`,
+        }));
+        ready = this.autosave !== null;
+        const two = el('div', 'mn-two');
+        two.append(...cards(choices, this.autosave, (id) => {
+          this.autosave = id;
+        }));
+        body.push(...ask('Wie oft soll das Spiel von selbst speichern?', 'Die letzten drei automatischen Stände bleiben erhalten. Ändern kannst du das in den Optionen.'), two);
+        break;
+      }
+      default: {
+        const sum = el('div', 'mn-sum');
+        const row = (label: string, value: string) => sum.append(el('span', undefined, label), el('b', undefined, value));
+        row('Werkstatt', cleanCompany(setup.company));
+        row('Hilfe im Tutorial', help.label);
+        row('Schwierigkeitsgrad', difficulty.label);
+        row('Von selbst speichern', this.autosave === 0 ? 'nur morgens' : `alle ${this.autosave} Minuten`);
+        body.push(...ask('Alles richtig?', 'Mit „Zurück“ änderst du etwas, sonst geht es los.'), sum);
+      }
+    }
+    const steps = el('div', 'mn-steps');
+    for (let i = 0; i <= last; i++) steps.append(el('i', i <= this.wizard ? 'on' : undefined));
+    const go = this.button(this.wizard === last ? 'Spiel beginnen' : 'Weiter', next, 'go');
+    go.disabled = !ready;
+    return this.panel(`Neues Spiel · ${this.wizard + 1} von ${last + 1}`, body, [steps, go]);
   }
 
   // ------------------------------------------------------------ Speicherplätze
@@ -304,14 +397,17 @@ export class Menu {
     if (saving) {
       section('Eigene Plätze', MANUAL_SLOTS);
     } else {
+      // alle Stände in einer Liste, der neueste oben
       const current = loadCurrent();
-      if (!game && current) {
-        body.push(el('div', 'mn-sub', 'Zuletzt gespielt'), this.infoRow('Aktuell', saveInfo(current), [this.button('Laden', () => this.host.load(current), 'go'), this.button('Datei', () => this.download(current), '', 'Als Datei sichern')]));
+      const list: { slot: SlotId | null; info: SaveInfo }[] = this.slots.map((e) => ({ slot: e.slot, info: e.info }));
+      if (!game && current && !this.slots.some((e) => e.info.savedAt === current.savedAt && e.info.company === current.company)) list.push({ slot: null, info: saveInfo(current) });
+      for (const entry of newestFirst(list)) {
+        const row = entry.slot
+          ? this.slotRow(entry.slot, false)
+          : this.infoRow('zuletzt gespielt', entry.info, [this.button('Laden', () => current && this.host.load(current), 'go'), this.button('Datei', () => current && this.download(current), '', 'Als Datei sichern')], true);
+        if (row) body.push(row);
       }
-      section('Eigene Plätze', MANUAL_SLOTS);
-      section('Schnellspeicher (Strg + S)', [QUICK_SLOT]);
-      section('Automatisch gespeichert', AUTO_SLOTS);
-      if (this.slots.length === 0 && (game || !current)) body.push(el('div', 'mn-note', 'Noch nichts gespeichert. Eine Datei lässt sich unten einlesen.'));
+      if (list.length === 0) body.push(el('div', 'mn-note', 'Noch nichts gespeichert. Eine Datei lässt sich unten einlesen.'));
     }
     const foot: Node[] = [];
     if (saving && game) foot.push(this.button('Als Datei sichern', () => this.exportGame(game), '', 'Spielstand herunterladen, z. B. für einen anderen PC'));
@@ -319,13 +415,16 @@ export class Menu {
     return this.panel(title, body, foot);
   }
 
-  private infoRow(label: string, info: SaveInfo, acts: readonly Node[]): HTMLElement {
-    const row = el('div', 'mn-slot');
+  private infoRow(label: string, info: SaveInfo, acts: readonly Node[], flat = false): HTMLElement {
+    const row = el('div', flat ? 'mn-slot flat' : 'mn-slot');
     const what = el('div', 'mn-what');
-    what.append(el('b', undefined, info.company), el('div', undefined, describeInfo(info)), el('div', undefined, info.savedAt > 0 ? formatSavedAt(info.savedAt) : 'Stand aus einer älteren Version'));
+    const name = el('b', undefined, info.company);
+    if (flat) name.append(el('span', undefined, `  ${label}`));
+    what.append(name, el('div', undefined, describeInfo(info)), el('div', undefined, info.savedAt > 0 ? formatSavedAt(info.savedAt) : 'Stand aus einer älteren Version'));
     const buttons = el('div', 'mn-acts');
     buttons.append(...acts);
-    row.append(el('b', undefined, label), what, buttons);
+    if (flat) row.append(what, buttons);
+    else row.append(el('b', undefined, label), what, buttons);
     return row;
   }
 
@@ -357,7 +456,7 @@ export class Menu {
           this.button('Datei', () => void this.exportSlot(slot), '', 'Als Datei sichern'),
         ];
     acts.push(confirm('weg', 'Löschen', () => void this.remove(slot), ''));
-    return this.infoRow(label, entry.info, acts);
+    return this.infoRow(label, entry.info, acts, !saving);
   }
 
   private async store(slot: SlotId): Promise<void> {
@@ -457,6 +556,8 @@ export class Menu {
         this.render();
       }))] : []),
       this.row('Text erscheint', ...pick<TextSpeed>(settings.textSpeed, [['langsam', 'langsam'], ['normal', 'normal'], ['sofort', 'sofort']], (v) => set({ textSpeed: v }))),
+      el('div', 'mn-sub', 'Steuerung'),
+      this.row('Tastenbelegung', this.button('Werkstatt', () => this.openKeys('werkstatt')), this.button('Maschine', () => this.openKeys('maschine'))),
       el('div', 'mn-sub', 'Barrierefreiheit'),
       this.row('Signalleuchte mit Zeichen', ...flag('colorBlind')),
       this.row('Weniger Blinken', ...flag('lessFlashing')),
@@ -464,28 +565,78 @@ export class Menu {
     ]);
   }
 
-  private keys(): HTMLElement {
-    const grid = el('div', 'mn-keys');
-    const list: readonly (readonly [string, string])[] = [
-      ['W A S D, Pfeile', 'laufen'],
-      ['E, Enter, Mausklick', 'hingehen und benutzen'],
-      ['Leertaste', 'Zeit anhalten und fortsetzen'],
-      ['1, 2, 3', 'Zeit 1×, 2×, 4×'],
-      ['Esc', 'Fenster schließen, sonst dieses Menü'],
-      ['Strg + S', 'Schnellspeichern'],
-      ['H', 'Heinz’ Hinweis ein- und ausklappen'],
-      ['An der Steuerung', ''],
-      ['1 bis 8', 'Softkeys unten'],
-      ['Umschalt + 1 bis 8', 'Softkeys rechts'],
-      ['Enter, Esc', 'übernehmen, abbrechen'],
-      ['Pfeile (JOG)', 'Achsen fahren, mit Umschalt im Eilgang'],
-      ['+ und −, Mausrad', 'Handrad'],
-      ['Enter (AUTO)', 'NC-Start'],
-      ['Leertaste (AUTO)', 'NC-Stopp'],
-    ];
-    for (const [key, text] of list) grid.append(el('b', undefined, key), el('span', undefined, text));
-    return this.panel('Tastenbelegung', [grid]);
+  private openKeys(area: KeyArea): void {
+    this.keyArea = area;
+    this.open('tasten');
   }
+
+  /** Tastenbelegung, Werkstatt und Maschine getrennt. Ein Klick wartet auf die neue Taste. */
+  private keys(): HTMLElement {
+    const tabs = el('div', 'mn-tabs');
+    for (const [area, label] of [['werkstatt', 'In der Werkstatt'], ['maschine', 'An der Maschine']] as const) {
+      tabs.append(this.button(label, () => {
+        this.keyArea = area;
+        this.waiting = null;
+        this.tell('');
+      }, area === this.keyArea ? 'on' : ''));
+    }
+    const grid = el('div', 'mn-keys');
+    grid.append(el('b', undefined, 'Was'), el('b', undefined, 'Taste'), el('b', undefined, 'zweite Taste'));
+    for (const action of KEY_ACTIONS) {
+      if (action.area !== this.keyArea) continue;
+      grid.append(el('span', undefined, action.label));
+      const keys = keysOf(settings.keys, action.id);
+      for (let index = 0; index < MAX_KEYS; index++) {
+        const waits = this.waiting?.id === action.id && this.waiting.index === index;
+        const token = keys[index];
+        const b = el('button', `mn-key${waits ? ' wait' : token === undefined ? ' none' : ''}`, waits ? 'Taste drücken …' : token === undefined ? 'frei' : tokenName(token));
+        b.type = 'button';
+        b.dataset.bind = `${action.id}:${index}`;
+        b.addEventListener('click', () => {
+          this.waiting = waits ? null : { id: action.id, index };
+          this.tell(waits ? '' : 'Esc bricht ab, Entf macht den Platz frei.');
+        });
+        grid.append(b);
+      }
+    }
+    const fixed: readonly (readonly [string, string])[] = this.keyArea === 'werkstatt'
+      ? [['Fenster schließen, sonst Pausenmenü', 'Esc'], ['schnell speichern', 'Strg + S'], ['hingehen und benutzen', 'Mausklick']]
+      : [['Eingabe übernehmen', 'Enter'], ['abbrechen, zurück', 'Esc'], ['Softkeys rechts', 'Umschalt + Softkey'], ['Achse im Eilgang', 'Umschalt + Achse'], ['Schritte kopieren, ausschneiden, einfügen', 'Strg + C, X, V'], ['Handrad', 'Mausrad'], ['schnell speichern', 'Strg + S']];
+    grid.append(el('b', undefined, 'Fest belegt'), el('span', 'fix'));
+    for (const [text, key] of fixed) grid.append(el('span', undefined, text), el('span', 'fix', key));
+    const reset = this.button('Standard', () => {
+      const keys = { ...settings.keys };
+      for (const action of KEY_ACTIONS) if (action.area === this.keyArea) delete keys[action.id];
+      changeSettings({ keys });
+      this.waiting = null;
+      this.tell('Die Vorgaben gelten wieder.', 'good');
+    });
+    return this.panel('Tastenbelegung', [tabs, grid], [reset]);
+  }
+
+  /** Wartet ein Feld auf seine Taste, gehört jeder Tastendruck ihm. */
+  private readonly captureKey = (event: KeyboardEvent): void => {
+    const waiting = this.waiting;
+    if (!waiting || this.page !== 'tasten' || !this.element.isConnected) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (event.repeat) return;
+    if (event.code === 'Escape') {
+      this.waiting = null;
+      this.tell('');
+      return;
+    }
+    const clear = event.code === 'Delete';
+    const token = keyToken(event);
+    if (!clear && !canBind(token)) return;
+    const { bindings, taken } = bindKey(settings.keys, waiting.id, waiting.index, clear ? null : token);
+    changeSettings({ keys: bindings });
+    this.waiting = null;
+    const loser = taken ? KEY_ACTIONS.find((a) => a.id === taken) : undefined;
+    const missing = unbound(bindings, this.keyArea).length;
+    if (loser) this.tell(`${tokenName(token)} gehörte vorher zu „${loser.label}“.`, 'bad');
+    else this.tell(missing > 0 ? `${missing} ${missing === 1 ? 'Aktion hat' : 'Aktionen haben'} keine Taste.` : 'Gespeichert.', missing > 0 ? 'bad' : 'good');
+  };
 
   private lessons(): HTMLElement {
     const game = this.host.game;

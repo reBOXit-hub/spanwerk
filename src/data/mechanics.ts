@@ -13,7 +13,7 @@ const LIST = [
   ['pause', 'Zeit anhalten', true],
   ['feierabend', 'Feierabend und nächster Tag', true],
   ['geld', 'Kontostand', false],
-  ['ruf', 'Ruf', false],
+  ['marktstellung', 'Marktstellung der Werkstatt', false],
   ['signalleuchte', 'Signalleuchte der Maschine', false],
   ['lager', 'Materiallager', true],
   ['saegen', 'Material sägen', true],

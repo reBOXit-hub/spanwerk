@@ -16,7 +16,7 @@ export const HELP_LEVELS: readonly HelpLevelData[] = [
   { id: 'voll', label: 'Schritt für Schritt', note: 'Heinz erklärt jeden Handgriff, die passende Taste leuchtet, alle Werte stehen dabei. Für alle, die noch nie an einer CNC-Maschine standen.' },
   { id: 'normal', label: 'Normal', note: 'Heinz nennt das Ziel und das Warum. Einen genauen Tipp gibt es auf Wunsch oder nach 60 Sekunden.' },
   { id: 'wenig', label: 'Wenig', note: 'Nur die Aufgaben, sonst hält sich Heinz zurück. Für alle, die schon Drehteile programmiert haben. Tipps nur auf Wunsch.' },
-  { id: 'aus', label: 'Kein Tutorial', note: 'Du legst gleich los. Die Übungsprogramme T1 bis T3 liegen fertig an der Steuerung, jede Lektion lässt sich später im Pausenmenü starten.' },
+  { id: 'aus', label: 'Kein Tutorial', note: 'Du legst gleich los. Die Übungsprogramme T2 und T3 liegen fertig an der Steuerung, jede Lektion lässt sich später im Pausenmenü starten.' },
 ];
 
 export interface TutorialData {
@@ -34,10 +34,12 @@ export interface TutorialData {
   certificate: boolean;
   /** Startsequenz gesehen */
   intro: boolean;
+  /** Beim ersten Durchgang verlassen: Hier geht es weiter, wenn man Heinz anspricht */
+  paused: { lesson: string; step: string | null } | null;
 }
 
 export function createTutorialData(help: HelpLevel, firstLesson: string | null): TutorialData {
-  return { help, lesson: help === 'aus' ? null : firstLesson, step: null, finished: [], skipped: [], order: null, certificate: false, intro: false };
+  return { help, lesson: help === 'aus' ? null : firstLesson, step: null, finished: [], skipped: [], order: null, certificate: false, intro: false, paused: null };
 }
 
 const isText = (v: unknown): v is string => typeof v === 'string';
@@ -57,5 +59,17 @@ export function parseTutorial(value: unknown): TutorialData | null {
     order: typeof v.order === 'number' && Number.isFinite(v.order) ? v.order : null,
     certificate: v.certificate === true,
     intro: v.intro === true,
+    paused: parsePaused(v.paused),
   };
+}
+
+function parsePaused(value: unknown): TutorialData['paused'] {
+  if (typeof value !== 'object' || value === null) return null;
+  const v = value as Record<string, unknown>;
+  return isText(v.lesson) ? { lesson: v.lesson, step: isText(v.step) ? v.step : null } : null;
+}
+
+/** Hat der Spieler alle Lektionen hinter sich (geschafft oder übersprungen)? */
+export function tutorialDone(t: TutorialData, lessons: readonly string[]): boolean {
+  return t.certificate || lessons.every((id) => t.finished.includes(id) || t.skipped.includes(id));
 }

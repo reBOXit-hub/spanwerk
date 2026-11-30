@@ -226,7 +226,7 @@ export function createStartStock(seed: number): MaterialStore {
   const kinds = [
     ['11SMnPb30', 30], ['C45', 25], ['C45', 30], ['C45', 40], ['EN-AW-6082', 25], ['EN-AW-6082', 30],
   ] as const;
-  // Material für die ersten beiden Anfragen von Hof Brinkmann (Ø 28 und Ø 27 aus S235JR)
+  // Material für die erste Anfrage von Hof Brinkmann (Ø 28 aus S235JR); die zweite braucht Automatenstahl Ø 25
   store.add('S235JR', 30, 900 + Math.floor(random() * 8) * 100);
   const used = new Set<string>();
   while (used.size < 2) {

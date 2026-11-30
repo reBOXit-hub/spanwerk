@@ -1,12 +1,13 @@
 import * as Phaser from 'phaser';
 import { PALETTE } from './art/palette';
-import { computeIntegerZoom, GAME_HEIGHT, GAME_WIDTH } from './core/scaling';
+import { computeZoom, GAME_HEIGHT, GAME_WIDTH } from './core/scaling';
 import { BootScene } from './scenes/BootScene';
 import { IntroScene } from './scenes/IntroScene';
 import { TestbenchScene } from './scenes/TestbenchScene';
 import { TitleScene } from './scenes/TitleScene';
 import { WorkshopScene } from './scenes/WorkshopScene';
 import { saveOnLeave } from './ui/gameStorage';
+import { loadKeyboardLayout } from './ui/keyBindings';
 
 const parent = document.getElementById('game');
 if (!parent) {
@@ -23,7 +24,7 @@ const game = new Phaser.Game({
   pixelArt: true,
   scale: {
     mode: Phaser.Scale.NONE,
-    zoom: computeIntegerZoom(window.innerWidth, window.innerHeight),
+    zoom: computeZoom(window.innerWidth, window.innerHeight),
   },
   // Noch keine Sounds (kommen in M6). Ohne diese Zeile legt Phaser schon beim
   // Laden einen AudioContext an, und der Browser warnt, weil noch niemand geklickt hat.
@@ -33,11 +34,12 @@ const game = new Phaser.Game({
 });
 
 saveOnLeave();
+loadKeyboardLayout();
 
 // Nur beim Entwickeln: Zugriff aus der Browser-Konsole
 if (import.meta.env.DEV) Object.assign(window, { spanwerk: game });
 
-// Bei Größenänderung des Fensters den ganzzahligen Zoom neu berechnen.
+// Bei Größenänderung des Fensters den Zoom neu berechnen.
 window.addEventListener('resize', () => {
-  game.scale.setZoom(computeIntegerZoom(window.innerWidth, window.innerHeight));
+  game.scale.setZoom(computeZoom(window.innerWidth, window.innerHeight));
 });

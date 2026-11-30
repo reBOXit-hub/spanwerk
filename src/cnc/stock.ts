@@ -88,6 +88,9 @@ const MACHINED_SURFACE = 1.6;
 /** Dünnere und kürzere Zapfen an einer Stirn gelten als Butzen (mm) */
 const NUB_LIMIT = { radius: 1.1, length: 1.5 } as const;
 
+/** So dünn und so lang ist eine Nadel, die beim Planen wegbricht (mm) */
+const NEEDLE = { radius: 0.6, length: 1 } as const;
+
 /** Gespeichertes Profil von vorne nach hinten: Ra vorne, Ra hinten, dann je Lauf Anzahl Scheiben, Außenradius, Ra */
 export type SavedProfile = number[];
 
@@ -219,8 +222,21 @@ export class StockProfile {
     }
   }
 
+  /**
+   * Lange dünne Nadel in der Drehmitte, die beim Planen mit kleinem Überlauf stehen bleibt: In
+   * Wirklichkeit bricht sie sofort weg. Ein kurzer Butzen bleibt dagegen stehen.
+   */
+  dropNeedle(): void {
+    const front = this.frontIndex();
+    let i = front;
+    while (i >= 0 && this.segs[i]!.length > 0 && this.segs[i]!.at(-1)! <= NEEDLE.radius) i--;
+    if (i < 0 || this.segs[i]!.length === 0 || (front - i) * this.dz < NEEDLE.length) return;
+    this.dropFrom(i + 1);
+  }
+
   /** Lose Stücke, die nicht mehr am Futter hängen (Butzen, Ringe), fallen weg. */
   dropLoose(): void {
+    this.dropNeedle();
     this.breakNecks(0.4);
     const loose = this.pieces()[1];
     if (loose) this.dropFrom(loose.first);

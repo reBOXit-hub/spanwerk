@@ -5,6 +5,7 @@ import { createDefaultToolTable, createDefaultWorkOffsets } from '../src/cnc/too
 import { Game } from '../src/core/game';
 import type { Order, OrderPart } from '../src/core/orders';
 import { createSave, parseSave } from '../src/core/save';
+import { standingChange, standingOf } from '../src/core/standing';
 import { complaints, invoice, punctuality, reputationChange, settle } from '../src/core/shipping';
 import { BAUER_DL180 } from '../src/data/machines';
 import { findPart } from '../src/data/parts';
@@ -65,7 +66,7 @@ describe('Abrechnung', () => {
   });
 });
 
-describe('Ruf', () => {
+describe('Marktstellung', () => {
   it('steigt nur, wenn alles gut und pünktlich ist', () => {
     expect(reputationChange(5, 0, false)).toBe(0.2);
     expect(reputationChange(5, 0, true)).toBe(-0.2);
@@ -89,14 +90,22 @@ describe('Ruf', () => {
     const game = newGame();
     for (let i = 0; i < 5; i++) ship(game, finished([GOOD], { id: 900 + i }));
     expect(game.orders.reputation).toBe(1);
-    game.startNextDay();
-    game.startNextDay();
+    for (let i = 0; i < 4; i++) game.startNextDay();
     const ids = game.orders.orders.map((o) => o.customerId);
-    expect(ids).toContain('kettenblatt');
-    expect(ids).toContain('spur1');
+    for (const id of ['haaken', 'kettenblatt', 'spur1']) expect(ids).toContain(id);
     // die Empfehlung steht nur in der ersten E-Mail jedes neuen Kunden
     for (let i = 0; i < 6; i++) game.startNextDay();
-    expect(game.orders.mails.filter((m) => m.text.includes(REFERRAL_TEXT))).toHaveLength(2);
+    expect(game.orders.mails.filter((m) => m.text.includes(REFERRAL_TEXT))).toHaveLength(3);
+  });
+
+  it('heißt in Stufen, vom Neuling bis zum renommierten Unternehmen', () => {
+    expect(standingOf(0).level.name).toBe('Neu am Markt');
+    expect(standingOf(0.2)).toMatchObject({ share: 0.5, next: { name: 'Geheimtipp im Ort' } });
+    expect(standingOf(10).level.name).toBe('Renommiertes Unternehmen');
+    expect(standingOf(10).next).toBeNull();
+    expect(standingChange(0.2, 0.4)).toContain('Geheimtipp');
+    expect(standingChange(0.4, 0.2)).toContain('abgestiegen');
+    expect(standingChange(0.6, 0.8)).toBe('verbessert');
   });
 });
 

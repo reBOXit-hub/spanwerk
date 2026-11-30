@@ -1,29 +1,34 @@
 import type { Lesson, LessonStep, StepContext } from '../../core/tutorial';
 import { clamped, doorShut, inJog, measured, probeMove, TOOLS } from './helpers';
 
-const touched = (c: StepContext, axis: 'X' | 'Z', id: string) => measured(c, id) || (c.game.session.toolId === id && c.game.session.probeTouched[axis]);
+const session = (c: StepContext) => c.game.session;
+const touched = (c: StepContext, axis: 'X' | 'Z', id: string) => measured(c, id) || (session(c).toolId === id && session(c).probeTouched[axis]);
 
 /** Steht das Werkzeug dort, wo der Messtaster ausklappt? */
-const inTheWay = (c: StepContext) => (c.game.session.realGap()?.X ?? 99) < 27;
+const inTheWay = (c: StepContext) => (session(c).realGap()?.X ?? 99) < 27;
 
-/** Schwenken und beide Flächen antasten */
+const probeMarks = (c: StepContext): readonly string[] => [probeMove(c)?.key ?? 'soft:Werkzeug vermessen'];
+
+/** Steht die Schneide für diese Achse richtig vor dem Knopf? */
+const ready = (c: StepContext, axis: 'X' | 'Z') => session(c).probeCheck(axis)?.ready ?? false;
+
+/** Schwenken und beide Knöpfe antasten lassen */
 function measureTool(id: string, voll: string): LessonStep {
   return {
     id: `messen-${id}`, goal: `Vermiss ${id}`, place: 'jog', teaches: ['revolver', 'werkzeug-vermessen'],
     voll,
-    normal: `Hol ${id} mit „Rev.“ in Arbeitsstellung und taste X und Z an.`,
-    tip: 'Erst oben drauf mit −X, dann rechts daneben und mit −Z an die Seite. Die Achse hält beim Antasten von selbst, nur nie im Eilgang.',
+    normal: `Hol ${id} mit „Rev.“ in Arbeitsstellung und vermiss X und Z.`,
+    tip: 'Für X über den oberen Knopf, für Z rechts neben den Würfel. Dann die Achse wählen und NC-Start; antasten tut die Maschine selbst.',
     advice: (c) => {
-      const s = c.game.session;
+      const s = session(c);
       if (s.toolId !== id) return `In Arbeitsstellung steht ${s.toolId ?? 'kein Werkzeug'}. Fahr frei und drück „Rev. ▸“.`;
       if (!s.probeOut) return 'Der Messtaster ist eingeklappt. Drück „Werkzeug vermessen“.';
       return probeMove(c)?.text ?? null;
     },
     marks: (c) => {
-      const s = c.game.session;
+      const s = session(c);
       if (s.toolId !== id) return ['panel:Rev. ▸'];
-      if (!s.probeOut) return ['soft:Werkzeug vermessen'];
-      return [probeMove(c)?.key ?? 'panel:−X'];
+      return s.probeOut ? probeMarks(c) : ['soft:Werkzeug vermessen'];
     },
     done: (c) => measured(c, id),
   };
@@ -36,10 +41,10 @@ export const LESSON_3: Lesson = {
   summary: 'Werkzeuge vermessen, Nullpunkt setzen, OFS',
   learned: [
     'Die Steuerung weiß nur, was man ihr sagt: Jede Werkzeuglänge wird mit dem Messtaster vermessen.',
+    'Schneide vor den Knopf stellen, Achse wählen, NC-Start: Antasten tut die Maschine selbst.',
     'Der Nullpunkt sagt, wo Z0 liegt. Bei der Stange rechnet „Auto“ ihn aus, sonst kratzt man an.',
-    'Nach einem Plattenwechsel oder Crash wird neu vermessen.',
   ],
-  prepare: (game) => game.activateProgram('t1-probestueck'),
+  prepare: (game) => game.clearProgram(),
   steps: [
     {
       id: 'warum', goal: 'Warum wird vermessen?', place: 'jog', mood: 'ernst', teaches: ['werkzeug-vermessen'],
@@ -47,32 +52,51 @@ export const LESSON_3: Lesson = {
     },
     {
       id: 'taster', goal: 'Klapp den Messtaster aus', place: 'jog', teaches: ['werkzeug-vermessen'],
-      voll: 'Drück „Werkzeug vermessen“. Ein kleiner Würfel klappt vor dem Futter aus, seine Flächen tastest du gleich an. Die Tür muss dafür zu sein.',
-      marks: (c) => (c.game.session.door === 'offen' ? ['panel:Tür'] : c.game.session.spindle.on ? ['panel:Reset'] : inTheWay(c) ? ['panel:+X'] : ['soft:Werkzeug vermessen']),
-      advice: (c) => (c.game.session.door === 'offen' ? 'Mach zuerst die Tür zu.' : c.game.session.spindle.on ? 'Schalt die Spindel mit Reset aus.' : inTheWay(c) ? 'Das Werkzeug steht dem Taster im Weg: Fahr mit +X weit nach oben.' : null),
-      done: (c) => (c.game.session.probeOut && inJog(c)) || measured(c, TOOLS[0]),
+      voll: 'Drück „Werkzeug vermessen“. Ein Würfel mit drei Knöpfen klappt vor dem Futter aus. Die Tür muss dafür zu sein und die Spindel stehen.',
+      marks: (c) => (session(c).door === 'offen' ? ['panel:Tür'] : session(c).spindle.on ? ['panel:Reset'] : inTheWay(c) ? ['panel:+X'] : ['soft:Werkzeug vermessen']),
+      advice: (c) => (session(c).door === 'offen' ? 'Mach zuerst die Tür zu.' : session(c).spindle.on ? 'Schalt die Spindel mit Reset aus.' : inTheWay(c) ? 'Das Werkzeug steht dem Taster im Weg: Fahr mit +X weit nach oben.' : null),
+      done: (c) => (session(c).probeOut && inJog(c)) || measured(c, TOOLS[0]),
     },
     {
-      id: 'x-antasten', goal: 'Taste mit dem Schrupper in X an', place: 'jog', teaches: ['werkzeug-vermessen'],
-      voll: 'Fahr mit −Z über den Taster und dann mit −X nach unten auf seine rote Oberseite. Kurz vorher nimmst du das Handrad mit 0,1 oder fährst einfach langsam. Beim Antasten hält die Achse von selbst.',
-      marks: (c) => [probeMove(c)?.key ?? 'soft:Werkzeug vermessen'],
-      advice: (c) => (c.game.session.toolId !== TOOLS[0] && !measured(c, TOOLS[0]) ? `Wir fangen mit ${TOOLS[0]} an. Schwenk mit „Rev.“ dorthin.` : (probeMove(c)?.text ?? null)),
+      id: 'knoepfe', goal: 'Die drei Knöpfe', place: 'jog', mood: 'zeigt', teaches: ['werkzeug-vermessen'],
+      voll: 'Der obere Knopf misst die Länge X, der rechte die Länge Z. Der untere ist für Innenwerkzeuge, die brauchst du erst später. Ein kleiner Pfeil im Würfel zeigt immer, welcher Knopf gerade dran ist.',
+      marks: ['sel:.mc-sub'],
+    },
+    {
+      id: 'x-stellen', goal: 'Stell den Schrupper über den oberen Knopf', place: 'jog', teaches: ['werkzeug-vermessen'],
+      voll: 'Fahr mit −Z über den Würfel und mit −X nach unten, bis die Schneide mitten über dem oberen Knopf steht. 15 mm Abstand reichen, berühren darfst du ihn nicht.',
+      marks: (c) => (session(c).toolId !== TOOLS[0] ? ['panel:Rev. ▸'] : probeMarks(c)),
+      advice: (c) => (session(c).toolId !== TOOLS[0] && !measured(c, TOOLS[0]) ? `Wir fangen mit ${TOOLS[0]} an. Schwenk mit „Rev.“ dorthin.` : (probeMove(c)?.text ?? null)),
+      done: (c) => touched(c, 'X', TOOLS[0]) || (session(c).probeOut && session(c).toolId === TOOLS[0] && ready(c, 'X')),
+    },
+    {
+      id: 'x-antasten', goal: 'Wähl Achse X und drück NC-Start', place: 'jog', teaches: ['werkzeug-vermessen'],
+      voll: 'Die Schneide steht richtig, der Pfeil ist grün. Wähl rechts „Achse X“ und drück NC-Start. Die Maschine fährt langsam gegen den Knopf, misst und hebt wieder ab.',
+      marks: (c) => (session(c).toolId !== TOOLS[0] ? ['panel:Rev. ▸'] : probeMarks(c)),
+      advice: (c) => probeMove(c)?.text ?? null,
       done: (c) => touched(c, 'X', TOOLS[0]),
     },
     {
-      id: 'z-antasten', goal: 'Taste mit dem Schrupper in Z an', place: 'jog', teaches: ['werkzeug-vermessen'],
-      voll: 'Heb mit +X ab, fahr mit +Z rechts neben den Taster und mit −X auf seine Höhe. Dann mit −Z langsam an die rechte Seite. Danach sind beide Längen gemessen.',
-      marks: (c) => [probeMove(c)?.key ?? 'soft:Werkzeug vermessen'],
+      id: 'z-stellen', goal: 'Stell den Schrupper rechts neben den Würfel', place: 'jog', teaches: ['werkzeug-vermessen'],
+      voll: 'X ist gemessen. Jetzt mit +Z rechts neben den Würfel, dann mit −X auf die Höhe des rechten Knopfs. Auch hier reichen 15 mm Abstand.',
+      marks: probeMarks,
+      advice: (c) => probeMove(c)?.text ?? null,
+      done: (c) => measured(c, TOOLS[0]) || (session(c).probeOut && !session(c).probeRun && session(c).probeTouched.X && ready(c, 'Z')),
+    },
+    {
+      id: 'z-antasten', goal: 'Wähl Achse Z und drück NC-Start', place: 'jog', teaches: ['werkzeug-vermessen'],
+      voll: 'Wähl rechts „Achse Z“ und drück NC-Start. Danach sind beide Längen gemessen, und das Werkzeug gilt als vermessen.',
+      marks: probeMarks,
       advice: (c) => probeMove(c)?.text ?? null,
       done: (c) => measured(c, TOOLS[0]),
     },
-    measureTool(TOOLS[1], 'Der Schlichter ist dran: Fahr mit +X und +Z frei und drück „Rev. ▸“, das schwenkt den Revolver weiter. Dann X und Z antasten wie eben.'),
-    measureTool(TOOLS[2], 'Und noch der Abstecher, er hat eine 3 mm breite Schneide. Frei fahren, „Rev. ▸“, dann X und Z antasten.'),
+    measureTool(TOOLS[1], 'Der Schlichter ist dran: Fahr mit +X und +Z frei und drück „Rev. ▸“, das schwenkt den Revolver weiter. Dann X und Z messen wie eben: vor den Knopf stellen, Achse wählen, NC-Start.'),
+    measureTool(TOOLS[2], 'Und noch der Abstecher, er hat eine 3 mm breite Schneide. Frei fahren, „Rev. ▸“, dann X und Z messen.'),
     {
       id: 'fertig', goal: 'Klapp den Taster wieder ein', place: 'jog', teaches: ['werkzeug-vermessen'],
       voll: 'Alle drei vermessen! Fahr frei und drück „Fertig“, dann klappt der Taster ein.',
       marks: ['soft:Fertig'],
-      done: (c) => !c.game.session.probeOut,
+      done: (c) => !session(c).probeOut,
     },
     {
       id: 'ofs', goal: 'Öffne OFS und sieh dir die Werkzeugliste an', place: 'steuerung', teaches: ['ofs'],
@@ -92,9 +116,9 @@ export const LESSON_3: Lesson = {
       done: inJog,
     },
     {
-      id: 'rohteil', goal: 'Es muss ein Rohteil gespannt sein', place: 'jog', teaches: ['spannen'],
-      voll: 'Für den Nullpunkt brauchen wir ein gespanntes Rohteil. Falls keins drin ist: Tür auf, Futter anklicken, Stange auf 33 mm spannen, Tür zu.',
-      marks: (c) => (c.ui.control?.dialog === 'rohteil' ? ['text:Spannen (Enter)'] : c.game.session.door === 'zu' && !clamped(c) ? ['panel:Tür'] : clamped(c) ? ['panel:Tür'] : ['area:futter']),
+      id: 'rohteil', goal: 'Es muss ein Rohteil gespannt sein', place: 'jog', teaches: ['spannen'], quiet: true,
+      voll: 'Für den Nullpunkt brauchen wir ein gespanntes Rohteil. Tür auf, Futter anklicken, Stange auf 33 mm spannen, Tür zu.',
+      marks: (c) => (c.ui.control?.dialog === 'rohteil' ? ['text:Spannen (Enter)'] : session(c).door === 'zu' && !clamped(c) ? ['panel:Tür'] : clamped(c) ? ['panel:Tür'] : ['area:futter']),
       done: (c) => clamped(c) && doorShut(c),
     },
     {
@@ -103,9 +127,9 @@ export const LESSON_3: Lesson = {
     },
     {
       id: 'auto', goal: 'Setz den Nullpunkt mit „Auto“', place: 'jog', teaches: ['nullpunkt-auto'],
-      voll: 'Drück „Werkstück vermessen“ und dann rechts „Auto“. Die Steuerung nimmt die Vorderkante der Backen plus das Bearbeitungsmaß ZB aus dem Programm.',
+      voll: 'Drück „Werkstück vermessen“ und dann rechts „Auto“. Die Steuerung nimmt die Vorderkante der Backen und rechnet das Bearbeitungsmaß ZB dazu.',
       marks: (c) => (c.ui.control?.panel === 'werkstueck' ? ['soft:Auto'] : ['soft:Werkstück vermessen']),
-      done: (c) => c.game.session.zeroState === 'ok',
+      done: (c) => session(c).zeroState === 'ok',
       requires: ['rohteil'],
     },
   ],

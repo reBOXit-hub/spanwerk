@@ -219,7 +219,7 @@ describe('Ältere und kaputte Spielstände', () => {
     expect(parsed.version).toBe(SAVE_VERSION);
     expect(parsed).toMatchObject({ company: 'Garagenwerkstatt', difficulty: 'lernmodus', machine: null, library: null, tutorial: null });
     const game = new Game(BAUER_DL180, measuredTables(), parsed);
-    expect(game.library.managerPrograms.length).toBe(4);
+    expect(game.library.managerPrograms.length).toBe(3);
     expect(game.tutorial.help).toBe('aus');
   });
 
@@ -291,9 +291,10 @@ describe('Schwierigkeitsgrad', () => {
     expect(findTool(hard.session.toolTable, 'SCHRUPPER_80')).toBeDefined();
   });
 
-  it('beginnt mit Tutorial mit einer fast leeren Programmbibliothek', () => {
+  it('beginnt mit Tutorial ohne fertige Programme', () => {
     const game = newGame({ company: 'a', difficulty: 'lernmodus', help: 'voll' });
-    expect(game.library.managerPrograms.map((f) => f.id)).toEqual(['t1-probestueck']);
+    expect(game.library.managerPrograms.map((f) => f.id)).toEqual([]);
+    expect(game.library.activeProgramId).toBe('');
     expect(game.tutorial).toMatchObject({ help: 'voll', lesson: 'rundgang', finished: [] });
   });
 });

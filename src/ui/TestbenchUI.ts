@@ -27,8 +27,11 @@ import type { ManagedProgram, TestbenchState } from '../core/programStore';
 import { TESTBENCH_CSS } from './testbenchStyles';
 import { THEME_CSS } from './theme';
 import { renderPartDrawing } from './partDrawing';
+import type { KeyActionId } from '../core/keys';
 import { el, EMPTY, keyName, NO_KEYS, type Softkey } from './dom';
+import { actionKey, keyAction, softkeyIndex } from './keyBindings';
 import type { ControlView } from '../core/tutorial';
+import { modeIcon } from './modeIcons';
 import { toolIcon } from './toolIcons';
 import type { MachineSetup } from './toolStorage';
 import { ProgramManager } from './programManager';
@@ -248,6 +251,11 @@ const STECHEN_FIELDS: readonly FieldSpec[] = [
   { key: 'B', label: 'B', title: 'Einstichbreite', kind: 'number', unit: 'mm' },
 ];
 
+/** belegte Taste → Bedientaste unten rechts */
+const MODE_KEYS: Readonly<Partial<Record<KeyActionId, string>>> = { 'm-jog': 'JOG', 'm-auto': 'AUTO', 'm-einzelsatz': '1S', 'm-pm': 'PM', 'm-prg': 'PRG', 'm-ofs': 'OFS' };
+
+const MODE_ACTIONS: Readonly<Record<string, KeyActionId>> = { JOG: 'm-jog', AUTO: 'm-auto', '1S': 'm-einzelsatz', PM: 'm-pm', PRG: 'm-prg', OFS: 'm-ofs' };
+
 const num = (v: number, digits = 3) => formatDecimal(v, digits);
 
 function formatInt(value: number): string {
@@ -455,7 +463,7 @@ export class TestbenchUI {
     this.style.remove();
   }
 
-  /** Legt die Oberfläche genau über den Canvas (Position in CSS-Pixeln, ganzzahliger Zoom). */
+  /** Legt die Oberfläche genau über den Canvas (Position in CSS-Pixeln und Zoom). */
   sync(left: number, top: number, zoom: number): void {
     this.root.style.left = `${left}px`;
     this.root.style.top = `${top}px`;
@@ -684,7 +692,7 @@ export class TestbenchUI {
     this.status.replaceChildren(
       el('b', undefined, 'DIALOG-T'),
       document.createTextNode(
-        `  │  ${area}  │  ${this.program.name}  │  ${part?.name ?? 'Freies Programm'}  │  ${material?.name ?? '?'}${this.game.attachedOrder && this.mode === 'machine' ? `  │  ${this.game.attachedOrder.number}: ${this.game.attachedOrder.parts.length}/${this.game.attachedOrder.quantity}` : ''}`,
+        `  │  ${area}  │  ${this.program.name || 'kein Programm'}  │  ${part?.name ?? (this.activeProgramId === '' ? 'JOG' : 'Freies Programm')}  │  ${material?.name ?? '?'}${this.game.attachedOrder && this.mode === 'machine' ? `  │  ${this.game.attachedOrder.number}: ${this.game.attachedOrder.parts.length}/${this.game.attachedOrder.quantity}` : ''}`,
       ),
     );
     const leave = el('button', 'dt-leave', '◂ Werkstatt');
@@ -750,7 +758,14 @@ export class TestbenchUI {
     const other = library.activeProgramId !== this.activeProgramId;
     this.managerPrograms = library.managerPrograms;
     this.folders = library.folders;
-    if (!other) return;
+    if (!other) {
+      // dasselbe Programm, aber mit geänderten Werten
+      if (library.program !== this.program) {
+        this.program = library.program;
+        if (this.mode === 'plan') this.renderPlan();
+      }
+      return;
+    }
     if (this.mode === 'machine') this.closeMachine();
     if (this.mode === 'sim') this.events.leaveSimulation();
     if (this.mode === 'offset') {
@@ -781,13 +796,19 @@ export class TestbenchUI {
       copied: this.clipboard.length,
       clipboardOpen: this.clipboardWindow !== null,
       mask: this.mode === 'mask' && mask
-        ? { context: mask.context, kind: mask.context === 'step' ? mask.kind : null, index: mask.context === 'step' ? mask.index : -1, isNew: mask.context === 'step' && mask.isNew, draft: this.draft, picker: this.toolPicker !== null }
+        ? { context: mask.context, kind: mask.context === 'step' ? mask.kind : null, index: mask.context === 'step' ? mask.index : -1, isNew: mask.context === 'step' && mask.isNew, draft: this.draft, errors: this.maskErrors(), picker: this.toolPicker !== null }
         : null,
       sim: this.mode === 'sim' ? { done: this.resultWindow !== null, valid: this.lastPreview?.valid ?? false } : null,
       manager: this.mode === 'manager' ? (this.manager?.view ?? null) : null,
       offset: this.mode === 'offset' ? (this.offsetWindow?.view ?? null) : null,
       ...machine,
     };
+  }
+
+  /** Meldungen, mit denen sich die offene Maske nicht übernehmen lässt */
+  private maskErrors(): string[] {
+    const target = this.maskTarget();
+    return (this.lastPreview?.issues ?? []).filter((i) => i.severity === 'fehler' && issueMatches(i, target)).map((i) => i.message);
   }
 
   /** Uhr und Konto in der Statuszeile nachführen */
@@ -829,7 +850,7 @@ export class TestbenchUI {
         button.classList.add('dt-empty');
         return button;
       }
-      button.append(el('span', 'dt-key', vertical ? `⇧${i + 1}` : String(i + 1)), document.createTextNode(key.label));
+      button.append(el('span', 'dt-key', `${vertical ? '⇧' : ''}${actionKey(`m-soft${i + 1}` as KeyActionId)}`), document.createTextNode(key.label));
       button.dataset.key = keyName(key.label);
       button.disabled = key.disabled === true || !key.action;
       if (key.active) button.classList.add('dt-active');
@@ -904,11 +925,13 @@ export class TestbenchUI {
             : 'PRG';
     this.machineKeyBar.replaceChildren(
       ...buttons.map(({ label, title, disabled, action }) => {
-        const button = el('button', 'dt-mode-key', label);
+        const button = el('button', 'dt-mode-key');
+        button.append(modeIcon(label), el('span', undefined, label));
         button.dataset.mode = label;
         if (label === activeLabel || (label === '1S' && single)) button.classList.add('dt-active');
         button.type = 'button';
-        button.title = title;
+        const key = actionKey(MODE_ACTIONS[label]!);
+        button.title = `${title} (Taste ${key})`;
         button.setAttribute('aria-label', title);
         button.disabled = disabled;
         if (action) button.addEventListener('click', action);
@@ -1020,6 +1043,10 @@ export class TestbenchUI {
     });
     this.lastPreview = result;
 
+    if (this.activeProgramId === '') {
+      this.renderNoProgram();
+      return;
+    }
     const marked = new Set(this.markAnchor === null ? [] : this.targetIndices());
     const list = el('div', 'dt-list');
     const addRow = (index: number, nr: string, title: string, sub: string, issues: Issue[]) => {
@@ -1068,7 +1095,7 @@ export class TestbenchUI {
     } else {
       this.helpText =
         (this.planNote ? `${this.planNote} ` : '') +
-        'Doppelklick oder Enter: ändern. Tasten 1–8: untere Softkeys, Umschalt + 1–8: rechte Softkeys.';
+        'Doppelklick oder Enter: ändern. Die kleinen Zeichen auf den Softkeys sind ihre Tasten, rechts mit Umschalt (⇧).';
     }
     this.planNote = '';
     this.renderHint();
@@ -1107,6 +1134,20 @@ export class TestbenchUI {
       { label: 'Ändern', action: () => this.editSelected(), disabled: marking || this.selected >= this.program.steps.length },
       { label: 'Schritt\nlöschen', action: () => this.deleteTargets(), disabled: marking ? !hasTargets : !onStep },
     ], vertical);
+  }
+
+  /** Es ist kein Programm geöffnet: nur der Hinweis, wie man eins bekommt */
+  private renderNoProgram(): void {
+    this.left.replaceChildren(
+      el('div', 'dt-title', 'Kein Programm geöffnet'),
+      el('div', undefined, 'Öffne mit PM den Programm-Manager. Dort legst du mit „Neu“ ein Programm an oder öffnest ein vorhandenes.'),
+      el('div', 'dt-issue', 'In JOG kannst du die Maschine auch ohne Programm von Hand bedienen.'),
+    );
+    this.helpText = '';
+    this.renderHint();
+    this.renderStatus();
+    this.renderMiniClipboard();
+    this.setSoftkeys(NO_KEYS);
   }
 
   private openCycleGroup(group: 'drehen'): void {
@@ -1240,7 +1281,7 @@ export class TestbenchUI {
     this.dropManager();
     this.markAnchor = null;
     this.offsetFromMachine = this.mode === 'machine';
-    this.machineUi.closePicker();
+    this.machineUi.closeWindows();
     this.mode = 'offset';
     this.offsetWindow = new OffsetWindow(this.windowHost, {
       setup: this.machineSetup,
@@ -1958,9 +1999,13 @@ export class TestbenchUI {
     }
     const target = event.target as HTMLElement | null;
     const typing = target instanceof HTMLInputElement || target instanceof HTMLSelectElement;
-    // Softkey-Nummer aus der Taste (event.code, damit Umschalt + 1 auf jeder Tastaturbelegung klappt)
-    const digit = /^(Digit|Numpad)([1-8])$/.exec(event.code)?.[2];
-    const softkey = digit ? Number(digit) - 1 : null;
+    const softkey = softkeyIndex(event);
+    const modeKey = MODE_KEYS[keyAction(event, 'maschine') ?? 'm-heinz'];
+    if (modeKey && !typing && !event.ctrlKey && !event.altKey && !event.metaKey && !this.toolPicker) {
+      event.preventDefault();
+      if (!event.repeat) this.machineKeyBar.querySelector<HTMLButtonElement>(`[data-mode="${modeKey}"]:not(:disabled)`)?.click();
+      return;
+    }
 
     if (this.toolPicker) {
       if (this.toolPicker.handleKey(event)) return;

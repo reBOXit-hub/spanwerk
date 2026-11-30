@@ -166,7 +166,7 @@ export function toolView(game: Game): HTMLElement {
     const percent = `${Math.round(t.wear * 100)} %`;
     const state = t.broken ? el('span', 'pc-bad', 'gebrochen') : el('span', wearState(t.wear) === 'gut' ? undefined : 'pc-bad', percent);
     const type = plateType(t);
-    return [name, t.label, slot === null ? 'Magazin' : `${game.session.machine.shortName}, Platz ${slot}`, state, type ? String(game.plateCount(type.key)) : '–'];
+    return [name, t.label, slot === null ? 'Werkzeugwagen' : `${game.session.machine.shortName}, Platz ${slot}`, state, type ? String(game.plateCount(type.key)) : '–'];
   });
   root.append(table(['Werkzeug-Nr.', 'Bezeichnung', 'Lagerort', 'Verschleiß', 'Ersatzplatten'], rows, 'Kein Bestand.'));
   const plates = allPlateTypes(game).filter((t) => game.plateCount(t.key) > 0);

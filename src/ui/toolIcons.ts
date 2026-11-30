@@ -8,6 +8,8 @@ const NS = 'http://www.w3.org/2000/svg';
 const INSERT = '#d4a73c';
 const HOLDER = '#8a8580';
 const EDGE = '#14110f';
+const STEEL = '#c3ced8';
+const FLUTE = '#4f5b66';
 
 function node<K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string, string | number>): SVGElementTagNameMap[K] {
   const element = document.createElementNS(NS, tag);
@@ -42,13 +44,15 @@ export function toolIcon(tool: ToolData): SVGSVGElement {
       node('rect', { x: 4.5, y: 3, width: 2.5, height: 8.5, fill: INSERT, stroke: EDGE, 'stroke-width': 0.6 }),
     );
   } else {
-    // Bohrer liegt in der Drehachse: Schaft rechts, Spitze links
-    icon.append(
-      node('rect', { x: 7, y: 4, width: 5, height: 4, fill: HOLDER }),
-      node('polygon', { points: '0.5,6 2.5,3.8 7,3.8 7,8.2 2.5,8.2', fill: INSERT, stroke: EDGE, 'stroke-width': 0.6 }),
-      node('line', { x1: 3.5, y1: 3.8, x2: 5, y2: 8.2, stroke: EDGE, 'stroke-width': 0.5 }),
-      node('line', { x1: 5.2, y1: 3.8, x2: 6.7, y2: 8.2, stroke: EDGE, 'stroke-width': 0.5 }),
+    // Spiralbohrer schräg, Spitze unten links: Schaft, Spannuten, 118°-Spitze
+    const drill = node('g', { transform: 'rotate(-45 6 6)' });
+    drill.append(
+      node('rect', { x: 9.4, y: 4.1, width: 4.6, height: 3.8, rx: 0.5, fill: HOLDER, stroke: EDGE, 'stroke-width': 0.6 }),
+      node('polygon', { points: '-2,6 -0.5,4.2 9.4,4.2 9.4,7.8 -0.5,7.8', fill: STEEL, stroke: EDGE, 'stroke-width': 0.6 }),
+      ...[0.9, 3.7, 6.5].map((x) => node('path', { d: `M${x - 0.6} 7.8 C${x + 0.4} 6.8 ${x + 0.9} 5.2 ${x + 2.1} 4.2 L${x + 3.1} 4.2 C${x + 1.9} 5.2 ${x + 1.4} 6.8 ${x + 0.4} 7.8 Z`, fill: FLUTE })),
+      node('line', { x1: -2, y1: 6, x2: -0.5, y2: 4.2, stroke: INSERT, 'stroke-width': 1 }),
     );
+    icon.append(drill);
   }
   return icon;
 }

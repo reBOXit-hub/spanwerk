@@ -21,7 +21,7 @@ Vereinfachen ja, verfälschen nie.
 ## Technik
 - TypeScript (strict), Vite, Phaser 4, Vitest. Phaser wird mit `import * as Phaser from 'phaser'` eingebunden.
 - Befehle: `npm run dev`, `npm test`, `npm run typecheck`, `npm run build`.
-- Interne Auflösung **640 × 360**, `pixelArt: true`, nur **ganzzahlig** hochskalieren. Kacheln 16 × 16, Figuren 16 × 32. Schrift intern nie kleiner als 8 px.
+- Interne Auflösung **640 × 360**, `pixelArt: true`. Das Bild wird so weit hochskaliert, dass es das Fenster ausfüllt (16:9 bleibt, `computeZoom`). Kacheln 16 × 16, Figuren 16 × 32. Schrift intern nie kleiner als 8 px.
 - `vite.config.ts` nutzt `base: './'`, damit der Build auf GitHub Pages läuft.
 
 ## Architektur

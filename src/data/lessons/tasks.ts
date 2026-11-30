@@ -20,8 +20,9 @@ function faceRough(XA: number, ZA: number): StepTask {
       f('speed', 'V (Schnittgeschwindigkeit)', 220, 'für diesen Stahl passen etwa 180 bis 280 m/min', 150, 280),
       f('X0', 'X0 (Start-Ø)', XA + 2, `der Schnitt beginnt außerhalb des Rohteils, also über Ø ${XA}`, XA, XA + 8),
       f('Z0', 'Z0 (Start Z)', ZA, 'hier beginnt das Material, so viel steht das Rohteil über Z0 hinaus', ZA, ZA + 1),
-      f('X1', 'X1 (Fertig-Ø)', -1.6, 'ein Stück über die Mitte hinaus, −2 × Eckenradius 0,8, sonst bleibt ein Zapfen stehen', -3, -0.8),
+      // Z1 vor X1: Sonst steht kurz eine riesige Schnitttiefe da und die Vorschau meldet einen Crash
       f('Z1', 'Z1 (Ende Z)', 0, 'Z0 ist die fertige Planfläche'),
+      f('X1', 'X1 (Fertig-Ø)', -1.6, 'ein Stück über die Mitte hinaus, −2 × Eckenradius 0,8, sonst bleibt ein Zapfen stehen', -3, -0.8),
       f('infeed', 'D (Zustellung)', 1, 'so viel nimmt jeder Schnitt weg', 0.3, 2.5),
       f('UZ', 'UZ (Aufmaß Z)', 0.1, 'das bleibt fürs Schlichten stehen', 0.05, 0.4),
     ],
@@ -56,8 +57,8 @@ function faceFine(XA: number, ZA: number): StepTask {
       f('speed', 'V (Schnittgeschwindigkeit)', 240, 'beim Schlichten darf es schneller drehen', 160, 290),
       f('X0', 'X0 (Start-Ø)', XA + 2, `der Schnitt beginnt außerhalb des Rohteils, also über Ø ${XA}`, XA, XA + 8),
       f('Z0', 'Z0 (Start Z)', ZA, 'hier beginnt das Material', 0.1, ZA + 1),
-      f('X1', 'X1 (Fertig-Ø)', -0.8, 'bis knapp über die Mitte, −2 × Eckenradius 0,4', -2, -0.4),
       f('Z1', 'Z1 (Ende Z)', 0, 'Z0 ist die fertige Planfläche'),
+      f('X1', 'X1 (Fertig-Ø)', -0.8, 'bis knapp über die Mitte, −2 × Eckenradius 0,4', -2, -0.4),
     ],
   };
 }
@@ -89,7 +90,9 @@ function partOff(X1: number, Z0: number, why: string): StepTask {
     id: 'abstechen', label: 'Abstechen', kind: 'abstechen', machining: null,
     fields: [
       tool('ABSTECHER_3', 'der Abstecher hat eine 3 mm breite Schneide'),
-      f('F', 'F (Vorschub)', 0.08, 'Abstechen geht langsam, 0,05 bis 0,15 mm je Umdrehung', 0.04, 0.15),
+      f('F', 'F (Vorschub)', 0.08, 'Abstechen geht langsam, 0,05 bis 0,1 mm je Umdrehung', 0.04, 0.1),
+      { key: 'speedMode', label: 'V / S', value: 'S', why: 'beim Abstechen nimmt man eine feste Drehzahl', names: { V: 'V (konst. vc)', S: 'S (Drehzahl)' } },
+      f('speed', 'S (Drehzahl)', 900, 'mit 900 1/min läuft die schmale Klinge ruhig', 600, 1000),
       f('X1', 'X1 (Außen-Ø)', X1, 'von hier taucht der Abstecher ein, nicht kleiner als das Material', X1 - 8, X1 + 2),
       f('X2', 'X2 (Ziel-Ø)', 0, 'bis zur Mitte, dann fällt das Teil ab', -1, 0),
       f('Z0', 'Z0 (Kante)', Z0, why),
@@ -131,7 +134,7 @@ export const SPACER_1: ProgramTask = {
   ],
 };
 
-/** Rückseite: 0,5 mm planen und die zweite Fase */
+/** Rückseite: 0,5 mm planen, die Fase an der Außenkante macht derselbe Zyklus */
 function backSide(partId: string, X: number, ZB: number, zbWhy: string, chamfer: number): ProgramTask {
   return {
     partId,
@@ -143,19 +146,20 @@ function backSide(partId: string, X: number, ZB: number, zbWhy: string, chamfer:
     ],
     steps: [
       {
-        id: 'plan-schlichten', label: 'Rückseite planen', kind: 'plan', machining: 'schlichten',
+        id: 'rueckseite', label: 'Rückseite planen mit Fase', kind: 'plan', machining: 'schlichten',
         fields: [
           FINE,
           f('F', 'F (Vorschub)', 0.1, 'kleiner Vorschub, glatte Fläche', 0.05, 0.16),
           CONST_V,
           f('speed', 'V (Schnittgeschwindigkeit)', 220, 'für diesen Stahl passen etwa 180 bis 280 m/min', 150, 290),
-          f('X0', 'X0 (Start-Ø)', X + 2, `der Schnitt beginnt außerhalb von Ø ${X}`, X, X + 8),
+          f('X0', 'X0 (Start-Ø)', X, `genau der Durchmesser des Teils: An dieser Kante sitzt die Fase`),
           f('Z0', 'Z0 (Start Z)', 0.5, 'so viel Aufmaß steht noch', 0.2, 2),
-          f('X1', 'X1 (Fertig-Ø)', -0.8, 'bis knapp über die Mitte, dann ist auch der Butzen weg', -2, -0.4),
           f('Z1', 'Z1 (Ende Z)', 0, 'Z0 ist die fertige Rückseite'),
+          f('X1', 'X1 (Fertig-Ø)', -0.8, 'bis knapp über die Mitte, dann ist auch der Butzen weg', -2, -0.4),
+          { key: 'edge2Mode', label: 'Kante 3', value: 'chamfer', why: 'die Zeichnung zeigt eine Fase und keinen Radius', names: { chamfer: 'Fase', radius: 'Radius' } },
+          f('edge2Value', 'Kante 3 (Fase)', chamfer, `die Außenkante X0/Z1 bekommt die Fase von ${String(chamfer).replace('.', ',')} × 45°`),
         ],
       },
-      turnFine(X, X, -2, 'die Fase ist nur 1 mm lang, 2 mm reichen', chamfer),
     ],
   };
 }

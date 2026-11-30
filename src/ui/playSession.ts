@@ -4,6 +4,7 @@ import { EMPTY_VIEW, Tutorial, type ControlView, type PcView, type TutorialCard,
 import { LESSONS } from '../data/lessons';
 import { el } from './dom';
 import { autosaveTick, onSaveMessage, quickSave, saveGame } from './gameStorage';
+import { keyAction } from './keyBindings';
 import { Menu, MENU_CSS } from './menu';
 import { settings } from './settingsStore';
 import { FONT } from './theme';
@@ -76,6 +77,11 @@ class PlaySession {
         // an der Maschine muss man das Werkstück sehen
         return c?.mode === 'machine' && !c.bench ? [{ x: 14, y: 46, width: 372, height: 134, weight: 1.4 }] : [];
       },
+      topEdge: () => (this.view().place === 'werkstatt' ? 20 : 2),
+      slim: () => {
+        const c = this.view().control;
+        return c?.mode === 'machine' && !c.bench;
+      },
       tall: () => this.view().place === 'werkstatt' && this.view().window === null,
     });
     this.style.textContent = CSS + MENU_CSS;
@@ -92,6 +98,7 @@ class PlaySession {
     window.removeEventListener('keydown', this.onKey, true);
     window.removeEventListener('pointerdown', this.onTouch, true);
     onSaveMessage(() => {});
+    this.menu?.destroy();
     this.overlay.destroy();
     this.root.remove();
     this.style.remove();
@@ -178,6 +185,7 @@ class PlaySession {
   closePause(): void {
     this.shade?.remove();
     this.shade = null;
+    this.menu?.destroy();
     this.menu = null;
     this.overlay.setVisible(true);
     saveGame(this.game);
@@ -209,8 +217,10 @@ class PlaySession {
       event.stopImmediatePropagation();
       return;
     }
-    if (event.key !== 'h' && event.key !== 'H') this.overlay.noteAction();
-    if (!typing && event.key.toLowerCase() === 'h' && !event.ctrlKey && !event.altKey && this.tutorial.active) this.overlay.toggle();
+    const action = keyAction(event, this.control?.active() ? 'maschine' : 'werkstatt');
+    const toggle = !typing && !event.ctrlKey && !event.altKey && (action === 'heinz' || action === 'm-heinz');
+    if (!toggle) this.overlay.noteAction();
+    else if (this.tutorial.active) this.overlay.toggle();
   };
 }
 
@@ -248,5 +258,8 @@ export const tickPlay = (realSeconds: number): void => session?.tick(realSeconds
 /** Führt Heinz gerade durch eine Lektion? Dann schweigen seine anderen Hinweise. */
 export const tutorialActive = (): boolean => session?.tutorial.active ?? false;
 export const tutorialCard = (): TutorialCard | null => session?.tutorial.card() ?? null;
+/** Tutorial dort fortsetzen, wo es beim ersten Durchgang verlassen wurde */
+export const resumeTutorial = (): void => session?.tutorial.resumePaused();
+export const dismissTutorial = (): void => session?.tutorial.dismissPaused();
 export const tellPlayer = (text: string): void => session?.tell(text);
 export const tipsAllowed = (game: Game): boolean => settings.tips && game.difficulty.tips && !tutorialActive();

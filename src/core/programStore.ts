@@ -1,6 +1,5 @@
-import type { AbspanenStep, EdgeTreatment, Program, ProgramHeader, ProgramStep, StechenStep } from '../cnc/program';
+import { createDefaultHeader, type AbspanenStep, type EdgeTreatment, type Program, type ProgramHeader, type ProgramStep, type StechenStep } from '../cnc/program';
 import {
-  createTutorialT1,
   createTutorialT2,
   createTutorialT3Setup1,
   createTutorialT3Setup2,
@@ -188,7 +187,6 @@ function addAllowance(file: ManagedProgram): void {
 
 export function createTutorialPrograms(): ManagedProgram[] {
   return [
-    { id: 't1-probestueck', program: createTutorialT1(), materialId: EXAMPLE_MATERIAL_ID, partId: 'probestueck', tutorial: true, folder: TUTORIAL_FOLDER },
     { id: 't2-anschlagbolzen', program: createTutorialT2(), materialId: EXAMPLE_MATERIAL_ID, partId: 'anschlagbolzen', tutorial: true, folder: TUTORIAL_FOLDER },
     { id: 't3-distanzbolzen-s1', program: createTutorialT3Setup1(), materialId: EXAMPLE_MATERIAL_ID, partId: 'distanzbolzen', tutorial: true, folder: TUTORIAL_FOLDER },
     { id: 't3-distanzbolzen-s2', program: createTutorialT3Setup2(), materialId: EXAMPLE_MATERIAL_ID, partId: 'distanzbolzen', tutorial: true, folder: TUTORIAL_FOLDER },
@@ -202,11 +200,18 @@ export function createDefaultTestbenchState(): TestbenchState {
   return stateFromProgram(starter, managerPrograms);
 }
 
-/** Neues Spiel mit Tutorial: nur das leere Probestück, alles andere schreibt der Spieler selbst. */
-export function createTutorialLibrary(): TestbenchState {
-  const programs = createTutorialPrograms().filter((file) => file.id === 't1-probestueck');
-  return stateFromProgram(programs[0]!, programs);
+/** Kein Programm geöffnet: Von Hand drehen geht trotzdem, mit den Startwerten des Programmkopfs. */
+export function emptyProgram(): Pick<TestbenchState, 'program' | 'materialId' | 'partId' | 'tutorial' | 'activeProgramId'> {
+  return { program: { name: '', header: createDefaultHeader(), steps: [] }, materialId: EXAMPLE_MATERIAL_ID, partId: '', tutorial: false, activeProgramId: '' };
 }
+
+/** Neues Spiel mit Tutorial: keine Programme, die schreibt der Spieler alle selbst. */
+export function createTutorialLibrary(): TestbenchState {
+  return { ...emptyProgram(), managerPrograms: [], folders: [...DEFAULT_FOLDERS] };
+}
+
+/** Das leere Übungsprogramm T1 gibt es nicht mehr; aus älteren Spielständen verschwindet es, wenn nichts darin steht. */
+const isOldT1 = (file: ManagedProgram) => file.id === 't1-probestueck' && file.program.steps.length === 0;
 
 /** Musterprogramm in den Ordner „Tutorials/Muster“ legen (nach der Lektion zum Nachsehen) */
 export const SAMPLE_FOLDER = `${TUTORIAL_FOLDER}/Muster`;
@@ -262,20 +267,19 @@ function migrateLegacy(data: Record<string, unknown>): TestbenchState | null {
 export function parseLibrary(data: unknown): TestbenchState | null {
   if (!isRecord(data)) return null;
   if (!Array.isArray(data.managerPrograms)) return migrateLegacy(data);
-  const managerPrograms = data.managerPrograms.map(normalizeManagedProgram).filter((file): file is ManagedProgram => file !== null);
+  const managerPrograms = data.managerPrograms.map(normalizeManagedProgram).filter((file): file is ManagedProgram => file !== null && !isOldT1(file));
   const activeId = typeof data.activeProgramId === 'string' ? data.activeProgramId : '';
   managerPrograms.forEach(makeRoomForJaws);
-  const active = managerPrograms.find((file) => file.id === activeId) ?? managerPrograms[0];
   const folders = normalizeFolders(data.folders, managerPrograms.map((file) => file.folder));
+  if (activeId === '' || activeId === 't1-probestueck') return { ...emptyProgram(), managerPrograms, folders };
+  const active = managerPrograms.find((file) => file.id === activeId) ?? managerPrograms[0];
   if (active) return stateFromProgram(active, managerPrograms, folders);
 
-  const starter = createTutorialPrograms()[0];
-  if (!starter) return null;
   const program = normalizeProgram(data.program);
   if (program && typeof data.materialId === 'string' && typeof data.partId === 'string' && typeof data.tutorial === 'boolean') {
     return { program, materialId: data.materialId, partId: data.partId, tutorial: data.tutorial, activeProgramId: '', managerPrograms: [], folders };
   }
-  return stateFromProgram({ ...starter, id: '' }, []);
+  return { ...emptyProgram(), managerPrograms: [], folders };
 }
 
 /** Kopie zum Speichern */

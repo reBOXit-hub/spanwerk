@@ -205,7 +205,8 @@ function abspanenPlan(b: PathBuilder, h: ProgramHeader, s: AbspanenStep): void {
   const rho = b.noseRadius;
   const R0 = s.X0 / 2;
   const roughing = s.machining === 'schruppen';
-  const R1 = s.X1 / 2 + (roughing ? s.UX : 0);
+  // geht die Fläche bis zur Mitte, gibt es dort kein Aufmaß: Sonst bliebe ein Zapfen stehen
+  const R1 = s.X1 / 2 + (roughing && s.X1 > 0 ? s.UX : 0);
   const Z1 = s.Z1 + (roughing ? s.UZ : 0);
   const rStart = R0 + h.SC + rho;
   const rEnd = R1 + rho;

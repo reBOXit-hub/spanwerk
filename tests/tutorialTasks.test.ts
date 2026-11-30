@@ -80,8 +80,8 @@ describe('Aufgabenprüfung', () => {
 
   it('prüft auch die Eingaben in der offenen Maske', () => {
     const task = BOLT.steps[4]!;
-    expect(checkValues(task.fields, { tool: 'ABSTECHER_3', F: '0,08', X1: '25', X2: '0', Z0: '−30' }).map((d) => d.field.key)).toEqual([]);
-    expect(checkValues(task.fields, { tool: 'ABSTECHER_3', F: '0,08', X1: '25', X2: '', Z0: '-28' }).map((d) => d.field.key)).toEqual(['X2', 'Z0']);
+    expect(checkValues(task.fields, { tool: 'ABSTECHER_3', F: '0,08', speedMode: 'S', speed: '900', X1: '25', X2: '0', Z0: '−30' }).map((d) => d.field.key)).toEqual([]);
+    expect(checkValues(task.fields, { tool: 'ABSTECHER_3', F: '0,08', speedMode: 'S', speed: '900', X1: '25', X2: '', Z0: '-28' }).map((d) => d.field.key)).toEqual(['X2', 'Z0']);
   });
 
   it('verlangt das Abstechen am Schluss', () => {

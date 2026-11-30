@@ -10,9 +10,9 @@ export const LAYOUT = {
   hint: { x: 300, y: 299, width: 286, height: 22 },
   /** senkrechte Softkeys rechts */
   vkeys: { x: 590, y: 15, width: 48, height: 306 },
-  softkeys: { x: 2, y: 325, width: 560, height: 32 },
+  softkeys: { x: 2, y: 325, width: 482, height: 33 },
   /** feste Bedientasten (JOG, 1S, AUTO, PM, PRG, OFS) unten rechts */
-  machineKeys: { x: 566, y: 325, width: 72, height: 32 },
+  machineKeys: { x: 488, y: 323, width: 150, height: 36 },
 } as const;
 
 const px = (n: number) => `${n}px`;
@@ -59,18 +59,15 @@ export const TESTBENCH_CSS = `
 .dt-softkey:disabled .dt-key { color:${P.concrete}; }
 .dt-softkey.dt-empty { visibility:hidden; }
 .dt-machine-keys { position:absolute; z-index:10; ${box(LAYOUT.machineKeys)} display:grid;
-  grid-template-columns:repeat(3, 1fr); grid-template-rows:repeat(2, 1fr); gap:2px; pointer-events:auto; }
-.dt-mode-key { padding:0 0 1px; font:inherit; font-size:8px; line-height:8px; font-weight:bold; text-align:center;
-  color:${P.night}; background:linear-gradient(${P.white}, ${P.concreteLight}); cursor:pointer;
-  border:1px solid ${P.concrete}; border-top-color:${P.white}; border-left-color:${P.white};
-  box-shadow:0 2px 0 ${P.screenBg}, 1px 1px 0 1px ${P.machineGrey}; }
-.dt-mode-key:hover:not(:disabled) { background:linear-gradient(${P.white}, ${P.warnYellow}); }
-.dt-mode-key:active:not(:disabled) { transform:translateY(1px); box-shadow:0 1px 0 ${P.screenBg};
-  border-color:${P.concrete}; border-bottom-color:${P.white}; border-right-color:${P.white}; }
-.dt-mode-key:disabled { color:${P.concrete}; background:${P.machineGrey}; border-color:${P.machineGrey}; cursor:default;
-  box-shadow:0 1px 0 ${P.screenBg}; }
-.dt-mode-key.dt-active { background:linear-gradient(${P.white}, ${P.coolant}); transform:translateY(1px);
-  box-shadow:0 1px 0 ${P.screenBg}; }
+  grid-template-columns:repeat(6, 1fr); gap:3px; padding:3px 4px; pointer-events:auto;
+  background:linear-gradient(180deg, #565f68, #363d44); border-radius:4px; box-shadow:inset 0 1px 0 #ffffff38, inset 0 -2px 3px #00000066, 0 0 0 1px ${P.night}; }
+.dt-mode-key { position:relative; display:flex; flex-direction:column; align-items:center; justify-content:flex-end; gap:1px; padding:5px 0 2px; font:inherit; font-size:8px; line-height:8px;
+  font-weight:bold; text-align:center; color:${P.night}; cursor:pointer; border:1px solid ${P.night}; border-radius:3px; }
+.dt-mode-icon { display:block; width:13px; height:13px; }
+/* Meldeleuchte in der Taste */
+.dt-mode-key::before { content:''; position:absolute; left:4px; right:4px; top:2px; height:2px; border-radius:1px; background:#6d6a5c; box-shadow:inset 0 0 1px #000; }
+.dt-mode-key.dt-active::before { background:${P.ok}; box-shadow:0 0 4px ${P.ok}; }
+.dt-mode-key:disabled { color:#7c858d; cursor:default; }
 .dt-title { color:${P.warnYellow}; font-weight:bold; margin-bottom:2px; }
 .dt-list { border:1px solid ${P.screenLine}; margin-bottom:4px; }
 .dt-row { display:grid; grid-template-columns:18px 1fr 10px; padding:0 2px; cursor:pointer; white-space:nowrap; overflow:hidden; }

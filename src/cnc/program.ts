@@ -186,13 +186,13 @@ export function createDefaultStechen(
     operation,
     tool: 'ABSTECHER_3',
     edge: 1,
-    F: 0.08,
+    F: 0.12,
     speedMode: 'S',
-    speed: 900,
+    speed: 1200,
     X1: header.XA,
     X2: 0,
-    // Platz für die Schneidenbreite (3 mm) vor den Backen lassen
-    Z0: Math.max(header.ZB + 3, -30),
+    // nur ein Startwert, die Lage gehört zur Zeichnung; vor den Backen bleibt Platz für die Schneide
+    Z0: Math.max(header.ZB + 3, -10),
     B: operation === 'einstechen' ? 3 : 0,
     edges: [
       { mode: 'none', value: 0 },

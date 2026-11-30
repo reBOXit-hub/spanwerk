@@ -79,10 +79,34 @@ describe('Anfragen', () => {
     for (const o of orders) {
       expect(findPart(o.partId), o.partId).toBeDefined();
       expect(o.dueDay).toBeGreaterThan(o.createdDay);
-      // ohne Ruf schreibt nur der Hof
+      // am Anfang schreiben nur die Kunden, die keine Empfehlung brauchen
       expect(CUSTOMERS.find((c) => c.id === o.customerId)!.reputation).toBe(0);
     }
     expect(new Set(orders.map((o) => o.number)).size).toBe(orders.length);
+  });
+
+  it('wechselt Kunden und Teile ab', () => {
+    for (const seed of [1, 42, 777, 4711]) {
+      const book = new OrderBook(seed);
+      book.startFirstDay(1);
+      for (let d = 2; d < 22; d++) book.startDay(d);
+      const asked = book.orders;
+      // nie zweimal hintereinander derselbe Kunde, und alle drei vom Anfang kommen vor
+      for (let i = 1; i < asked.length; i++) expect(asked[i]!.customerId, `${seed}/${i}`).not.toBe(asked[i - 1]!.customerId);
+      expect(new Set(asked.map((o) => o.customerId)).size).toBe(3);
+      // dasselbe Teil kommt frühestens nach drei anderen desselben Kunden wieder
+      for (const id of new Set(asked.map((o) => o.customerId))) {
+        const parts = asked.filter((o) => o.customerId === id).map((o) => o.partId);
+        parts.forEach((p, i) => expect(parts.slice(i + 1, i + 3)).not.toContain(p));
+      }
+    }
+  });
+
+  it('bringt mit besserer Marktstellung neue Kunden', () => {
+    const book = new OrderBook(5);
+    book.reputation = 2.2;
+    for (let d = 2; d < 30; d++) book.startDay(d);
+    expect(new Set(book.orders.map((o) => o.customerId)).size).toBeGreaterThanOrEqual(8);
   });
 
   it('ist bei gleichem Startwert gleich', () => {

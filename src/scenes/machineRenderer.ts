@@ -2,7 +2,8 @@ import { PARTICLE_SHARE } from '../core/settings';
 import { settings } from '../ui/settingsStore';
 import * as Phaser from 'phaser';
 import { PALETTE, toColorNumber } from '../art/palette';
-import { BAR_REST, PROBE, type MachineSession } from '../cnc/machineSession';
+import { BAR_REST, type MachineSession } from '../cnc/machineSession';
+import { BUTTON, buttonFace, PROBE, PROBE_MID, type ProbeButton } from '../cnc/probe';
 import { SPARK_LOAD } from '../cnc/programRun';
 import type { StockProfile } from '../cnc/stock';
 import { buildToolShape, type Pt, type ToolShape } from '../cnc/toolShape';
@@ -11,6 +12,7 @@ import type { PathPoint } from '../cnc/toolpath';
 import { CHIP_COLORS } from '../data/materials';
 import { JAWS } from '../data/machines';
 import { formatDecimal } from '../core/decimal';
+import { machineStatus } from '../core/machineStatus';
 import { MACHINE_LAYOUT } from '../ui/machineStyles';
 import type { ViewLabel } from '../ui/TestbenchUI';
 import { clipLine, clipPolygon, type Rect, type XY } from '../ui/viewTransform';
@@ -74,6 +76,12 @@ const BANDS: readonly (readonly [number, number, number])[] = [
   [-0.75, -1, COLOR.steelDeep],
 ];
 
+export interface GuideArrow {
+  axis: 'X' | 'Z';
+  dir: 1 | -1;
+  text: string;
+}
+
 interface Particle {
   x: number;
   y: number;
@@ -99,6 +107,10 @@ export class MachineRenderer {
   held: { x: number; y: number } | null = null;
   /** Spann-Fenster offen: so weit ist das Rohteil gerade herausgezogen (length = null: Stange) */
   ghost: { front: number; length: number | null; required: number; radius: number; stock: StockProfile | null } | null = null;
+  /** Bewegung, die Heinz gerade meint: Pfeil an der Schneide */
+  guide: GuideArrow | null = null;
+  /** langsame Drehung für die Streifen am Werkstück (Umdrehungen) */
+  private glint = 0;
   private fallSeen: object | null = null;
   private fallTime = 99;
   /** Drehstellung des Revolvers in Plätzen (0 = Platz 1 unten) */
@@ -140,6 +152,8 @@ export class MachineRenderer {
     const labels: ViewLabel[] = [];
     this.camera(session, dt);
     if (session.spindle.on) this.phase += (session.spindle.dir === 'M4' ? -1 : 1) * dt * Math.min(22, session.spindle.rpm / 60);
+    // echte Drehzahlen sähen im Bild wie Stillstand aus, darum laufen die Streifen langsamer mit
+    if (session.spindle.on) this.glint += (session.spindle.dir === 'M4' ? -1 : 1) * dt * (0.9 + 1.5 * Math.min(1, session.spindle.rpm / 3000));
     const slide = session.probeOut ? 1 : 0;
     this.probeSlide += Math.sign(slide - this.probeSlide) * Math.min(Math.abs(slide - this.probeSlide), dt * 2.5);
 
@@ -152,8 +166,11 @@ export class MachineRenderer {
     this.drawFallen(session, dt);
     this.drawChips(session, true);
     if (this.probeSlide > 0.01) this.drawProbe(session);
+    if (this.probeSlide > 0.95) this.drawProbeArrow(session);
     this.drawTurret(session, dt);
     this.drawParticles(session, dt);
+    this.drawGuide(session, labels);
+    this.drawSpin(session, labels);
     if (session.crash) this.drawCrash(session.crash.point);
     this.drawRuler(session, labels);
     this.drawHeld(session);
@@ -180,7 +197,7 @@ export class MachineRenderer {
       const maxR = session.clamp?.stock.maxRadius() ?? 0;
       const part = { z: Math.min(tip.z, front), r: Math.min(tip.r, maxR) };
       const clampTo = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
-      const probe = { z: clampTo(tip.z, PROBE.zMin, PROBE.zMax), r: clampTo(tip.r, PROBE.rMin, PROBE.rMax) };
+      const probe = { z: clampTo(tip.z, PROBE.zMin, PROBE.zMax + BUTTON.height), r: clampTo(tip.r, PROBE.rMin, PROBE.rMax + BUTTON.height) };
       const dPart = Math.hypot(tip.z - part.z, tip.r - part.r);
       const dProbe = session.probeOut ? Math.hypot(tip.z - probe.z, tip.r - probe.r) : Number.POSITIVE_INFINITY;
       const d = Math.min(dPart, dProbe);
@@ -265,7 +282,7 @@ export class MachineRenderer {
   }
 
   /** Werkstück von außen: schattierter Zylinder, gleiche Durchmesser zusammengefasst */
-  private drawStock(stock: StockProfile, dz = 0, dr = 0, zMin = Number.NEGATIVE_INFINITY): void {
+  private drawStock(stock: StockProfile, dz = 0, dr = 0, zMin = Number.NEGATIVE_INFINITY, spinning = false): void {
     const x0 = Math.max(INNER.x, Math.floor(this.x(Math.max(zMin, stock.zStart + dz))));
     const x1 = Math.min(INNER.x + INNER.width, Math.ceil(this.x(stock.zEnd + dz)));
     let runStart = x0;
@@ -275,6 +292,7 @@ export class MachineRenderer {
       for (const [a, b, color] of BANDS) {
         this.pxRect(runStart, this.y(dr + runR * a), end - runStart, (a - b) * runR * this.scale, color);
       }
+      if (spinning) this.drawStripes(runStart, end, dr, runR);
     };
     for (let x = x0; x < x1; x++) {
       const r = stock.outerRadiusAt(this.z(x + 0.5) - dz);
@@ -294,20 +312,155 @@ export class MachineRenderer {
     }
   }
 
+  /** Umlaufende Streifen: So sieht man auch aus der Nähe, dass die Spindel läuft und wohin. */
+  private drawStripes(x0: number, x1: number, dr: number, radius: number): void {
+    const px = radius * this.scale;
+    if (px < 2) return;
+    const n = 4;
+    for (let i = 0; i < n; i++) {
+      const a = (this.glint + i / n) * Math.PI * 2;
+      const front = Math.cos(a);
+      if (front <= 0) continue;
+      const h = Math.max(1, px * 0.16 * front);
+      const y = this.y(dr) + Math.sin(a) * px - h / 2;
+      // nach oben und unten auslaufende Schliere
+      const dark = i % 2 === 0;
+      this.pxRect(x0, y - h * 0.6, x1 - x0, h * 2.2, dark ? COLOR.steelDeep : COLOR.white, 0.22 * front);
+      this.pxRect(x0, y, x1 - x0, h, dark ? COLOR.steelDeep : COLOR.white, 0.6 * front);
+    }
+  }
+
+  /** Drehrichtung als umlaufender Pfeil vor der Planfläche */
+  private drawSpin(session: MachineSession, labels: ViewLabel[]): void {
+    const clamp = session.clamp;
+    if (!session.spindle.on || !clamp) return;
+    const g = this.g;
+    const cx = INNER.x + 20;
+    const cy = INNER.y + 20;
+    const dir = session.spindle.dir === 'M4' ? -1 : 1;
+    const turn = this.glint * Math.PI * 2;
+    g.fillStyle(COLOR.night, 0.6).fillCircle(cx, cy, 13);
+    for (let k = 0; k < 2; k++) {
+      const from = turn + k * Math.PI;
+      g.lineStyle(2, COLOR.ok, 1);
+      let last: XY | null = null;
+      for (let i = 0; i <= 8; i++) {
+        const a = from - dir * (i / 8) * 1.9;
+        const p = { x: cx + Math.cos(a) * 8, y: cy + Math.sin(a) * 8 };
+        if (last) g.lineBetween(last.x, last.y, p.x, p.y);
+        last = p;
+      }
+      // Pfeilspitze in Laufrichtung
+      const tip = { x: cx + Math.cos(from) * 8, y: cy + Math.sin(from) * 8 };
+      const tx = -Math.sin(from) * dir;
+      const ty = Math.cos(from) * dir;
+      const nx = Math.cos(from);
+      const ny = Math.sin(from);
+      g.fillStyle(COLOR.ok, 1).fillTriangle(tip.x + tx * 5, tip.y + ty * 5, tip.x + nx * 3.5, tip.y + ny * 3.5, tip.x - nx * 3.5, tip.y - ny * 3.5);
+    }
+    labels.push({ x: cx + 16, y: cy, text: `${Math.round(session.spindle.rpm)} 1/min ${session.spindle.dir}`, color: PALETTE.ok, align: 'left' });
+  }
+
+  /** Pfeil an der Schneide: dorthin soll sie als Nächstes */
+  private drawGuide(session: MachineSession, labels: ViewLabel[]): void {
+    const guide = this.guide;
+    const tip = session.noseCenter();
+    if (!guide || !tip || session.crash || session.door === 'offen') return;
+    const rho = session.tool?.noseRadius ?? 0;
+    const x = this.x(tip.z - rho);
+    const y = this.y(tip.r - rho);
+    const inX = guide.axis === 'X';
+    // auf dem Bildschirm: +X nach oben, +Z nach rechts
+    const dx = inX ? 0 : guide.dir;
+    const dy = inX ? -guide.dir : 0;
+    const beat = (performance.now() / 1400) % 1;
+    const start = 9 + beat * 5;
+    const ax = x + dx * start;
+    const ay = y + dy * start;
+    const bx = ax + dx * 24;
+    const by = ay + dy * 24;
+    const inside = (px: number, py: number) => px > INNER.x + 4 && px < INNER.x + INNER.width - 4 && py > INNER.y + 4 && py < INNER.y + INNER.height - 4;
+    if (!inside(ax, ay) || !inside(bx, by)) return;
+    const g = this.g;
+    for (const [color, grow] of [[COLOR.night, 1.5], [COLOR.warn, 0]] as const) {
+      g.lineStyle(4 + grow * 2, color, 1).lineBetween(ax, ay, bx, by);
+      const w = 7 + grow * 1.6;
+      g.fillStyle(color, 1).fillTriangle(bx + dx * (11 + grow * 2), by + dy * (11 + grow * 2), bx - dy * w - dx * grow, by - dx * w - dy * grow, bx + dy * w - dx * grow, by + dx * w - dy * grow);
+    }
+    labels.push({ x: bx + dx * 16 + (inX ? 14 : 0), y: by + dy * 14 + (inX ? 0 : 12), text: guide.text, color: PALETTE.warnYellow, align: inX ? 'left' : 'center' });
+  }
+
   private drawProbe(session: MachineSession): void {
     const t = this.probeSlide;
     const shift = (1 - t) * -150;
     const { zMin, zMax, rMin, rMax } = PROBE;
-    const mid = (rMin + rMax) / 2;
+    const mid = PROBE_MID.r;
+    const at = (z0: number, z1: number, r0: number, r1: number, color: number, alpha = 1) => this.box(z0 + shift, z1 + shift, r0, r1, color, alpha);
     // Arm kommt vom Spindelkasten und greift von links an den Würfel
-    this.box(-60 + shift, zMin - 14 + shift, mid + 22, mid + 27, COLOR.steel);
-    this.box(zMin - 18 + shift, zMin - 13 + shift, mid - 2, mid + 27, COLOR.steelMid);
-    this.box(zMin - 18 + shift, zMin + shift, mid - 2, mid + 2, COLOR.steel);
-    this.box(zMin + shift, zMax + shift, rMin, rMax, COLOR.white);
-    this.box(zMin + shift, zMax + shift, rMin, rMin + 1.5, COLOR.greyLight);
-    const face = 0.8;
-    this.box(zMin + shift, zMax + shift, rMax - face, rMax, session.probeTouched.X ? COLOR.ok : COLOR.alarm);
-    this.box(zMax - face + shift, zMax + shift, rMin, rMax, session.probeTouched.Z ? COLOR.ok : COLOR.alarm);
+    at(-60, zMin - 12, mid + 24, mid + 29, COLOR.steelMid);
+    at(-60, zMin - 12, mid + 27, mid + 29, COLOR.steelLight);
+    at(zMin - 18, zMin - 12, mid - 2.5, mid + 29, COLOR.steelDark);
+    at(zMin - 18, zMin - 16.6, mid - 2.5, mid + 29, COLOR.steelMid);
+    at(zMin - 18, zMin, mid - 2.5, mid + 2.5, COLOR.steelMid);
+    at(zMin - 12, zMin, mid + 1, mid + 2.5, COLOR.steelLight);
+    at(zMin - 3, zMin, mid - 4, mid + 4, COLOR.steelDeep);
+    // Würfel mit Fase, Schrauben und Leuchte
+    at(zMin, zMax, rMin, rMax, COLOR.greyLight);
+    at(zMin, zMax, rMax - 1, rMax, COLOR.white);
+    at(zMin, zMin + 1, rMin, rMax, COLOR.steelLight);
+    at(zMin, zMax, rMin, rMin + 1, COLOR.greyDark);
+    at(zMax - 1, zMax, rMin, rMax, COLOR.grey);
+    at(zMin + 1.6, zMax - 1.6, rMin + 1.6, rMax - 1.6, COLOR.steelMid);
+    for (const z of [zMin + 2.6, zMax - 3.6]) for (const r of [rMin + 2.6, rMax - 3.6]) at(z, z + 1, r, r + 1, COLOR.night);
+    const busy = session.probeRun !== null;
+    at(PROBE_MID.z - 1.1, PROBE_MID.z + 1.1, mid - 1.1, mid + 1.1, COLOR.night);
+    at(PROBE_MID.z - 0.7, PROBE_MID.z + 0.7, mid - 0.7, mid + 0.7, session.probeTouched.X && session.probeTouched.Z ? COLOR.ok : busy ? COLOR.warn : COLOR.alarm);
+    // drei Tastknöpfe: oben (X außen), rechts (Z), unten (X innen)
+    const { half, height } = BUTTON;
+    const state = (done: boolean) => (done ? COLOR.ok : COLOR.alarm);
+    const knob = (button: ProbeButton, color: number) => {
+      if (button === 'seite') {
+        at(zMax, zMax + height, mid - half, mid + half, COLOR.steelDeep);
+        at(zMax, zMax + height - 0.5, mid - half + 0.5, mid + half - 0.5, COLOR.steel);
+        at(zMax + height - 0.6, zMax + height, mid - half, mid + half, color);
+        return;
+      }
+      const up = button === 'oben';
+      const base = up ? rMax : rMin;
+      const end = up ? rMax + height : rMin - height;
+      at(PROBE_MID.z - half, PROBE_MID.z + half, base, end, COLOR.steelDeep);
+      at(PROBE_MID.z - half + 0.5, PROBE_MID.z + half - 0.5, base, end, COLOR.steel);
+      at(PROBE_MID.z - half, PROBE_MID.z + half, up ? end - 0.6 : end, up ? end : end + 0.6, color);
+    };
+    knob('oben', state(session.probeTouched.X));
+    knob('seite', state(session.probeTouched.Z));
+    knob('unten', COLOR.grey);
+  }
+
+  /** Kleiner Pfeil auf den Knopf, der als Nächstes berührt werden muss */
+  private drawProbeArrow(session: MachineSession): void {
+    const button = session.probeButton;
+    if (!button || session.probeRun) return;
+    const { face, middle } = buttonFace(button);
+    const near = Math.round(Math.sin(performance.now() / 420) * 1.5);
+    const chosen = session.probeAxis !== null;
+    const ready = session.probeCheck()?.ready ?? false;
+    const color = ready ? COLOR.ok : chosen ? COLOR.warn : COLOR.white;
+    const g = this.g;
+    // die Knopfmitte als gestrichelte Linie, daran richtet man die Schneide aus
+    const reach = 15;
+    for (let d = 1; d < reach; d += 2.4) {
+      if (button === 'seite') this.box(face + d, face + d + 1.2, middle - 0.12, middle + 0.12, color, 0.7);
+      else this.box(middle - 0.12, middle + 0.12, face + (button === 'oben' ? d : -d), face + (button === 'oben' ? d + 1.2 : -d - 1.2), color, 0.7);
+    }
+    // der Pfeil sitzt im Würfel und zeigt nach außen auf den Knopf, dort verdeckt ihn kein Werkzeug
+    const [dx, dy] = button === 'seite' ? [1, 0] : [0, button === 'oben' ? -1 : 1];
+    const x = (button === 'seite' ? this.x(PROBE.zMax) : this.x(middle)) - dx * (7 + near);
+    const y = (button === 'seite' ? this.y(middle) : this.y(button === 'oben' ? PROBE.rMax : PROBE.rMin)) - dy * (7 + near);
+    if (!this.insideWindow(x, y)) return;
+    for (const [c2, grow] of [[COLOR.night, 1.5], [color, 0]] as const) {
+      g.fillStyle(c2, 1).fillTriangle(x + dx * (6 + grow), y + dy * (6 + grow), x - dy * (5 + grow) - dx * grow, y - dx * (5 + grow) - dy * grow, x + dy * (5 + grow) - dx * grow, y + dx * (5 + grow) - dy * grow);
+    }
   }
 
   /**
@@ -766,7 +919,7 @@ export class MachineRenderer {
     }
     const heldFromChuck = this.held !== null && !session.fallen;
     if (session.clamp && !heldFromChuck) {
-      this.drawStock(session.clamp.stock, 0, 0, face);
+      this.drawStock(session.clamp.stock, 0, 0, face, session.spindle.on);
       return;
     }
     if (session.barInSpindle) this.cylinder(face, BAR_REST, (session.blankDiameter || 20) / 2);
@@ -821,11 +974,16 @@ export class MachineRenderer {
       g.fillPoints([p(92, 0), p(104, 0), p(44, INNER.height), p(32, INNER.height)], true);
       g.fillStyle(COLOR.greyLight, 1).fillRect(WINDOW.x + WINDOW.width - 5, WINDOW.y + WINDOW.height / 2 - 16, 3, 32);
     }
-    // Signalleuchte: rot = Crash/Not-Aus, gelb = Halt, grün = läuft
-    const state = session.run?.state;
-    const lamp = session.crash || session.emergency ? COLOR.alarm : state === 'laeuft' ? COLOR.ok : state === 'halt' || state === 'stopp' ? COLOR.warn : COLOR.greyDark;
-    g.fillStyle(COLOR.night, 1).fillRect(WINDOW.x + 8, WINDOW.y + 1, 14, 5);
-    g.fillStyle(lamp, 1).fillRect(WINDOW.x + 9, WINDOW.y + 2, 12, 3);
+    // Signalleuchte oben am Türrahmen, wie in der Werkstatt: rot = Crash oder Störung, gelb = wartet, grün = läuft
+    const lamp = machineStatus(session).lamp;
+    const [red, yellow, green] = [lamp === 'rot', lamp === 'gelb', lamp === 'gruen' || session.probeRun !== null];
+    const lx = WINDOW.x + WINDOW.width / 2 - 27;
+    g.fillStyle(COLOR.night, 1).fillRect(lx, WINDOW.y + 1, 54, 6);
+    for (const [i, [on, color, dark]] of ([[red, COLOR.alarm, c('#4a1d17')], [yellow && !green, COLOR.warn, c('#4a3d14')], [green, COLOR.ok, c('#1f3d22')]] as const).entries()) {
+      const x = lx + 1 + i * 18;
+      if (on) g.fillStyle(color, 0.3).fillRect(x - 1, WINDOW.y - 1, 18, 10);
+      g.fillStyle(on ? color : dark, 1).fillRect(x, WINDOW.y + 2, 16, 4);
+    }
   }
 
   /** Für neue Aufträge: Kamera zurück auf die Übersicht */
@@ -840,5 +998,6 @@ export class MachineRenderer {
     this.held = null;
     this.hover = null;
     this.ghost = null;
+    this.guide = null;
   }
 }

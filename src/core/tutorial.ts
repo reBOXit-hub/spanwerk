@@ -1,7 +1,7 @@
 import type { MechanicId } from '../data/mechanics';
 import type { WorkshopObjectId } from '../data/workshop';
 import type { Game } from './game';
-import type { HeinzMood, HelpLevel } from './tutorialState';
+import { tutorialDone, type HeinzMood, type HelpLevel } from './tutorialState';
 
 /**
  * Ablauf des Tutorials: welche Lektion, welcher Schritt, ist er geschafft, was sagt Heinz.
@@ -18,6 +18,8 @@ export interface MaskView {
   isNew: boolean;
   /** Eingaben, wie sie gerade in der Maske stehen */
   draft: Readonly<Record<string, string>>;
+  /** Meldungen, mit denen sich die Maske nicht übernehmen lässt */
+  errors?: readonly string[];
   picker: boolean;
 }
 
@@ -68,6 +70,13 @@ export const EMPTY_VIEW: UiView = { place: 'werkstatt', window: null, pc: null, 
 /** Wo ein Schritt stattfindet; ist man woanders, zeigt Heinz erst den Weg. */
 export type Place = 'werkstatt' | 'pc' | 'steuerung' | 'programm' | 'manager' | 'jog' | 'auto' | 'maschine' | 'offset';
 
+/** Bewegung, die an der Schneide gezeigt wird */
+export interface MoveArrow {
+  axis: 'X' | 'Z';
+  dir: 1 | -1;
+  text: string;
+}
+
 export interface StepContext {
   game: Game;
   ui: UiView;
@@ -97,6 +106,16 @@ export interface LessonStep {
   advice?: (c: StepContext, exact: boolean) => string | null;
   /** Was aufleuchtet (siehe ui/tutorialMarks.ts) */
   marks?: Dynamic<readonly string[]>;
+  /** Pfeil an der Schneide; ohne Angabe folgt er der markierten Achstaste */
+  arrow?: (c: StepContext) => MoveArrow | null;
+  /** Fenster der Werkstatt, in denen der Schritt stattfindet (sonst schickt Heinz einen hinaus) */
+  windows?: readonly string[];
+  /** Beim Betreten schon erfüllt: ohne Worte weiter */
+  quiet?: boolean;
+  /** Nur über fallback erreichbar, im normalen Ablauf wird der Schritt übergangen */
+  hidden?: boolean;
+  /** Ist der Weg hierher verloren (Ausschuss, falsches Teil), geht es bei diesem Schritt von vorn weiter */
+  fallback?: (c: StepContext) => string | null;
   place?: Place;
   /** Wohin Heinz in der Werkstatt geht */
   object?: WorkshopObjectId;
@@ -154,6 +173,7 @@ export interface TutorialCard {
   done: boolean;
   mood: HeinzMood;
   object: WorkshopObjectId | null;
+  arrow: MoveArrow | null;
 }
 
 /** So lange bleibt das Häkchen stehen, bevor es weitergeht (ms) */
@@ -168,6 +188,9 @@ const PLACE_OBJECT: Readonly<Record<Place, WorkshopObjectId | null>> = {
   werkstatt: null, pc: 'buero', steuerung: 'drehmaschine', programm: 'drehmaschine', manager: 'drehmaschine', jog: 'drehmaschine', auto: 'drehmaschine', maschine: 'drehmaschine', offset: 'drehmaschine',
 };
 
+/** Knopf zurück in die Werkstatt; ist gerade ein Auftrag fertig geworden, der im Fenster dazu */
+export const LEAVE = 'text:Zur Werkstatt||sel:.dt-leave:not(.dt-menu)';
+
 export interface Route {
   text: string;
   marks: readonly string[];
@@ -175,23 +198,23 @@ export interface Route {
 }
 
 /** Weg zum Ort des Schritts; null = schon da */
-export function routeTo(place: Place, ui: UiView, game: Game): Route | null {
+export function routeTo(place: Place, ui: UiView, game: Game, windows: readonly string[] = []): Route | null {
   const s = game.session;
   if (place === 'werkstatt' || place === 'pc') {
     if (ui.place === 'steuerung') {
       if (ui.control?.mode === 'mask') return { text: 'Schließ zuerst die Maske mit „Übernehmen“ oder „Abbrechen“, dann geht es zurück in die Werkstatt.', marks: ['soft:Übernehmen', 'soft:Abbrechen'], object: null };
-      return { text: 'Geh zurück in die Werkstatt: oben rechts auf „◂ Werkstatt“.', marks: ['sel:.dt-leave'], object: null };
+      return { text: 'Geh zurück in die Werkstatt: oben rechts auf „◂ Werkstatt“.', marks: [LEAVE], object: null };
     }
     if (place === 'pc' && !ui.pc) {
       if (ui.window) return { text: 'Schließ das Fenster mit Esc.', marks: ['text:Schließen'], object: null };
-      return { text: 'Geh ins Büro unten links und setz dich mit E an den PC.', marks: ['object:buero'], object: 'buero' };
+      return { text: 'Geh ins Büro unten links und setz dich mit {benutzen} an den PC.', marks: ['object:buero'], object: 'buero' };
     }
-    if (place === 'werkstatt' && ui.window) return { text: 'Schließ das Fenster mit Esc.', marks: ['text:Schließen', 'sel:.pc-close'], object: null };
+    if (place === 'werkstatt' && ui.window && !windows.includes(ui.window)) return { text: 'Schließ das Fenster mit Esc.', marks: ['text:Schließen', 'sel:.pc-close'], object: null };
     return null;
   }
   if (ui.place === 'werkstatt') {
     if (ui.window) return { text: 'Schließ das Fenster mit Esc und geh dann an die Drehmaschine.', marks: ['text:Schließen', 'text:Fortsetzen', 'sel:.pc-close'], object: 'drehmaschine' };
-    return { text: 'Geh an die Drehmaschine und drück E.', marks: ['object:drehmaschine'], object: 'drehmaschine' };
+    return { text: 'Geh an die Drehmaschine und drück {benutzen}.', marks: ['object:drehmaschine'], object: 'drehmaschine' };
   }
   const control = ui.control;
   if (!control || place === 'steuerung') return null;
@@ -220,6 +243,15 @@ export function routeTo(place: Place, ui: UiView, game: Game): Route | null {
       return { text: wanted === 'JOG' ? 'Drück JOG unten rechts, dann stehst du vor der Maschine.' : 'Drück AUTO unten rechts. In AUTO fährt die Maschine dein Programm.', marks: [`mode:${wanted}`], object: null };
     }
   }
+}
+
+/** Achstaste unter den Markierungen → Pfeil an der Schneide */
+function arrowOf(marks: readonly string[]): MoveArrow | null {
+  for (const mark of marks) {
+    const m = /^panel:([+−])([XZ])$/.exec(mark);
+    if (m) return { axis: m[2] as 'X' | 'Z', dir: m[1] === '+' ? 1 : -1, text: `${m[1]}${m[2]}` };
+  }
+  return null;
 }
 
 export class Tutorial {
@@ -283,6 +315,7 @@ export class Tutorial {
     if (!lesson) return;
     this.game.tutorial.lesson = id;
     if (this.game.tutorial.help === 'aus') this.game.tutorial.help = 'normal';
+    this.game.tutorial.paused = null;
     this.memo.clear();
     this.resume = null;
     this.again = false;
@@ -291,12 +324,35 @@ export class Tutorial {
     this.game.tutorialChanged();
   }
 
+  /** Beenden; beim ersten Durchgang merkt sich Heinz, wo es weitergeht. */
   stop(): void {
     const t = this.game.tutorial;
+    const lesson = this.lesson;
+    if (lesson && !tutorialDone(t, this.lessons.map((l) => l.id))) {
+      const here = this.lessons.indexOf(lesson);
+      const open = this.phase === 'geschafft' || t.finished.includes(lesson.id) ? this.lessons.slice(here + 1).find((l) => !t.finished.includes(l.id)) : undefined;
+      if (this.phase !== 'geschafft' && !t.finished.includes(lesson.id)) t.paused = { lesson: lesson.id, step: t.step };
+      else if (this.phase === 'geschafft' && open) t.paused = { lesson: open.id, step: null };
+    }
     t.lesson = null;
     t.step = null;
     this.phase = 'schritt';
     this.game.tutorialChanged();
+  }
+
+  /** Dort weitermachen, wo man das Tutorial verlassen hat */
+  resumePaused(): void {
+    const paused = this.game.tutorial.paused;
+    const lesson = this.lessons.find((l) => l.id === paused?.lesson);
+    if (!paused || !lesson) return;
+    this.startLesson(lesson.id);
+    const index = lesson.steps.findIndex((x) => x.id === paused.step);
+    if (index > 0) this.enter(index);
+  }
+
+  /** Nicht mehr ans Weitermachen erinnern */
+  dismissPaused(): void {
+    this.game.tutorial.paused = null;
   }
 
   setHelp(level: HelpLevel): void {
@@ -370,8 +426,11 @@ export class Tutorial {
       this.enter(target);
       return;
     }
-    if (this.index + 1 < lesson.steps.length) {
-      this.enter(this.index + 1);
+    let next = this.index + 1;
+    // Nachhol-Schritte liegen neben dem normalen Weg
+    if (!lesson.steps[this.index]?.hidden) while (lesson.steps[next]?.hidden) next++;
+    if (next < lesson.steps.length) {
+      this.enter(next);
       return;
     }
     const t = this.game.tutorial;
@@ -419,6 +478,13 @@ export class Tutorial {
     const c = this.context();
     // solange ein Crash offen ist, geht es nur im Crash-Fenster weiter
     if (this.game.session.crash) return;
+    const lost = step.fallback?.(c) ?? null;
+    const target = lost ? lesson.steps.findIndex((s) => s.id === lost) : -1;
+    if (target >= 0) {
+      this.resume = null;
+      this.enter(target);
+      return;
+    }
     for (const id of step.requires ?? []) {
       const back = lesson.steps.findIndex((s) => s.id === id);
       const needed = lesson.steps[back];
@@ -430,7 +496,7 @@ export class Tutorial {
     }
     if (!step.done) {
       // reine Lesetexte gibt es bei wenig Hilfe nur, wenn sie eigens dafür geschrieben sind
-      if (this.help === 'wenig' && step.wenig === undefined) this.advance();
+      if (this.help === 'wenig' && step.wenig === undefined && !step.hidden) this.advance();
       return;
     }
     const ok = step.done(c);
@@ -441,7 +507,7 @@ export class Tutorial {
       return;
     }
     if (this.already) {
-      if (this.help === 'wenig' || this.resume !== null) this.advance();
+      if (this.help === 'wenig' || this.resume !== null || step.quiet) this.advance();
       return;
     }
     this.phase = 'erledigt';
@@ -469,7 +535,7 @@ export class Tutorial {
         ? 'Kein Drama, dafür üben wir. Im Fenster steht die Ursache; mit „Zeitreise“ machst du den Crash ungeschehen, im Tutorial kostet das nichts.'
         : 'Kein Drama, das ist jedem schon passiert. Im Fenster steht die Ursache; „Reparieren“ kostet Zeit und Geld, danach geht es weiter.',
       marks: [travel ? 'text:Zeitreise' : 'text:Reparieren'],
-      canContinue: false, continueLabel: 'Weiter', canTip: false, done: false, mood: 'ernst', object: null,
+      canContinue: false, continueLabel: 'Weiter', canTip: false, done: false, mood: 'ernst', object: null, arrow: null,
     };
   }
 
@@ -481,18 +547,18 @@ export class Tutorial {
     if (this.phase === 'abschluss') {
       return {
         kind: 'abschluss', lesson: 'Spanführerschein', lessonNr: 0, lessonCount: this.lessons.length, nr: 0, total: 0, goal: '', text: '', tip: null, advice: null, values: [], learned: [], marks: [],
-        canContinue: true, continueLabel: 'Danke, Heinz!', canTip: false, done: true, mood: 'freut', object: null,
+        canContinue: true, continueLabel: 'Danke, Heinz!', canTip: false, done: true, mood: 'freut', object: null, arrow: null,
       };
     }
     const lesson = this.lesson;
     if (!lesson) return null;
     const lessonNr = this.lessons.indexOf(lesson) + 1;
-    const base = { lesson: lesson.title, lessonNr, lessonCount: this.lessons.length, total: lesson.steps.length };
+    const base = { lesson: lesson.title, lessonNr, lessonCount: this.lessons.length, total: lesson.steps.filter((x) => !x.hidden).length };
     if (this.phase === 'geschafft') {
       const last = this.lessons.every((l) => this.game.tutorial.finished.includes(l.id));
       return {
         ...base, kind: 'geschafft', nr: lesson.steps.length, goal: 'Lektion geschafft!', text: 'Gut gemacht. Das nimmst du mit:', tip: null, advice: null, values: [], learned: lesson.learned, marks: [],
-        canContinue: true, continueLabel: last ? 'Weiter' : 'Nächste Lektion', canTip: false, done: true, mood: 'freut', object: null,
+        canContinue: true, continueLabel: last ? 'Weiter' : 'Nächste Lektion', canTip: false, done: true, mood: 'freut', object: null, arrow: null,
       };
     }
     const step = lesson.steps[this.index];
@@ -502,7 +568,7 @@ export class Tutorial {
     const help = this.help;
     const done = this.phase === 'erledigt';
     const exact = help === 'voll' || this.tipOpen;
-    const route = !done && step.place && !(step.done?.(c) ?? false) ? (this.programRoute(lesson, step, c) ?? routeTo(step.place, this.ui, this.game)) : null;
+    const route = !done && step.place && !(step.done?.(c) ?? false) ? (this.programRoute(lesson, step, c) ?? routeTo(step.place, this.ui, this.game, [...(step.windows ?? []), ...(step.object ? [step.object] : [])])) : null;
     const spoken = help === 'voll' ? this.text(step.voll, c) : help === 'normal' ? this.text(step.normal ?? step.voll, c) : this.text(step.wenig, c);
     const marks = typeof step.marks === 'function' ? step.marks(c) : (step.marks ?? []);
     const object = route?.object ?? step.object ?? (step.place ? PLACE_OBJECT[step.place] : null);
@@ -510,7 +576,7 @@ export class Tutorial {
     return {
       ...base,
       kind: 'schritt',
-      nr: this.index + 1,
+      nr: lesson.steps.slice(0, this.index + 1).filter((x) => !x.hidden).length,
       goal: step.goal,
       text: route && help !== 'wenig' ? route.text : spoken,
       tip: !route && this.tipOpen && help !== 'voll' ? this.text(step.tip ?? step.voll, c) : null,
@@ -524,6 +590,7 @@ export class Tutorial {
       done,
       mood: done ? 'freut' : (step.mood ?? 'normal'),
       object,
+      arrow: route || done || !exact ? null : step.arrow ? step.arrow(c) : arrowOf(marks),
     };
   }
 }

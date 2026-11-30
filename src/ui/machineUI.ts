@@ -1,8 +1,10 @@
-import { allowanceHint, measuredAllowance, plannedAllowance, suggestedCorrection, summarizeLot, type ProtocolRow } from '../cnc/inspection';
+import { findPart } from '../data/parts';
+import { allowanceHint, describeForm, partProblems, measuredAllowance, plannedAllowance, suggestedCorrection, summarizeLot, type ProtocolRow } from '../cnc/inspection';
 import { SPARK_LOAD } from '../cnc/programRun';
 import {
   BAR_REST,
   HANDWHEEL_STEPS,
+  JOG_FEED,
   type Axis,
   type CommandResult,
   type MachineMode,
@@ -10,6 +12,7 @@ import {
   type SpindleDirection,
   type PartDecision,
 } from '../cnc/machineSession';
+import { PROBE_FEED } from '../cnc/probe';
 import { describeStep } from '../cnc/program';
 import { COOLANT_LOW } from '../data/upkeep';
 import { findTool } from '../cnc/toolTable';
@@ -18,7 +21,9 @@ import { spindleSpeed } from '../cnc/formulas';
 import { formatDecimal, parseDecimal } from '../core/decimal';
 import type { OrderProgress } from '../core/game';
 import type { MachineRenderer } from '../scenes/machineRenderer';
+import type { KeyActionId } from '../core/keys';
 import { el, EMPTY, keyName, NO_KEYS, type Softkey } from './dom';
+import { keyAction } from './keyBindings';
 import type { ControlView } from '../core/tutorial';
 import { InspectionBench, STATUS_TEXT } from './inspectionBench';
 import { progressPanel } from './orderProgress';
@@ -52,6 +57,7 @@ type Panel = 'start' | 'tsm' | 'werkzeug' | 'werkstueck';
 
 const OVERRIDES = [0, 2, 5, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120] as const;
 const TEMPOS = [1, 3, 10] as const;
+const JOG_KEYS: Readonly<Partial<Record<KeyActionId, readonly [Axis, 1 | -1]>>> = { 'm-plusx': ['X', 1], 'm-minusx': ['X', -1], 'm-plusz': ['Z', 1], 'm-minusz': ['Z', -1] };
 const NS = 'http://www.w3.org/2000/svg';
 const num = (v: number, digits = 3) => formatDecimal(v, digits);
 const fixed = (v: number, digits = 3) => {
@@ -71,6 +77,8 @@ export class MachineUI {
   private readonly posZ = el('span', 'mc-big');
   private readonly restX = el('span', 'mc-rest');
   private readonly restZ = el('span', 'mc-rest');
+  private readonly tech = el('div', 'mc-tech');
+  private techKey = '';
   private readonly lines = el('div');
   private readonly sub = el('div', 'mc-sub');
   private readonly orderBox = el('div', 'mc-order');
@@ -115,7 +123,7 @@ export class MachineUI {
   ) {
     const pos = el('div', 'mc-pos');
     pos.append(el('span', undefined, 'X'), this.posX, this.restX, el('span', undefined, 'Z'), this.posZ, this.restZ);
-    this.display.append(this.head, pos, this.lines, this.sub, this.orderBox);
+    this.display.append(this.head, pos, this.tech, this.lines, this.sub, this.orderBox);
     this.buildPanel();
     this.bubble.hidden = true;
     window.addEventListener('blur', this.releaseJog);
@@ -429,12 +437,14 @@ export class MachineUI {
       this.tell(lock.message, 'warnung');
       return;
     }
+    if (this.session.probeRun) return;
     this.session.jogKey = { axis, dir, rapid: this.rapid || shift };
   }
 
   private ncStart(): void {
     if (this.session.mode === 'JOG') {
       if (this.panelMode === 'tsm') this.acceptTsm();
+      else if (this.panelMode === 'werkzeug') this.act(this.session.startProbing());
       else this.tell('Programme starten in AUTO.', 'warnung');
       return;
     }
@@ -503,7 +513,7 @@ export class MachineUI {
     const run = s.run;
     return [
       s.mode, this.panelMode, s.toolId, s.spindle.on, s.door, s.clamp?.id, s.clamp?.touched, s.clamp?.finished, s.probeOut,
-      s.probeTouched.X, s.probeTouched.Z, s.zeroState, s.zeroHint, s.zero?.source, run?.state, run?.halt, run?.stepIndex, run?.toolId, s.released,
+      s.probeTouched.X, s.probeTouched.Z, s.probeAxis, s.probeRun?.phase, this.panelMode === 'werkzeug' ? s.probeCheck()?.text : '', s.zeroState, s.zeroHint, s.zero?.source, run?.state, run?.halt, run?.stepIndex, run?.toolId, s.released,
       s.fallen !== null, s.clamp?.remainder, s.ruler.X, s.ruler.Z, this.rulerOn, run?.overloads.size, s.inspection?.nr, s.parts.length, s.emergency, s.single, s.tempo, !!s.crash, s.canSawOff, !!this.bench, s.contact !== null, s.contact ? s.scratchDepth.toFixed(2) : '',
     ].join('|');
   }
@@ -553,16 +563,48 @@ export class MachineUI {
       row.append(el('span', undefined, label), el('b', hot ? 'hot' : undefined, value));
       return row;
     };
-    const rows = [
-      line('T', s.toolId ?? '–'),
-      line('S', s.spindle.on ? `${Math.round(s.spindle.rpm)} 1/min  ${s.spindle.dir}` : 'Spindel steht'),
-    ];
+    const rows = [line('T', s.toolId ?? '–')];
+    this.renderTech();
     const cut = s.cut;
     if (cut && cut.load > SPARK_LOAD) rows.push(line(`${Math.round(cut.load * 100)} %`, cut.detail, true));
     else if (cut && s.mode === 'AUTO') rows.push(line(`vc ${Math.round(cut.vc)}  ap ${num(cut.ap, 1)}  Pc ${num(cut.power, 1)}`, `${Math.round(cut.load * 100)} %`));
     else if (s.mode === 'AUTO') rows.push(line('Auslastung', '–'));
     else rows.push(line('Handrad', `${this.wheelAxis}  ${num(this.wheelStep)} mm`));
     this.lines.replaceChildren(...rows);
+  }
+
+  /** Drehzahl mit Drehrichtung und Vorschub, groß und von Weitem lesbar */
+  private renderTech(): void {
+    const s = this.session;
+    const on = s.spindle.on;
+    const move = s.mode === 'AUTO' && s.busy ? s.run?.currentMove : undefined;
+    const percent = Math.round(s.override * 100);
+    let feed = '0';
+    let unit = 'mm/min';
+    if (s.probeRun) feed = String(Math.round(PROBE_FEED * s.override));
+    else if (move && s.run?.state === 'laeuft' && s.run.toolChangeLeft === null) {
+      if (move.type === 'eilgang') feed = 'Eilgang';
+      else {
+        feed = fixed(move.feed * s.override, 3);
+        unit = 'mm/U';
+      }
+    } else if (s.mode === 'JOG' && s.jogKey && s.override > 0) feed = s.jogKey.rapid ? 'Eilgang' : String(Math.round(JOG_FEED * s.override));
+    if (feed === 'Eilgang') unit = '';
+    const key = `${on}|${Math.round(s.spindle.rpm)}|${s.spindle.dir}|${feed}|${unit}|${percent}`;
+    if (key === this.techKey) return;
+    this.techKey = key;
+    const tile = (letter: string, value: string, note: string, cls = '') => {
+      const box = el('div', `mc-tile ${cls}`.trim());
+      const big = el('div', 'mc-tile-big');
+      big.append(el('i', undefined, letter), el('b', undefined, value));
+      box.append(big, el('div', 'mc-tile-sub', note));
+      return box;
+    };
+    const left = s.spindle.dir === 'M4';
+    this.tech.replaceChildren(
+      tile('S', on ? String(Math.round(s.spindle.rpm)) : '0', on ? `1/min  ${left ? '↺ M4 links' : '↻ M3 rechts'}` : 'Spindel steht', on ? (left ? 'warn' : 'on') : ''),
+      tile('F', feed, `${unit}${unit ? ' · ' : ''}${percent} %`, percent === 0 ? 'warn' : feed !== '0' ? 'on' : ''),
+    );
   }
 
   private renderBubble(now: number): void {
@@ -587,10 +629,12 @@ export class MachineUI {
     if (s.fallen && s.door === 'offen') return 'Das Teil liegt in den Spänen. Greif es mit der Hand.';
     if (s.mode === 'JOG') {
       if (this.panelMode === 'werkzeug') {
-        if (!s.probeTouched.X && !s.probeTouched.Z) return 'Fahr über den Taster und langsam in −X auf seine rote Oberseite. Danach neben ihn und in −Z auf die rechte Seite.';
-        if (!s.probeTouched.Z) return 'X sitzt. Hebe mit +X ab, fahr mit +Z rechts neben den Taster, tauche mit −X ein und taste in −Z an.';
-        if (!s.probeTouched.X) return 'Z sitzt. Fahr jetzt über den Taster und taste in −X an.';
-        return 'Vermessen! Fahr weg. „Rev. ▸“ holt gleich das nächste Werkzeug, „Fertig“ klappt den Taster ein.';
+        if (s.probeRun) return 'Die Maschine tastet selbst an. Sie hält, sobald der Knopf schaltet.';
+        if (s.probeTouched.X && s.probeTouched.Z) return 'Vermessen! Fahr weg. „Rev. ▸“ holt gleich das nächste Werkzeug, „Fertig“ klappt den Taster ein.';
+        const check = s.probeCheck();
+        if (!check) return '';
+        if (!s.probeAxis) return `${s.nextProbeAxis} fehlt noch, der Pfeil zeigt den Knopf. ${check.ready ? `Die Schneide steht richtig: Wähl rechts „Achse ${s.nextProbeAxis}“.` : check.text}`;
+        return check.ready ? `${check.text} Drück NC-Start.` : check.text;
       }
       if (this.panelMode === 'werkstueck') {
         if (s.autoZeroPossible) return 'Von der Stange reicht „Auto“: Backenkante plus Bearbeitungsmaß. Von Hand geht es auch.';
@@ -659,7 +703,7 @@ export class MachineUI {
       el('div', 'mc-title', 'Einrichten'),
       ...this.checklistNodes(),
       ...(this.rulerOn ? this.gapNodes() : []),
-      ...(program ? [el('div', 'mc-dim', `Ausspannlänge laut Programm: ${num(s.requiredProtrusion, 1)} mm`)] : []),
+      ...(program ? [el('div', 'mc-dim', `Ausspannlänge ${program.name ? 'laut Programm' : 'zum Üben'}: ${num(s.requiredProtrusion, 1)} mm`)] : []),
     );
   }
 
@@ -760,10 +804,24 @@ export class MachineUI {
             el('div', 'mc-dim', `${tool.id}${tool.kind === 'abstecher' ? ` · Breite ${num(tool.cuttingWidth)} mm` : ` · rε ${num(tool.noseRadius)} mm`}`),
             row('X', tool.lengthX),
             row('Z', tool.lengthZ),
-            el('div', 'mc-dim', 'Beim Antasten hält die Achse von selbst. Nie mit Eilgang!'),
+            ...this.probeNodes(),
           ]
         : []),
     );
+  }
+
+  /** Gewählte Achse und ob die Schneide richtig vor dem Knopf steht */
+  private probeNodes(): HTMLElement[] {
+    const s = this.session;
+    const axis = s.nextProbeAxis;
+    if (!axis) return [el('div', 'mc-ok', 'Beide Längen sind gemessen.')];
+    const button = s.probeButton === 'oben' ? 'Knopf oben' : s.probeButton === 'unten' ? 'Knopf unten (innen)' : 'Knopf rechts';
+    const check = s.probeCheck();
+    return [
+      el('div', 'mc-title', `Achse ${s.probeAxis ?? '–'} · ${button}`),
+      el('div', s.probeRun ? 'mc-hint' : check?.ready ? 'mc-ok' : 'mc-bad', s.probeRun ? '● Messfahrt läuft' : `${check?.ready ? '✔' : '✖'} ${check?.text ?? ''}`),
+      el('div', 'mc-dim', s.probeAxis ? 'NC-Start fährt gegen den Knopf.' : 'Rechts die Achse wählen, dann NC-Start.'),
+    ];
   }
 
   private renderWorkMeasure(): void {
@@ -901,8 +959,11 @@ export class MachineUI {
     if (s.mode === 'AUTO') {
       this.host.setSoftkeys(
         [
-          { label: 'Halt 1\n(jeder Satz)', active: s.single === 'satz', action: () => this.setSingle(s.single === 'satz' ? 'aus' : 'satz') },
-          { label: 'Halt 2\n(je Zyklus)', active: s.single === 'schritt', action: () => this.setSingle(s.single === 'schritt' ? 'aus' : 'schritt') },
+          // die beiden Arten des Einzelsatzes gibt es nur, wenn er eingeschaltet ist (1S)
+          ...(s.single === 'aus' ? [EMPTY, EMPTY] : [
+            { label: 'Halt 1\n(jeder Satz)', active: s.single === 'satz', action: () => this.setSingle('satz') },
+            { label: 'Halt 2\n(je Zyklus)', active: s.single === 'schritt', action: () => this.setSingle('schritt') },
+          ]),
           { label: `Zeitraffer\n×${s.tempo}`, active: s.tempo > 1, action: () => this.cycleTempo() },
           ...common,
         ],
@@ -923,6 +984,8 @@ export class MachineUI {
       vertical[6] = back;
       vertical[7] = { label: 'Über-\nnehmen\n(Enter)', action: () => this.acceptTsm() };
     } else if (this.panelMode === 'werkzeug') {
+      vertical[0] = { label: 'Achse X', active: s.probeAxis === 'X', action: () => this.act(s.selectProbeAxis('X')), disabled: s.probeRun !== null };
+      vertical[1] = { label: 'Achse Z', active: s.probeAxis === 'Z', action: () => this.act(s.selectProbeAxis('Z')), disabled: s.probeRun !== null };
       vertical[7] = { label: 'Fertig', action: () => this.backToStart() };
     } else if (this.panelMode === 'werkstueck') {
       vertical[0] = { label: 'Auto', action: () => this.setZeroAuto(), disabled: !s.autoZeroPossible };
@@ -1309,7 +1372,10 @@ export class MachineUI {
   private adviceText(): string {
     const inspection = this.session.inspection!;
     if (inspection.rows.some((row) => row.status === null)) return 'Heinz: Miss erst alles, dann sag ich dir, ob das Teil fertig ist oder noch eine Spannung braucht.';
+    const part = findPart(inspection.partId);
+    if (inspection.form) return `Heinz: Da passt die Form nicht zur Zeichnung, ${describeForm(inspection.form)}. Das Teil ist Ausschuss.`;
     const { finished, reasons } = inspection.next;
+    if (part && inspection.rows.some((row) => row.status === 'untermaß')) return `Heinz: Untermaß lässt sich nicht retten, ${partProblems(inspection, part)[0] ?? 'das Teil ist zu klein'}. Das Teil ist Ausschuss.`;
     if (!finished) return `Heinz: Ich würd’s noch einmal umspannen, ${reasons.length > 1 ? `${reasons.slice(0, -1).join(', ')} und ${reasons.at(-1)}` : reasons[0]}. Nimm „1. Spannung fertig“.`;
     const good = inspection.trulyBad.length === 0 && inspection.rows.every((row) => row.status === 'passend');
     return good ? 'Heinz: Für mich ist das Teil komplett fertig. Nimm „komplett fertig“.' : 'Heinz: Umspannen bringt hier nichts mehr, die Form ist komplett. Ob du es so verwendest, musst du selbst wissen.';
@@ -1404,8 +1470,12 @@ export class MachineUI {
       s.ledger.length === 0 ? el('div', 'mc-dim', 'Noch nichts gebucht.') : table,
       el('div', 'mc-dim', 'Zeit und Schäden sind auf Uhr und Konto gebucht.'),
     );
+    const buttons = el('div', 'mc-buttons');
+    buttons.append(this.dialogButton('Schließen (Esc)', () => this.toggleLedger()));
+    box.append(buttons);
     this.dialog = box;
     this.dialogKind = 'protokoll';
+    this.session.onAction('protokoll');
     this.root.insertBefore(box, this.anchor);
     this.renderSoftkeys();
   }
@@ -1427,40 +1497,54 @@ export class MachineUI {
       else if (!this.session.busy && !this.bench && !this.session.crash) this.host.leave();
       return true;
     }
+    const action = keyAction(event, 'maschine');
+    // Enter bestätigt zuerst ein offenes Fenster oder eine Eingabe, erst dann zählt die Belegung
     if (event.key === 'Enter') {
-      event.preventDefault();
-      if (this.dialogKind === 'rohteil') this.acceptClamp();
-      else if (this.panelMode === 'tsm') this.acceptTsm();
-      else if (this.panelMode === 'werkstueck' && typing) this.setZeroManual();
-      else if (!event.repeat) this.ncStart();
-      return true;
+      const confirm = this.dialogKind === 'rohteil' ? () => this.acceptClamp() : this.panelMode === 'tsm' ? () => this.acceptTsm() : this.panelMode === 'werkstueck' && typing ? () => this.setZeroManual() : null;
+      if (confirm) {
+        event.preventDefault();
+        confirm();
+        return true;
+      }
     }
-    if (typing) return false;
-    const arrows: Record<string, [Axis, 1 | -1]> = { ArrowLeft: ['Z', -1], ArrowRight: ['Z', 1], ArrowUp: ['X', 1], ArrowDown: ['X', -1] };
-    const arrow = arrows[event.key];
-    if (arrow) {
+    if (typing || action === null) return false;
+    const jog = JOG_KEYS[action];
+    if (jog) {
       event.preventDefault();
-      if (!this.heldKeys.has(event.key)) {
-        this.heldKeys.add(event.key);
-        this.startJog(arrow[0], arrow[1], event.shiftKey);
+      if (!this.heldKeys.has(event.code)) {
+        this.heldKeys.add(event.code);
+        this.startJog(jog[0], jog[1], event.shiftKey);
       }
       return true;
     }
-    if (event.key === '+' || event.key === '-') {
+    if (action === 'm-radplus' || action === 'm-radminus') {
       event.preventDefault();
-      this.turnWheel(event.key === '+' ? 1 : -1);
+      this.turnWheel(action === 'm-radplus' ? 1 : -1);
       return true;
     }
-    if (event.key === ' ') {
-      event.preventDefault();
-      this.ncStop();
-      return true;
-    }
-    return false;
+    if (event.ctrlKey || event.altKey || event.metaKey) return false;
+    const commands: Partial<Record<KeyActionId, () => void>> = {
+      'm-ncstart': () => this.ncStart(),
+      'm-ncstopp': () => this.ncStop(),
+      'm-reset': () => this.act(this.session.reset()),
+      'm-tuer': () => this.toggleDoor(),
+    };
+    const run = commands[action];
+    if (!run) return false;
+    event.preventDefault();
+    if (!event.repeat) run();
+    return true;
   }
 
   handleKeyUp(event: KeyboardEvent): void {
-    if (this.heldKeys.delete(event.key)) this.session.jogKey = null;
+    if (this.heldKeys.delete(event.code)) this.session.jogKey = null;
+  }
+
+  /** Beim Wechsel in einen anderen Bereich: kein Fenster der Maschine bleibt darüber stehen. */
+  closeWindows(): void {
+    this.closePicker();
+    if (this.dialogKind !== 'crash') this.closeDialog();
+    this.closeBench();
   }
 
   /** Nach OFS: Werkzeuge oder Nullpunkte können sich geändert haben. */

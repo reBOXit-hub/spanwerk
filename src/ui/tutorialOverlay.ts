@@ -6,6 +6,7 @@ import { TEXT_RATE } from '../core/settings';
 import type { Tutorial, TutorialCard } from '../core/tutorial';
 import { HELP_LEVELS, type HeinzMood } from '../core/tutorialState';
 import { el } from './dom';
+import { fillKeys } from './keyBindings';
 import { settings } from './settingsStore';
 import { drawSprite } from './spriteCanvas';
 import { DISPLAY, FONT, keycap, keycapPressed } from './theme';
@@ -56,6 +57,13 @@ export const TUTORIAL_CSS = `
 .tu-card.tall .tu-body { clear:left; padding-top:1px; }
 .tu-card.tall .tu-foot { flex-wrap:wrap; justify-content:flex-end; }
 .tu-card.tall .tu-foot .tu-bar { flex:1 1 60px; }
+.tu-card.slim { width:184px; }
+.tu-card.slim:not(.compact) { display:block; }
+.tu-card.slim:not(.compact) .tu-face { float:left; width:34px; margin:0 5px 2px 0; }
+.tu-card.slim:not(.compact) .tu-face canvas { width:34px; height:34px; }
+.tu-card.slim:not(.compact) .tu-face span { display:none; }
+.tu-card.slim:not(.compact) .tu-body { clear:left; padding-top:1px; }
+.tu-card.slim .tu-head .tu-lesson { font-size:7.5px; }
 .tu-card.compact { padding:3px 5px 3px 3px; gap:5px; }
 .tu-card.compact .tu-face { width:24px; }
 .tu-card.compact .tu-face canvas { width:24px; height:24px; }
@@ -66,11 +74,11 @@ export const TUTORIAL_CSS = `
 .tu-card.small .tu-face { width:20px; }
 .tu-card.small .tu-face canvas { width:20px; height:20px; }
 .tu-card.small .tu-face span { display:none; }
-.tu-mark { position:absolute; border:2px solid ${P.warnYellow}; border-radius:4px; box-shadow:0 0 0 1px #14110f, 0 0 8px 2px #f2c230b3, inset 0 0 6px #f2c23066; animation:tu-pulse 1.1s ease-in-out infinite; }
-.tu-mark::after { content:''; position:absolute; left:50%; top:-10px; width:0; height:0; margin-left:-5px; border:5px solid transparent; border-top:7px solid ${P.warnYellow}; border-bottom:0; filter:drop-shadow(0 1px 0 #14110f); animation:tu-arrow 0.7s ease-in-out infinite alternate; }
+.tu-mark { position:absolute; border:2px solid ${P.warnYellow}; border-radius:4px; box-shadow:0 0 0 1px #14110f, 0 0 8px 2px #f2c230b3, inset 0 0 6px #f2c23066; animation:tu-pulse 2.4s ease-in-out infinite; }
+.tu-mark::after { content:''; position:absolute; left:50%; top:-10px; width:0; height:0; margin-left:-5px; border:5px solid transparent; border-top:7px solid ${P.warnYellow}; border-bottom:0; filter:drop-shadow(0 1px 0 #14110f); animation:tu-arrow 1.3s ease-in-out infinite alternate; }
 .tu-mark.below::after { top:auto; bottom:-10px; border-top:0; border-bottom:7px solid ${P.warnYellow}; }
 .tu-mark.calm, .tu-mark.calm::after { animation:none; }
-@keyframes tu-pulse { 0%, 100% { opacity:1; } 50% { opacity:0.55; } }
+@keyframes tu-pulse { 0%, 100% { opacity:1; } 50% { opacity:0.65; } }
 @keyframes tu-arrow { from { transform:translateY(-3px); } to { transform:translateY(1px); } }
 .tu-paper { position:absolute; left:140px; top:22px; width:360px; pointer-events:auto; padding:12px 20px 10px; text-align:center; color:#2b1a0e; background:#fdf6e3;
   border:3px double #8a5a34; outline:5px solid #fdf6e3; border-radius:2px; box-shadow:0 12px 34px #000000cc; animation:tu-paper 420ms cubic-bezier(.2,1.5,.5,1); }
@@ -103,13 +111,17 @@ export interface OverlayHost {
   bounds(): Box;
   /** schmale, hohe Blase (Werkstatt: passt neben den Raum) */
   tall(): boolean;
+  /** schmale Blase vor der Maschine: passt auf den unteren Teil des Bildschirms */
+  slim(): boolean;
+  /** Unterkante der oberen Leiste: darüber verdeckt sie die Pfeile */
+  topEdge(): number;
   /** weitere Stellen, die frei bleiben sollen (mit Gewicht) */
   keepFree(): readonly (Box & { weight: number })[];
 }
 
 /** Diese Dinge soll die Blase möglichst nicht verdecken */
 const AVOID: readonly (readonly [string, number])[] = [
-  ['.mc-dialog', 5], ['.dt-window', 2], ['.ws-window', 2], ['.mc-bubble', 3], ['.dt-issues', 1.5], ['.ws-toast', 2], ['.ws-quests', 0.6], ['.dt-manager-form', 3], ['.mc-sub', 0.6], ['.dt-clipboard-mini', 0.7], ['.dt-form', 1.6], ['.dt-view-frame', 0.35], ['.dt-hint', 0.6], ['.dt-clipboard-window', 1.2], ['.dt-tool-row', 1.2], ['.dt-tool-window tr', 1], ['.dt-tool-window .dt-form', 3], ['.dt-manager-file', 1.2], ['.dt-manager-folder', 1], ['.pc-table', 1], ['.pc-mail', 1.5], ['.pc-page .ws-btn', 3], ['.ws-window .ws-btn', 3], ['.pc-card', 0.8], ['.dt-sim', 1.2], ['.mc-pos', 4], ['.mc-head', 1], ['.mc-form', 4], ['.mc-display', 0.4], ['.mc-panel', 2], ['.mc-bench', 1.5], ['.ws-label', 1], ['.dt-list', 0.8],
+  ['.mc-dialog', 5], ['.dt-window', 2], ['.ws-window', 2], ['.mc-bubble', 3], ['.dt-issues', 1.5], ['.ws-toast', 2], ['.ws-quests', 0.6], ['.dt-manager-form', 3], ['.mc-sub', 0.3], ['.dt-clipboard-mini', 0.7], ['.dt-form', 1.6], ['.dt-view-frame', 0.35], ['.dt-hint', 0.6], ['.dt-clipboard-window', 1.2], ['.dt-tool-row', 1.2], ['.dt-tool-window tr', 1], ['.dt-tool-window .dt-form', 3], ['.dt-tabs', 8], ['.dt-offset-form', 4], ['.dt-manager-file', 1.2], ['.dt-manager-folder', 1], ['.pc-table', 1], ['.pc-mail', 1.5], ['.pc-page .ws-btn', 3], ['.ws-window .ws-btn', 3], ['.pc-card', 0.8], ['.dt-sim', 1.2], ['.mc-pos', 4], ['.mc-tech', 4], ['.mc-head', 1], ['.mc-form', 5], ['.mc-display', 0.15], ['.mc-panel', 2], ['.mc-bench', 1.5], ['.ws-label', 1], ['.dt-list', 0.8],
 ];
 
 export class TutorialOverlay {
@@ -196,7 +208,7 @@ export class TutorialOverlay {
   // ------------------------------------------------------------ Laufend
 
   update(dt: number): void {
-    const card = this.tutorial.card();
+    const card = this.read();
     const now = performance.now();
     if (!card || card.kind === 'abschluss') {
       this.card.hidden = true;
@@ -215,10 +227,11 @@ export class TutorialOverlay {
       this.menuOpen = false;
     }
     const tall = this.host.tall();
-    const key = JSON.stringify([card, this.collapsed, this.compact, this.menuOpen, this.game.tutorial.help, tall]);
+    const slim = !tall && this.host.slim();
+    const key = JSON.stringify([card, this.collapsed, this.compact, this.menuOpen, this.game.tutorial.help, tall, slim]);
     if (key !== this.key) {
       this.key = key;
-      this.render(card, tall);
+      this.render(card, tall, slim);
       this.lastSlow = 0;
     }
     this.animate(dt, now);
@@ -233,6 +246,14 @@ export class TutorialOverlay {
       const boxes = this.placeMarks(card);
       this.place(boxes);
     }
+  }
+
+  /** Karte mit den belegten Tasten im Text */
+  private read(): TutorialCard | null {
+    const card = this.tutorial.card();
+    if (!card) return null;
+    const fill = (text: string | null) => (text === null ? null : fillKeys(text));
+    return { ...card, goal: fillKeys(card.goal), text: fillKeys(card.text), tip: fill(card.tip), advice: fill(card.advice), learned: card.learned.map(fillKeys) };
   }
 
   private animate(dt: number, now: number): void {
@@ -261,9 +282,9 @@ export class TutorialOverlay {
     return b;
   }
 
-  private render(card: TutorialCard, tall: boolean): void {
+  private render(card: TutorialCard, tall: boolean, slim: boolean): void {
     this.mood = card.mood;
-    this.card.className = `tu-card${card.done ? ' done' : ''}${this.collapsed ? ' small' : tall ? ' tall' : this.compact ? ' compact' : ''}`;
+    this.card.className = `tu-card${card.done ? ' done' : ''}${this.collapsed ? ' small' : tall ? ' tall' : this.compact ? ' compact' : ''}${slim && !this.collapsed ? ' slim' : ''}`;
     const face = el('div', 'tu-face');
     face.append(this.canvas, el('span', undefined, 'Heinz'));
     face.title = 'Ziehen verschiebt die Sprechblase';
@@ -281,7 +302,7 @@ export class TutorialOverlay {
     }
     const head = el('div', 'tu-head');
     head.append(
-      el('span', 'tu-lesson', tall ? `${card.lessonNr}/${card.lessonCount} ${card.lesson}` : `Lektion ${card.lessonNr} von ${card.lessonCount} · ${card.lesson}`),
+      el('span', 'tu-lesson', tall || slim ? `${card.lessonNr}/${card.lessonCount} ${card.lesson}` : `Lektion ${card.lessonNr} von ${card.lessonCount} · ${card.lesson}`),
       this.button('☰', () => {
         this.menuOpen = !this.menuOpen;
       }, 'tu-mini'),
@@ -373,7 +394,7 @@ export class TutorialOverlay {
       this.button('Lektion überspringen', () => this.tutorial.skipLesson()),
       this.button('Tutorial beenden', () => this.tutorial.stop()),
     );
-    box.append(help, acts, el('div', 'tu-head', 'Lektionen wiederholst du im Pausenmenü unter „Tutorial“. Taste H klappt Heinz ein.'));
+    box.append(help, acts, el('div', 'tu-head', fillKeys('Lektionen wiederholst du im Pausenmenü unter „Tutorial“. Taste {heinz} klappt Heinz ein.')));
     return box;
   }
 
@@ -416,6 +437,24 @@ export class TutorialOverlay {
     return { x: (r.left - o.left) / this.zoom, y: (r.top - o.top) / this.zoom, width: r.width / this.zoom, height: r.height / this.zoom };
   }
 
+  /** Sichtbarer Teil: Was aus einem Fenster herausgerollt ist, wird nicht umrandet. */
+  private visiblePart(node: Element): Box | null {
+    const r = node.getBoundingClientRect();
+    let [left, top, right, bottom] = [r.left, r.top, r.right, r.bottom];
+    for (let p = node.parentElement; p && p !== this.root.parentElement; p = p.parentElement) {
+      const style = getComputedStyle(p);
+      if (style.overflowX === 'visible' && style.overflowY === 'visible') continue;
+      const c = p.getBoundingClientRect();
+      left = Math.max(left, c.left);
+      top = Math.max(top, c.top);
+      right = Math.min(right, c.right);
+      bottom = Math.min(bottom, c.bottom);
+    }
+    if (right - left < 4 * this.zoom || bottom - top < 4 * this.zoom) return null;
+    const o = this.root.getBoundingClientRect();
+    return { x: (left - o.left) / this.zoom, y: (top - o.top) / this.zoom, width: (right - left) / this.zoom, height: (bottom - top) / this.zoom };
+  }
+
   private placeMarks(card: TutorialCard): Box[] {
     const parent = this.root.parentElement ?? document;
     const boxes: Box[] = [];
@@ -428,15 +467,21 @@ export class TutorialOverlay {
       for (const node of findMarked(parent, mark)) {
         if (this.root.contains(node)) continue;
         this.scrollTo(node, mark);
-        boxes.push(this.toBox(node));
+        const box = this.visiblePart(node);
+        if (box) boxes.push(box);
       }
     }
-    const nodes = boxes.slice(0, 4).map((box) => {
-      const node = el('div', `tu-mark${box.y < 14 ? ' below' : ''}${settings.lessFlashing ? ' calm' : ''}`);
+    const shown = boxes.slice(0, 4);
+    // vorhandene Rahmen weiterverwenden, sonst begänne die Bewegung bei jeder Platzsuche von vorn
+    while (this.marksLayer.children.length > shown.length) this.marksLayer.lastElementChild!.remove();
+    while (this.marksLayer.children.length < shown.length) this.marksLayer.append(el('div'));
+    shown.forEach((box, i) => {
+      const node = this.marksLayer.children[i] as HTMLElement;
+      // unter der oberen Leiste ist kein Platz für den Pfeil
+      const cls = `tu-mark${box.y < this.host.topEdge() + 12 ? ' below' : ''}${settings.lessFlashing ? ' calm' : ''}`;
+      if (node.className !== cls) node.className = cls;
       Object.assign(node.style, { left: `${box.x - 2}px`, top: `${box.y - 2}px`, width: `${box.width + 4}px`, height: `${box.height + 4}px` });
-      return node;
     });
-    this.marksLayer.replaceChildren(...nodes);
     return boxes;
   }
 

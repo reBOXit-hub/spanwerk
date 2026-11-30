@@ -24,13 +24,13 @@ export function invoice(order: Order, good: number, day: number): { goods: numbe
   return { goods, rush, penalty, total: round(goods + rush - penalty) };
 }
 
-/** Änderung des Rufs, noch ohne die Grenzen 0 und 10 */
+/** Änderung der Marktstellung in Punkten, noch ohne die Grenzen 0 und 10 */
 export function reputationChange(quantity: number, bad: number, late: boolean): number {
   if (bad === 0) return late ? REPUTATION_LATE : REPUTATION_GOOD;
   return round(REPUTATION_BAD + REPUTATION_BAD_SHARE * (bad / quantity) + (late ? REPUTATION_LATE : 0));
 }
 
-/** Abnahme beim Kunden; `reputation` ist der Ruf vor der Lieferung. */
+/** Abnahme beim Kunden; `reputation` ist der Punktestand vor der Lieferung. */
 export function settle(order: Order, day: number, reputation: number): OrderDelivery {
   const good = order.parts.filter((p) => p.ok).length;
   const bad = order.parts.length - good;

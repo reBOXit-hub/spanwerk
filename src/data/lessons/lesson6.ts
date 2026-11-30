@@ -1,20 +1,40 @@
 import { createDefaultHeader } from '../../cnc/program';
-import { buildProgram, headerDeviations, programDone, stepDone } from '../../core/programTasks';
+import { findTool } from '../../cnc/toolTable';
+import { formatDecimal } from '../../core/decimal';
+import { buildProgram, programDone } from '../../core/programTasks';
 import type { Game } from '../../core/game';
-import type { Lesson, StepContext } from '../../core/tutorial';
-import { activeProgram, allMeasured, clamped, doorShut, faceMove, firstProgramId, inAuto, newProgramMarks, onPart, ownProgram, programAdvice, programMarks, programValues, secondProgramId } from './helpers';
+import type { Lesson, LessonStep, StepContext } from '../../core/tutorial';
+import { activeProgram, badParts, barSetupSteps, beforeFace, benchMarks, cycleStep, doorShut, faceMove, firstProgramId, headerStep, isScrap, lastProblems, newProgramMarks, onPart, ownProgram, programAdvice, programMarks, programValues, runInSteps, secondProgramId, tsmAdvice, tsmDone, tsmMarks, wheelArrow } from './helpers';
 import { BOLT, SPACER_1, SPACER_2 } from './tasks';
 
 const PART = 'distanzbolzen';
+const FINISHER = 'SCHLICHTER_35';
 const session = (c: StepContext) => c.game.session;
 const run = (c: StepContext) => session(c).run;
 const halves = (c: StepContext) => session(c).halfPartCount(PART) + (session(c).halfWaiting ? 1 : 0);
-const finished = (c: StepContext) => session(c).parts.some((p) => p.partId === PART && p.finished && p.decision === 'verwendet');
+/** ein wirklich gutes, fertiges Teil */
+const finished = (c: StepContext) => session(c).parts.some((p) => p.partId === PART && p.finished && p.decision === 'verwendet' && p.trulyBad.length === 0);
 const bench = (c: StepContext) => session(c).inspection?.partId === PART;
-/** Liegt das Programm der ersten Seite auf der Maschine, und ist es schon gelaufen? */
-const firstDone = (c: StepContext) => halves(c) > 0 || session(c).clamp?.kind === 'halbfertig' || finished(c) || (bench(c) && session(c).inspection!.side === 2);
-const firstRunning = (c: StepContext) => run(c) !== null || session(c).fallen !== null || bench(c) || firstDone(c);
-const secondRunning = (c: StepContext) => (session(c).clamp?.kind === 'halbfertig' && (run(c) !== null || session(c).clamp!.touched)) || (bench(c) && session(c).inspection!.side === 2) || finished(c);
+const benchSide = (c: StepContext) => (bench(c) ? session(c).inspection!.side : 0);
+/** Die erste Seite ist geschafft */
+const firstDone = (c: StepContext) => halves(c) > 0 || session(c).clamp?.kind === 'halbfertig' || finished(c) || benchSide(c) === 2;
+/** Das Programm der ersten Seite ist durchgelaufen */
+const firstRan = (c: StepContext) => (onPart(c, PART) && session(c).clamp?.kind !== 'halbfertig' && run(c)?.state === 'fertig') || session(c).fallen !== null || bench(c) || firstDone(c);
+/** Das Programm der zweiten Seite ist durchgelaufen */
+const secondRan = (c: StepContext) => (session(c).clamp?.kind === 'halbfertig' && session(c).clamp!.finished) || benchSide(c) === 2 || finished(c);
+const secondBegun = (c: StepContext) => secondRan(c) || (session(c).clamp?.kind === 'halbfertig' && run(c) !== null && run(c)!.state !== 'bereit');
+const zeroSet = (c: StepContext) => session(c).zeroState === 'ok' && onPart(c, PART) && session(c).job?.program.header.workOffset === 'G55' && session(c).zero?.clampId === session(c).clamp?.id;
+
+/** Gerade ist kein Teil in Arbeit, auf dem Messplatz oder zum Umspannen da */
+const nothingLeft = (c: StepContext) => {
+  const s = session(c);
+  return !firstDone(c) && !bench(c) && !s.fallen && !s.busy && !(s.clamp?.touched && !s.clamp.remainder);
+};
+
+/** Das erste Teil ist Ausschuss oder falsch entschieden: zurück auf Anfang */
+const lostPart: LessonStep['fallback'] = (c) => (nothingLeft(c) && session(c).parts.at(-1)?.partId === PART ? 'ausschuss' : null);
+/** In der zweiten Spannung ist das Halbteil verloren, auch durch einen Crash */
+const lostHalf: LessonStep['fallback'] = (c) => (nothingLeft(c) ? 'ausschuss' : null);
 
 /** Ein Programm zum Kopieren muss da sein (auch wenn Lektion 4 übersprungen wurde). */
 function ensureSource(game: Game): void {
@@ -36,34 +56,41 @@ export const LESSON_6: Lesson = {
   summary: 'Fasen, Programme kopieren, umspannen, ankratzen',
   learned: [
     'Nach dem Abstechen bleibt hinten ein Butzen. Darum braucht fast jedes Teil eine zweite Spannung.',
-    'Lass beim Abstechen 0,5 mm Aufmaß stehen, das planst du auf der zweiten Seite ab.',
+    'Lass beim Abstechen 0,5 mm Aufmaß stehen. Auf der zweiten Seite planst du es ab und drehst im selben Zyklus die Fase.',
     'Die zweite Spannung bekommt ein eigenes Programm und einen eigenen Nullpunkt (G55), durch Ankratzen.',
   ],
   samples: ['t3-distanzbolzen-s1', 't3-distanzbolzen-s2'],
   prepare: ensureSource,
   wanted: (c, stepId) => {
-    if (['einrichten1', 'fahren1', 'entnehmen1', 'messen1', 'halb'].includes(stepId)) return firstProgramId(c, PART);
-    return ['umspannen', 'kratzen-vorbereiten', 'nullpunkt2', 'fahren2', 'fertig2'].includes(stepId) ? secondProgramId(c, PART) : null;
+    if (/^(spannen|werkzeuge|nullpunkt|auto|einzelsatz|regler|start|lineal|durchlauf)1$/.test(stepId) || ['entnehmen1', 'messen1', 'halb', 'ausschuss'].includes(stepId)) return firstProgramId(c, PART);
+    if (/^(auto|einzelsatz|regler|start|lineal|durchlauf)2$/.test(stepId) || ['umspannen', 'tsm2', 'anfahren2', 'ankratzen2', 'nullpunkt2', 'freifahren2', 'entnehmen2', 'messen2', 'fertig2'].includes(stepId)) return secondProgramId(c, PART);
+    return null;
   },
   steps: [
     {
-      id: 'ziel', goal: 'Der Distanzbolzen braucht zwei Spannungen', place: 'programm', mood: 'zeigt', teaches: ['zwei-spannungen', 'butzen'],
-      voll: 'Der Distanzbolzen ist Ø 20 × 40 mm und hat an beiden Enden eine Fase. Beim Abstechen bleibt hinten ein Butzen, und die Fase dort fehlt. Also drehen wir erst die eine Seite und spannen dann um.',
+      id: 'ziel', goal: 'Ein neues, ganz ähnliches Teil: der Distanzbolzen', place: 'programm', mood: 'zeigt', teaches: ['kopieren', 'zwei-spannungen'],
+      voll: 'Als Nächstes drehst du einen Distanzbolzen, der sieht fast aus wie dein Anschlagbolzen. Wir schreiben dafür gleich ein neues Programm. Damit du nicht von vorn anfängst, kopieren wir vorher die Zyklen aus dem Programm, das gerade offen ist.',
+    },
+    {
+      id: 'butzen', goal: 'Warum zwei Spannungen?', place: 'programm', mood: 'ernst', teaches: ['zwei-spannungen', 'butzen'],
+      voll: 'Beim Abstechen bleibt hinten in der Mitte ein kleiner Butzen. Beim Anschlagbolzen war das ausnahmsweise erlaubt, normalerweise darf er nicht stehen bleiben. Darum wird das Teil umgedreht gespannt und die zweite Seite bearbeitet.',
     },
     {
       id: 'markieren', goal: 'Markier alle fünf Zyklen des Bolzens und kopiere sie', place: 'programm', teaches: ['kopieren'],
-      voll: 'Du musst nicht alles neu schreiben. Klick auf N1, drück „Markieren“, dann klick auf N5: Alle fünf sind markiert. Jetzt „Kopieren“.',
+      voll: 'Klick auf N1, drück „Markieren“, dann klick auf N5: Alle fünf sind markiert. Jetzt „Kopieren“.',
       normal: 'Markier N1 bis N5 des Anschlagbolzens und kopiere sie.',
+      advice: (c) => (c.ui.control?.mode === 'mask' ? 'Das ist die Maske eines Zyklus. Brich sie mit Esc ab.' : null),
       marks: (c) => {
         const control = c.ui.control;
-        if (control?.mode !== 'plan') return [];
+        if (control?.mode === 'mask') return ['soft:Abbrechen'];
+        if (control?.mode !== 'plan') return ['mode:PRG'];
         if (!control.marking) return control.selected === 0 ? ['soft:Markieren'] : ['row:N1'];
         return control.selected >= activeProgram(c).steps.length - 1 ? ['soft:Kopieren'] : [`row:N${activeProgram(c).steps.length}`];
       },
       done: (c) => (c.ui.control?.copied ?? 0) >= 5 || ownProgram(c, PART),
     },
     {
-      id: 'neu', goal: 'Leg ein Programm für den Distanzbolzen an', place: 'manager', teaches: ['neues-programm', 'ordner'],
+      id: 'neu', goal: 'Leg ein neues Programm für den Distanzbolzen an', place: 'manager', teaches: ['neues-programm', 'ordner'],
       voll: 'Jetzt PM und „Neu“, Name zum Beispiel DISTANZ_S1, Zeichnung „Distanzbolzen“. S1 steht für Seite 1. Mit „Neuer Ordner“ kannst du deine Programme später nach Kunden sortieren.',
       normal: 'Neues Programm zur Zeichnung „Distanzbolzen“, Name etwa DISTANZ_S1. Ordner helfen dir später beim Sortieren.',
       marks: (c) => newProgramMarks(c, 'Distanzbolzen'),
@@ -72,7 +99,8 @@ export const LESSON_6: Lesson = {
     {
       id: 'einfuegen', goal: 'Füg die kopierten Zyklen ein', place: 'programm', teaches: ['kopieren'],
       voll: 'Drück „Einfügen“, dann stehen alle fünf Zyklen im neuen Programm. So machst du das bei ähnlichen Teilen immer.',
-      marks: ['soft:Einfügen'],
+      advice: (c) => ((c.ui.control?.copied ?? 0) === 0 && onPart(c, PART) ? 'Es ist nichts kopiert. Öffne noch einmal das Programm des Anschlagbolzens und kopiere die fünf Zyklen.' : null),
+      marks: (c) => ((c.ui.control?.copied ?? 0) === 0 ? ['mode:PM'] : c.ui.control?.mode === 'mask' ? ['soft:Abbrechen'] : ['soft:Einfügen']),
       done: (c) => onPart(c, PART) && activeProgram(c).steps.length >= 5,
     },
     {
@@ -83,102 +111,112 @@ export const LESSON_6: Lesson = {
       values: () => programValues(SPACER_1),
       advice: (c, exact) => programAdvice(c, SPACER_1, exact),
       marks: (c) => programMarks(c, SPACER_1),
-      done: (c) => onPart(c, PART) && c.ui.control?.mode !== 'mask' && programDone(activeProgram(c), SPACER_1),
+      done: (c) => (onPart(c, PART) && c.ui.control?.mode !== 'mask' && programDone(activeProgram(c), SPACER_1)) || firstDone(c),
     },
     {
       id: 'sim1', goal: 'Simuliere Seite 1', place: 'programm', teaches: ['simulation'],
       voll: 'Erst simulieren, dann fahren. Drück „Simulation“ und lass sie durchlaufen.',
-      marks: ['soft:Simulation'],
-      done: (c) => c.since('sim-gut') > 0 && onPart(c, PART),
+      marks: (c) => (c.ui.control?.mode === 'sim' ? [] : ['soft:Simulation']),
+      done: (c) => (c.since('sim-gut') > 0 && onPart(c, PART)) || firstDone(c),
     },
     {
-      id: 'einrichten1', goal: 'Richte die Maschine für Seite 1 ein', place: 'jog', teaches: ['spannen', 'nullpunkt-auto'],
-      voll: 'Wie beim Bolzen: JOG, Tür auf, Futter anklicken, Stange auf 49 mm spannen, Tür zu. Danach „Werkstück vermessen“ und „Auto“. Die Prüfliste zeigt dir, was noch rot ist.',
-      normal: 'Stange auf 49 mm spannen, Werkzeuge vermessen lassen wie sie sind, Nullpunkt mit „Auto“. Die Prüfliste hilft.',
-      marks: (c) => {
-        const s = session(c);
-        if (c.ui.control?.dialog === 'rohteil') return Math.abs(c.ui.control.clampLength - s.requiredProtrusion) > 0.3 ? ['sel:.mc-slider'] : ['text:Spannen (Enter)'];
-        if (!clamped(c)) return s.door === 'zu' ? ['panel:Tür'] : ['area:futter'];
-        if (s.door === 'offen') return ['panel:Tür'];
-        if (!allMeasured(c)) return ['soft:Werkzeug vermessen', 'panel:Rev. ▸'];
-        return c.ui.control?.panel === 'werkstueck' ? ['soft:Auto'] : ['soft:Werkstück vermessen'];
-      },
-      advice: (c) => {
-        const s = session(c);
-        if (s.fallen) return 'In den Spänen liegt noch ein Teil. Nimm es zuerst heraus.';
-        if (clamped(c) && s.clamp!.kind === 'stange' && !s.clamp!.touched && Math.abs(s.clamp!.protrusion - s.requiredProtrusion) > 0.6) return `Gespannt sind ${Math.round(s.clamp!.protrusion)} mm, das Programm will ${Math.round(s.requiredProtrusion)} mm. Spann noch einmal.`;
-        return null;
-      },
-      done: (c) => (onPart(c, PART) && session(c).job?.part?.id === PART && clamped(c) && allMeasured(c) && session(c).zeroState === 'ok' && doorShut(c) && Math.abs(session(c).clamp!.protrusion - session(c).requiredProtrusion) <= 0.6) || firstRunning(c),
-      holds: (c) => (clamped(c) && session(c).zeroState === 'ok') || firstRunning(c),
+      id: 'ausschuss', goal: 'Das Teil ist Ausschuss. Noch einmal von Seite 1', place: 'steuerung', mood: 'ernst', hidden: true, teaches: ['entscheiden'],
+      voll: (c) => `Das passiert jedem: ${lastProblems(c, PART)}. So ein Teil darf nicht weiter, darum fertigen wir ein neues und beginnen wieder bei Seite 1. Prüf vorher im Arbeitsplan, ob das Programm stimmt; ich sag dir gleich, wenn etwas nicht passt.`,
+      wenig: (c) => `Ausschuss: ${lastProblems(c, PART)}. Noch einmal von Seite 1.`,
     },
     {
-      id: 'fahren1', goal: 'Fahr Seite 1 ein', place: 'auto', teaches: ['nc-start', 'einzelsatz'],
-      voll: 'AUTO, Einzelsatz an, Regler auf 30 %, NC-Start. Am Prüfpunkt hinschauen, dann weiter bis zum Ende. Du kannst das schon.',
-      marks: (c) => (inAuto(c) ? ['panel:NC-Start'] : ['mode:AUTO']),
-      done: (c) => run(c)?.state === 'fertig' || session(c).fallen !== null || bench(c) || firstDone(c),
-      requires: ['einrichten1'],
+      id: 'pruefen1', goal: 'Das Programm der Seite 1 muss stimmen', place: 'programm', teaches: ['pruefung'], quiet: true,
+      voll: 'Im Programm der ersten Seite stimmt etwas nicht, daher kam der Ausschuss. Stell es richtig, der Hinweis unten sagt dir, was.',
+      advice: (c, exact) => (onPart(c, PART) ? programAdvice(c, SPACER_1, exact) : 'Öffne mit PM das Programm der ersten Seite.'),
+      marks: (c) => (onPart(c, PART) ? programMarks(c, SPACER_1) : ['mode:PM']),
+      done: (c) => c.game.library.managerPrograms.some((f) => f.partId === PART && programDone(f.program, SPACER_1)) || firstDone(c),
     },
+    ...barSetupSteps({
+      key: '1', partId: PART, length: '49', past: firstRan,
+      intro: 'Jetzt an die Maschine, wie beim Bolzen: JOG, Tür auf, Futter anklicken, Stange auf 49 mm spannen, Tür zu. 49 sind ZB 48 plus ZA 1.',
+    }),
+    ...runInSteps({
+      key: '1', requires: ['spannen1', 'nullpunkt1'], past: firstRan,
+      intro: 'Alles eingerichtet. Drück AUTO, dann fahren wir Seite 1 genauso vorsichtig ein wie den Bolzen.',
+    }),
     {
       id: 'entnehmen1', goal: 'Nimm das Teil heraus', place: 'maschine', teaches: ['entnehmen'],
       voll: 'Tür auf und das Teil aus den Spänen holen. Schau dir die Rückseite an: Da sitzt der Butzen.',
       marks: (c) => (session(c).door === 'zu' ? ['panel:Tür'] : ['area:teil']),
       done: (c) => bench(c) || firstDone(c),
-      requires: ['fahren1'],
+      requires: ['durchlauf1'],
     },
     {
       id: 'messen1', goal: 'Miss alle Merkmale der ersten Seite', place: 'maschine', teaches: ['messplatz', 'zwei-spannungen'],
-      voll: 'Ab an den Messplatz. Die Länge ist ein Zwischenmaß: Im Protokoll steht unter „Aufmaß“, wie viel noch übrig ist. Merk dir diesen Wert, den brauchst du gleich beim Ankratzen.',
+      voll: 'Drück „Messplatz“ und dann „Nächstes Maß“, bis alles gemessen ist. Die Länge ist ein Zwischenmaß: Im Protokoll steht unter „Aufmaß“, wie viel noch übrig ist. Merk dir diesen Wert, den brauchst du gleich beim Ankratzen.',
       normal: 'Miss alles. Wichtig ist das gemessene Aufmaß der Länge, das gibst du gleich beim Ankratzen ein.',
       marks: (c) => (c.ui.control?.bench ? ['soft:Nächstes Maß'] : ['soft:Messplatz']),
-      done: (c) => (bench(c) && session(c).inspection!.rows.every((r) => r.reading !== null)) || firstDone(c),
+      done: (c) => (benchSide(c) === 1 && session(c).inspection!.rows.every((r) => r.reading !== null)) || firstDone(c),
       requires: ['entnehmen1'],
+      fallback: lostPart,
     },
     {
-      id: 'halb', goal: 'Leg es weg als „1. Spannung fertig“', place: 'maschine', teaches: ['entscheiden', 'zwei-spannungen'],
-      voll: 'Das Teil ist noch nicht komplett, also „Teil verwenden, 1. Spannung fertig“. Es liegt dann für die zweite Seite bereit.',
-      marks: (c) => (c.ui.control?.bench ? ['soft:Teil verw. 1. Spannung fertig'] : ['soft:Messplatz']),
-      advice: (c) => (c.since('entschieden-fertig') > 0 ? 'Als „komplett fertig“ ist es weg, obwohl Butzen und Fase fehlen. Fahr noch ein Teil.' : c.since('entschieden-ausschuss') > 0 ? 'Als Ausschuss ist es weg. Fahr noch ein Teil.' : null),
+      id: 'korrektur-zeigt', goal: 'Was die Werkzeugkorrektur gemacht hat', place: 'maschine', mood: 'zeigt', teaches: ['verschleisskorrektur'],
+      voll: (c) => {
+        const wear = findTool(session(c).toolTable, FINISHER)?.wearX ?? 0;
+        const row = session(c).inspection?.rows.find((r) => r.dimension.kind === 'diameter');
+        if (wear >= -0.0005 || !row || row.reading === null) return 'Schau auf den Durchmesser im Protokoll. Er darf zwischen 19,8 und 20,2 mm liegen, kleine Abweichungen sind also in Ordnung.';
+        return `Siehst du den Durchmesser? Er ist ${formatDecimal(-wear, 2)} mm kleiner geworden, das kommt von der Korrektur ΔX, die du beim Schlichter eingetragen hast. Schlimm ist das hier nicht, die Toleranz reicht von 19,8 bis 20,2 mm.`;
+      },
+      marks: ['sel:.mc-protocol'],
+    },
+    {
+      id: 'halb', goal: 'Entscheide über das Teil', place: 'maschine', teaches: ['entscheiden', 'zwei-spannungen'],
+      voll: (c) => (isScrap(c, PART)
+        ? `Dieses Teil ist leider nichts geworden: ${badParts(c, PART).slice(0, 2).join(' und ')}. Das lässt sich nicht retten, also drück „Ausschuss“. Danach machen wir es noch einmal zusammen.`
+        : 'Das Teil ist noch nicht komplett, also „Teil verwenden, 1. Spannung fertig“. Es liegt dann für die zweite Seite bereit.'),
+      marks: (c) => benchMarks(c, PART, 'soft:Teil verw. 1. Spannung fertig'),
       done: firstDone,
       requires: ['entnehmen1'],
+      fallback: lostPart,
     },
     {
       id: 'neu2', goal: 'Leg ein zweites Programm für die Rückseite an', place: 'manager', teaches: ['neues-programm', 'zwei-spannungen'],
       voll: 'PM, „Neu“, Name DISTANZ_S2, wieder die Zeichnung „Distanzbolzen“. Jede Spannung bekommt ihr eigenes Programm.',
-      marks: (c) => newProgramMarks(c, 'Distanzbolzen'),
-      done: (c) => (ownProgram(c, PART, true) && (c.ui.control?.mode === 'plan' || c.ui.control?.mode === 'mask')) || finished(c),
+      advice: (c) => (c.ui.control?.mode === 'mask' ? 'Brich die Maske mit Esc ab und drück PM.' : null),
+      marks: (c) => (c.ui.control?.mode === 'mask' ? ['soft:Abbrechen'] : newProgramMarks(c, 'Distanzbolzen')),
+      done: (c) => (ownProgram(c, PART, true) && (c.ui.control?.mode === 'plan' || c.ui.control?.mode === 'mask')) || secondProgramId(c, PART) !== null || finished(c),
+      holds: (c) => ownProgram(c, PART, true) || secondProgramId(c, PART) !== null || finished(c),
       requires: ['halb'],
+      fallback: lostHalf,
     },
-    {
-      id: 'kopf2', goal: 'Programmkopf für Seite 2', place: 'programm', teaches: ['programmkopf', 'nullpunkt-manuell'],
-      voll: 'Doppelklick auf den Programmkopf. Nullpunkt G55, damit G54 erhalten bleibt; XA 20, denn so dick ist das Teil jetzt; ZA 0,5 ist das Aufmaß. ZB −25: So weit schaut das Teil heraus, der Rest steckt in den Backen.',
+    headerStep(SPACER_2, 'kopf2', {
+      goal: 'Programmkopf für Seite 2 ausfüllen',
+      voll: 'Doppelklick auf „Programmkopf“. Nullpunkt G55, damit G54 erhalten bleibt; XA 20, denn so dick ist das Teil jetzt; ZA 0,5 ist das Aufmaß. ZB −25: So weit schaut das Teil heraus, der Rest steckt in den Backen.',
       normal: 'Im Programmkopf: G55, XA 20, ZA 0,5 (Aufmaß) und ZB −25, damit noch genug Teil in den Backen steckt.',
-      values: () => SPACER_2.header.map((f) => [f.label, String(f.value).replace('.', ',')] as const),
-      advice: (c, exact) => {
-        const control = c.ui.control;
-        if (control?.mask?.context === 'kopf') return exact ? programHeaderAdvice(c) : null;
-        return c.since('kopf-ok') > 0 ? programAdvice(c, SPACER_2, exact) : null;
-      },
-      marks: (c) => programMarks(c, SPACER_2),
-      done: (c) => (onPart(c, PART) && c.ui.control?.mode !== 'mask' && headerDeviations(activeProgram(c), SPACER_2).length === 0) || finished(c),
+      teaches: ['programmkopf', 'nullpunkt-manuell'],
       requires: ['neu2'],
-    },
+      past: (c) => c.game.library.managerPrograms.some((f) => f.partId === PART && programDone(f.program, SPACER_2)) || finished(c),
+    }),
+    cycleStep(SPACER_2, 0, {
+      goal: 'Ein Zyklus: Rückseite planen, mit Fase',
+      voll: 'Hier reicht ein einziger Zyklus, der Durchmesser ist ja schon fertig. Drück „Drehen“ und „Abspannen“, nimm den SCHLICHTER_35, „▽▽▽ Schlichten“ und Richtung „plan“. X0 ist genau 20, und bei Kante 3 kommt die Fase von 1 mm dazu: Das ist die Außenkante, so plant und fast er in einem Zug.',
+      normal: 'Mit dem Schlichter die Rückseite auf Z0 planen; X0 ist genau Ø 20, und Kante 3 bekommt die Fase von 1 mm.',
+      tip: 'X0 20, Z0 0,5, Z1 0, X1 −0,8, Kante 3 Fase 1. Der Durchmesser wird nicht noch einmal geschlichtet.',
+      teaches: ['planen', 'fase'],
+      second: true,
+      requires: ['neu2'],
+      past: (c) => c.game.library.managerPrograms.some((f) => f.partId === PART && programDone(f.program, SPACER_2)) || finished(c),
+    }),
     {
-      id: 'zyklen2', goal: 'Zwei Zyklen: Rückseite planen und Fase drehen', place: 'programm', teaches: ['planen', 'fase'],
-      voll: 'Es reichen zwei Zyklen mit dem Schlichter. Erst „plan“ von Z0 0,5 auf Z1 0, damit sind Aufmaß und Butzen weg. Dann „längs“ mit X0 20 und X1 20 bis Z1 −2 und bei Kante 1 eine Fase von 1 mm.',
-      normal: 'Mit dem Schlichter: die Rückseite auf Z0 planen, dann längs auf Ø 20 mit einer Fase von 1 mm bei Kante 1.',
-      values: () => programValues(SPACER_2),
-      advice: (c, exact) => programAdvice(c, SPACER_2, exact),
-      marks: (c) => programMarks(c, SPACER_2),
-      done: (c) => (onPart(c, PART) && c.ui.control?.mode !== 'mask' && SPACER_2.steps.every((t) => stepDone(activeProgram(c), t))) || finished(c),
+      id: 'pruefen2', goal: 'Das Programm der Seite 2 muss stimmen', place: 'programm', teaches: ['pruefung'], quiet: true,
+      voll: 'Im Programm der Rückseite stimmt noch etwas nicht. Der Hinweis unten sagt dir, was.',
+      advice: (c, exact) => (ownProgram(c, PART, true) ? programAdvice(c, SPACER_2, exact) : 'Öffne mit PM das Programm der zweiten Seite.'),
+      marks: (c) => (ownProgram(c, PART, true) ? programMarks(c, SPACER_2) : ['mode:PM']),
+      done: (c) => c.game.library.managerPrograms.some((f) => f.partId === PART && programDone(f.program, SPACER_2)) || finished(c),
       requires: ['neu2'],
     },
     {
       id: 'sim2', goal: 'Simuliere Seite 2', place: 'programm', teaches: ['simulation'],
       voll: 'Auch das simulieren wir. Die Steuerung kennt dein halbes Teil nicht und rechnet mit einem glatten Zylinder, das ist in Ordnung.',
-      marks: ['soft:Simulation'],
-      done: (c) => c.since('sim-gut') > 0 || finished(c),
-      requires: ['zyklen2'],
+      marks: (c) => (c.ui.control?.mode === 'sim' ? [] : ['soft:Simulation']),
+      done: (c) => c.since('sim-gut') > 0 || secondBegun(c),
+      requires: ['pruefen2'],
     },
     {
       id: 'umspannen', goal: 'Leg das Halbteil umgedreht ein', place: 'jog', teaches: ['zwei-spannungen', 'spannen'],
@@ -187,71 +225,118 @@ export const LESSON_6: Lesson = {
       marks: (c) => {
         const s = session(c);
         if (c.ui.control?.dialog === 'rohteil') return ['text:Halbteil', 'text:Einlegen'];
+        if (s.spindle.on) return ['panel:Reset'];
         if (s.clamp?.kind === 'halbfertig') return ['panel:Tür'];
         return s.door === 'zu' ? ['panel:Tür'] : ['area:futter'];
       },
-      done: (c) => (session(c).clamp?.kind === 'halbfertig' && doorShut(c)) || secondRunning(c),
-      holds: (c) => session(c).clamp?.kind === 'halbfertig' || secondRunning(c),
-      requires: ['zyklen2'],
+      done: (c) => (session(c).clamp?.kind === 'halbfertig' && doorShut(c)) || secondBegun(c),
+      holds: (c) => session(c).clamp?.kind === 'halbfertig' || secondBegun(c),
+      requires: ['pruefen2'],
+      fallback: lostHalf,
     },
     {
-      id: 'kratzen-vorbereiten', goal: 'Spindel an und vor die Planfläche fahren', place: 'jog', teaches: ['tsm', 'nullpunkt-manuell'],
-      voll: '„Auto“ geht hier nicht, also kratzen wir an. Unter „T, S, M“ den SCHLICHTER_35 mit S 1500 und M3 starten und vor die Stirnfläche fahren. Das Werkzeug muss vermessen sein, sonst stimmt der Nullpunkt nicht.',
-      normal: 'Schlichter mit etwa 1500 1/min starten und vor die Stirnfläche fahren.',
-      advice: (c) => (session(c).spindle.on ? (faceMove(c)?.text ?? null) : null),
-      values: () => [['T Werkzeug', 'SCHLICHTER_35'], ['S Drehzahl', '1500'], ['M Drehrichtung', 'M3 rechts']],
-      marks: (c) => {
-        if (session(c).spindle.on) return [faceMove(c)?.key ?? 'panel:−X'];
-        if (c.ui.control?.panel !== 'tsm') return ['soft:T, S, M'];
-        return c.ui.control.tsm.rpm.trim() === '' ? ['sel:.mc-form input'] : ['soft:Übernehmen'];
-      },
-      done: (c) => {
-        const g = session(c).realGap();
-        return (session(c).spindle.on && g !== null && g.X < -3.9 && g.Z < 19 && g.Z > 0) || session(c).contact !== null || (session(c).zeroState === 'ok' && onPart(c, PART)) || secondRunning(c);
-      },
+      id: 'tsm2', goal: 'Schlichter mit 1500 1/min einschalten (M3)', place: 'jog', teaches: ['tsm', 'nullpunkt-manuell'],
+      voll: '„Auto“ geht hier nicht, denn die Maschine weiß nicht, wie viel Aufmaß das Teil hat. Also kratzen wir an. Öffne „T, S, M“, tipp auf T und wähl den SCHLICHTER_35, dann S 1500, M3 und „Übernehmen“.',
+      normal: 'Zum Ankratzen den Schlichter mit etwa 1500 1/min einschalten.',
+      values: () => [['T Werkzeug', FINISHER], ['S Drehzahl', '1500'], ['M Drehrichtung', 'M3 rechts']],
+      advice: (c) => tsmAdvice(c, FINISHER, 800, 2500),
+      marks: (c) => tsmMarks(c, FINISHER, 800, 2500),
+      done: (c) => tsmDone(c, FINISHER, 800, 2500) || zeroSet(c) || secondBegun(c),
       requires: ['umspannen'],
+      fallback: lostHalf,
     },
     {
-      id: 'nullpunkt2', goal: 'Kratz an und setz den Nullpunkt mit dem Aufmaß', place: 'jog', teaches: ['nullpunkt-manuell', 'ankratzen'],
-      voll: 'Handrad Z, Schritt 0,01 oder 0,1, bis ein feiner Span fliegt. Dann „Werkstück vermessen“, bei „Z hier =“ dein gemessenes Aufmaß eintragen und „Nullpunkt setzen“. So weiß die Maschine, wie viel noch runter muss.',
-      normal: 'Mit dem Handrad ankratzen, unter „Werkstück vermessen“ das gemessene Aufmaß eintragen und den Nullpunkt setzen.',
+      id: 'anfahren2', goal: 'Fahr die Schneide vor die Planfläche', place: 'jog', teaches: ['achsen', 'nullpunkt-manuell'],
+      voll: 'Fahr mit −Z bis gut einen Zentimeter vor das Teil und dann mit −X auf die Höhe der Fläche, der Pfeil zeigt die Richtung. Nicht bis zur Mitte: Dort sitzt der Butzen.',
+      advice: (c) => faceMove(c)?.text ?? null,
+      marks: (c) => [faceMove(c)?.key ?? 'panel:−X'],
+      done: (c) => beforeFace(c) || session(c).contact !== null || zeroSet(c) || secondBegun(c),
+      requires: ['umspannen'],
+      fallback: lostHalf,
+    },
+    {
+      id: 'ankratzen2', goal: 'Kratz mit dem Handrad die Planfläche an', place: 'jog', teaches: ['ankratzen', 'handrad', 'nullpunkt-manuell'],
+      voll: 'Handrad auf Z, Schritt 0,1 und für die letzten Zehntel 0,01. Dreh langsam nach unten, bis ein feiner Span fliegt. Dann Z nicht mehr bewegen!',
+      advice: (c) => {
+        const g = session(c).realGap();
+        if (!session(c).spindle.on) return 'Die Spindel steht. Schalt sie unter „T, S, M“ wieder ein, sonst bricht die Platte.';
+        if (session(c).toolId !== FINISHER) return `In Arbeitsstellung steht ${session(c).toolId ?? 'kein Werkzeug'}. Wähl unter „T, S, M“ den ${FINISHER}.`;
+        if (!beforeFace(c) && g && g.Z > 0.3) return faceMove(c)?.text ?? null;
+        return g && g.Z > 0.02 ? `Noch ${formatDecimal(g.Z, 2)} mm bis zur Fläche.` : null;
+      },
+      marks: (c) => {
+        if (!tsmDone(c, FINISHER, 800, 2500)) return tsmMarks(c, FINISHER, 800, 2500);
+        const g = session(c).realGap();
+        if (!beforeFace(c) && g && g.Z > 0.3 && faceMove(c)) return [faceMove(c)!.key];
+        return c.ui.control?.wheelAxis !== 'Z' ? ['panel:Z'] : ['sel:.mc-wheel'];
+      },
+      arrow: (c) => (c.ui.control?.wheelAxis === 'Z' ? wheelArrow('Z', -1, 'Handrad −Z') : null),
+      done: (c) => session(c).contact !== null || zeroSet(c) || secondBegun(c),
+      requires: ['umspannen'],
+      fallback: lostHalf,
+    },
+    {
+      id: 'nullpunkt2', goal: 'Setz den Nullpunkt mit dem gemessenen Aufmaß', place: 'jog', teaches: ['nullpunkt-manuell'],
+      voll: (c) => {
+        const known = session(c).clamp?.knownAllowance;
+        return `Angekratzt, aber das allein reicht nicht: Jetzt musst du den Nullpunkt setzen. Drück „Werkstück vermessen“, trag bei „Z hier =“ dein gemessenes Aufmaß${known !== null && known !== undefined ? ` ${formatDecimal(known, 2)}` : ''} ein und drück rechts „Nullpunkt setzen“. So weiß die Maschine, wie viel noch runter muss.`;
+      },
+      normal: 'Unter „Werkstück vermessen“ das gemessene Aufmaß eintragen und den Nullpunkt setzen.',
+      values: (c) => {
+        const known = session(c).clamp?.knownAllowance;
+        return known === null || known === undefined ? [] : [['Z hier', formatDecimal(Math.round((known - session(c).scratchDepth) * 100) / 100, 2)]];
+      },
       advice: (c) => {
         const s = session(c);
-        const known = s.clamp?.knownAllowance;
-        if (s.scratchDepth > 0.15) return 'Du hast schon etwas weggenommen. Zieh diesen Wert vom Aufmaß ab.';
-        return known !== null && known !== undefined ? `Gemessenes Aufmaß: ${String(known).replace('.', ',')} mm.` : null;
+        if (!s.contact) return 'Die Schneide berührt die Fläche nicht mehr. Dreh sie mit dem Handrad in Z noch einmal heran, bis Späne fliegen.';
+        if (s.scratchDepth > 0.05) return `Beim Ankratzen sind schon ${formatDecimal(s.scratchDepth, 2)} mm weggegangen. Zieh sie vom Aufmaß ab, der Wert oben stimmt schon.`;
+        return null;
       },
       marks: (c) => {
         if (!session(c).contact) return c.ui.control?.wheelAxis !== 'Z' ? ['panel:Z'] : ['sel:.mc-wheel'];
         return c.ui.control?.panel === 'werkstueck' ? ['sel:.mc-form input', 'soft:Nullpunkt setzen'] : ['soft:Werkstück vermessen'];
       },
-      done: (c) => (session(c).zeroState === 'ok' && onPart(c, PART) && session(c).job?.program.header.workOffset === 'G55') || secondRunning(c),
+      done: (c) => zeroSet(c) || secondBegun(c),
       requires: ['umspannen'],
+      fallback: lostHalf,
     },
     {
-      id: 'fahren2', goal: 'Fahr Seite 2 ein', place: 'auto', teaches: ['nc-start'],
-      voll: 'Reset schaltet die Spindel aus. Dann AUTO, Einzelsatz, Regler runter und NC-Start bis zum Ende.',
-      marks: (c) => (inAuto(c) ? ['panel:NC-Start'] : ['panel:Reset', 'mode:AUTO']),
-      done: (c) => (session(c).clamp?.kind === 'halbfertig' && session(c).clamp!.finished) || (bench(c) && session(c).inspection!.side === 2) || finished(c),
+      id: 'freifahren2', goal: 'Fahr mit +Z und +X vom Teil weg', place: 'jog', teaches: ['achsen'],
+      voll: 'Der Nullpunkt sitzt. Fahr erst mit +Z ein Stück weg, dann mit +X nach oben, wie du es gelernt hast.',
+      marks: (c) => ((session(c).realGap()?.Z ?? 99) < 3 ? ['panel:+Z'] : ['panel:+X']),
+      done: (c) => ((session(c).realGap()?.Z ?? 99) >= 3 && (session(c).realGap()?.X ?? 99) >= 2) || session(c).mode === 'AUTO' || secondBegun(c),
       requires: ['umspannen', 'nullpunkt2'],
+      fallback: lostHalf,
+    },
+    ...runInSteps({
+      key: '2', requires: ['umspannen', 'nullpunkt2'], past: secondRan, fallback: lostHalf,
+      intro: 'Reset schaltet die Spindel aus, dann drück AUTO. Auch die zweite Seite fahren wir vorsichtig ein, denn den Nullpunkt hast du von Hand gesetzt.',
+    }),
+    {
+      id: 'entnehmen2', goal: 'Nimm das fertige Teil heraus', place: 'maschine', teaches: ['entnehmen'],
+      voll: 'Tür auf, das Teil anklicken, festhalten und loslassen. Es liegt dann auf dem Messplatz.',
+      marks: (c) => (session(c).door === 'zu' ? ['panel:Tür'] : ['area:teil']),
+      done: (c) => benchSide(c) === 2 || finished(c),
+      requires: ['durchlauf2'],
+      fallback: lostHalf,
     },
     {
-      id: 'fertig2', goal: 'Herausnehmen, messen, „komplett fertig“', place: 'maschine', teaches: ['entnehmen', 'messplatz', 'entscheiden'],
-      voll: 'Tür auf, Teil herausnehmen, am Messplatz alles messen. Jetzt gilt die ganze Zeichnung: Länge 40 mm und beide Fasen. Wenn alles passt: „komplett fertig“.',
-      marks: (c) => {
-        if (c.ui.control?.bench) return session(c).inspection?.rows.every((r) => r.reading !== null) ? ['soft:Teil verw. komplett fertig'] : ['soft:Nächstes Maß'];
-        if (bench(c)) return ['soft:Messplatz'];
-        return session(c).door === 'zu' ? ['panel:Tür'] : ['area:teil'];
-      },
+      id: 'messen2', goal: 'Miss alle Merkmale', place: 'maschine', teaches: ['messplatz'],
+      voll: 'Drück „Messplatz“ und dann „Nächstes Maß“, bis alles gemessen ist. Jetzt gilt die ganze Zeichnung: Länge 40 mm und beide Fasen.',
+      marks: (c) => (c.ui.control?.bench ? ['soft:Nächstes Maß'] : ['soft:Messplatz']),
+      done: (c) => (benchSide(c) === 2 && session(c).inspection!.rows.every((r) => r.reading !== null)) || finished(c),
+      requires: ['entnehmen2'],
+      fallback: lostHalf,
+    },
+    {
+      id: 'fertig2', goal: 'Entscheide über das Teil', place: 'maschine', teaches: ['entscheiden'],
+      voll: (c) => (isScrap(c, PART)
+        ? `Das Teil passt nicht zur Zeichnung: ${badParts(c, PART).slice(0, 2).join(' und ')}. So darf es nicht zum Kunden, also drück „Ausschuss“. Danach fangen wir bei Seite 1 noch einmal an, ich bleib dabei.`
+        : 'Alle Maße passen, Butzen und Fase sind erledigt. Nimm „Teil verwenden, komplett fertig“.'),
+      marks: (c) => benchMarks(c, PART, 'soft:Teil verw. komplett fertig'),
       done: finished,
-      requires: ['umspannen'],
+      requires: ['entnehmen2'],
+      fallback: lostHalf,
     },
   ],
 };
-
-function programHeaderAdvice(c: StepContext): string | null {
-  const mask = c.ui.control?.mask;
-  if (!mask) return null;
-  const wrong = SPACER_2.header.find((f) => (typeof f.value === 'string' ? mask.draft[f.key] !== f.value : Number(String(mask.draft[f.key] ?? '').replace(',', '.').replace('−', '-')) !== f.value && f.key !== 'ZB'));
-  return wrong ? `Nächstes Feld: ${wrong.label} auf ${String(wrong.value).replace('.', ',')}, denn ${wrong.why}.` : null;
-}

@@ -1,9 +1,11 @@
-import { PROBE } from '../../cnc/machineSession';
+import { partProblems } from '../../cnc/inspection';
 import { findTool } from '../../cnc/toolTable';
 import type { Order } from '../../core/orders';
-import { checkValues, describeDeviation, fieldMark, findStep, headerDeviations, maskFields, programDone, stepDone, taskValue, type Deviation, type ProgramTask, type StepTask } from '../../core/programTasks';
-import type { LessonStep, StepContext } from '../../core/tutorial';
+import { formatDecimal } from '../../core/decimal';
+import { checkValues, describeDeviation, extraSteps, fieldMark, findStep, headerDeviations, maskFields, orderProblem, programDone, stepDone, taskValue, type Deviation, type ProgramTask, type StepTask } from '../../core/programTasks';
+import { LEAVE, type LessonStep, type MoveArrow, type StepContext } from '../../core/tutorial';
 import type { MechanicId } from '../mechanics';
+import { findPart } from '../parts';
 
 /** Bausteine für die Lektionen: häufige Prüfungen und fertige Schritte fürs Programmieren. */
 
@@ -36,6 +38,9 @@ export function firstProgramId(c: StepContext, partId: string): string | null {
   return file?.id ?? null;
 }
 
+/** Zurück in die Werkstatt */
+export { LEAVE };
+
 export const activeProgram = (c: StepContext) => c.game.library.program;
 
 /** Auftrag, an dem gerade geübt wird */
@@ -59,34 +64,233 @@ export function secondProgramId(c: StepContext, partId: string): string | null {
 
 const mm = (v: number) => `${Math.max(1, Math.round(v))} mm`;
 
+/** In diesem Durchmesserbereich wird angekratzt: außen genug, damit man es gut sieht, aber noch auf der Fläche */
+export function scratchRange(c: StepContext): [number, number] {
+  const d = 2 * (c.game.session.clamp?.stock.maxRadius() ?? 12.5);
+  return [Math.round(Math.min(15, d * 0.6)), Math.round(Math.min(30, d - 3))];
+}
+
+/** Durchmesser, auf dem die Schneide gerade steht */
+export function tipDiameter(c: StepContext): number | null {
+  const g = c.game.session.realGap();
+  const r = c.game.session.clamp?.stock.maxRadius();
+  return g && r !== undefined ? 2 * (r + g.X) : null;
+}
+
+/** Steht die Schneide dicht vor der Planfläche, auf der richtigen Höhe? */
+export function beforeFace(c: StepContext): boolean {
+  const g = c.game.session.realGap();
+  const d = tipDiameter(c);
+  const [lo, hi] = scratchRange(c);
+  return g !== null && d !== null && g.Z <= 18 && g.Z > 0.2 && d >= lo && d <= hi;
+}
+
 /** Nächste Bewegung, um die Schneide vor die Planfläche zu bringen (null = steht richtig) */
 export function faceMove(c: StepContext): { text: string; key: string } | null {
   const g = c.game.session.realGap();
-  if (!g) return null;
+  const d = tipDiameter(c);
+  if (!g || d === null) return null;
+  const [lo, hi] = scratchRange(c);
   if (g.Z < 0.3 && g.X < 2) return { text: 'Du bist schon neben dem Teil. Fahr mit +Z wieder davor.', key: 'panel:+Z' };
   if (g.Z > 18) return { text: `Noch ${mm(g.Z)} bis zur Planfläche: weiter mit −Z.`, key: 'panel:−Z' };
   if (g.Z < 0.3) return { text: 'Fahr mit +Z ein Stück vor das Teil.', key: 'panel:+Z' };
-  return g.X > -4 ? { text: 'Jetzt mit −X nach unten, bis die Schneide vor der Stirnfläche steht.', key: 'panel:−X' } : null;
+  if (d > hi) return { text: `Jetzt mit −X nach unten, bis X zwischen ${lo} und ${hi} steht (gerade ${Math.round(d)}).`, key: 'panel:−X' };
+  return d < lo ? { text: `Etwas zu tief: mit +X zurück, bis X zwischen ${lo} und ${hi} steht (gerade ${Math.round(d)}).`, key: 'panel:+X' } : null;
 }
 
-/** Nächste Bewegung beim Antasten am Messtaster */
+/** Nächster Handgriff am Messtaster: hinfahren, Achse wählen, NC-Start */
 export function probeMove(c: StepContext): { text: string; key: string } | null {
   const s = c.game.session;
-  const nose = s.noseCenter();
-  if (!nose || !s.probeOut) return null;
-  const rho = s.tool?.noseRadius ?? 0;
-  const tip = { z: nose.z - rho, r: nose.r - rho };
-  const middle = (PROBE.zMin + PROBE.zMax) / 2;
-  if (!s.probeTouched.X) {
-    if (tip.r < PROBE.rMax + 1 && Math.abs(tip.z - middle) > 3) return { text: 'Erst mit +X höher fahren, sonst stößt du seitlich an den Taster.', key: 'panel:+X' };
-    if (tip.z - middle > 3) return { text: `Noch ${mm(tip.z - middle)} mit −Z, dann stehst du über dem Taster.`, key: 'panel:−Z' };
-    if (tip.z - middle < -3) return { text: `Etwas zu weit links: ${mm(middle - tip.z)} mit +Z zurück.`, key: 'panel:+Z' };
-    return { text: `Genau drüber! Jetzt langsam mit −X nach unten, noch ${mm(tip.r - PROBE.rMax)}.`, key: 'panel:−X' };
-  }
-  if (s.probeTouched.Z) return null;
-  if (tip.z >= PROBE.zMax - 0.2 && tip.r <= PROBE.rMax - 1.5) return { text: `Und jetzt langsam mit −Z an die Seite, noch ${mm(tip.z - PROBE.zMax)}.`, key: 'panel:−Z' };
-  if (tip.z < PROBE.zMax + 4) return tip.r < PROBE.rMax + 1 ? { text: 'X sitzt. Heb mit +X ein Stück ab.', key: 'panel:+X' } : { text: 'Jetzt mit +Z rechts neben den Taster.', key: 'panel:+Z' };
-  return { text: `Mit −X auf die Höhe des Tasters, noch ${mm(tip.r - PROBE.rMax + 3)}.`, key: 'panel:−X' };
+  if (!s.probeOut || !s.tool || (s.probeTouched.X && s.probeTouched.Z)) return null;
+  if (s.probeRun) return { text: 'Die Maschine tastet an. Warte, bis sie wieder steht.', key: 'sel:.mc-tech' };
+  if (s.override === 0) return { text: 'Der Vorschubregler steht auf 0 %, so bewegt sich nichts.', key: 'sel:.mc-knob' };
+  // eine schon gemessene Achse noch einmal zu wählen hilft nicht weiter
+  const axis = !s.probeTouched.X ? 'X' : 'Z';
+  const check = s.probeCheck(axis);
+  if (!check) return null;
+  if (!check.ready) return { text: check.text, key: `panel:${check.key ?? '+X'}` };
+  if (s.probeAxis !== axis) return { text: `${check.text} Wähl jetzt rechts „Achse ${axis}“.`, key: `soft:Achse ${axis}` };
+  return { text: `Achse ${axis} ist gewählt. Drück NC-Start, dann fährt die Schneide selbst gegen den Knopf.`, key: 'panel:NC-Start' };
+}
+
+// ------------------------------------------------------------------ Von Hand: T, S, M und Ankratzen
+
+/** T, S, M von Hand einstellen: erst das Werkzeug, dann Drehzahl und Richtung */
+export function tsmMarks(c: StepContext, tool: string, min: number, max: number): readonly string[] {
+  const control = c.ui.control;
+  if (control?.toolPicker) return [`text:${tool}`, 'soft:Übernehmen'];
+  if (c.game.session.door === 'offen') return ['panel:Tür'];
+  if (control?.panel !== 'tsm') return ['soft:T, S, M'];
+  if (control.tsm.tool !== tool) return ['sel:.mc-form .dt-tool-button'];
+  const rpm = Number(control.tsm.rpm.trim());
+  if (!(rpm >= min && rpm <= max)) return ['sel:.mc-form input'];
+  return control.tsm.dir === 'M4' ? ['sel:.mc-form .dt-edge-toggle'] : ['soft:Übernehmen'];
+}
+
+export function tsmAdvice(c: StepContext, tool: string, min: number, max: number): string | null {
+  const s = c.game.session;
+  if (s.spindle.on && s.spindle.dir === 'M4') return 'M4 ist die falsche Drehrichtung. Schalt mit Reset aus und nimm M3.';
+  if (s.spindle.on && s.toolId !== tool) return `In Arbeitsstellung steht ${s.toolId ?? 'kein Werkzeug'}. Öffne „T, S, M“ und wähl ${tool}.`;
+  if (s.spindle.on && (s.spindle.rpm < min || s.spindle.rpm > max)) return `Die Drehzahl passt nicht, nimm einen Wert zwischen ${min} und ${max}.`;
+  const control = c.ui.control;
+  if (control?.panel === 'tsm' && control.tsm.tool !== tool) return `Tipp auf T und wähl ${tool}.`;
+  return null;
+}
+
+export function tsmDone(c: StepContext, tool: string, min: number, max: number): boolean {
+  const { spindle, toolId } = c.game.session;
+  return spindle.on && spindle.dir === 'M3' && toolId === tool && spindle.rpm >= min && spindle.rpm <= max;
+}
+
+/** Pfeil fürs Handrad */
+export const wheelArrow = (axis: 'X' | 'Z', dir: 1 | -1, text: string): MoveArrow => ({ axis, dir, text });
+
+// ------------------------------------------------------------------ Einfahren
+
+export const badParts = (c: StepContext, partId: string) => {
+  const s = c.game.session;
+  const inspection = s.inspection?.partId === partId ? s.inspection : null;
+  const part = findPart(partId);
+  return inspection && part ? partProblems(inspection, part) : [];
+};
+
+/** Das Teil auf dem Messplatz ist nicht zu retten */
+export const isScrap = (c: StepContext, partId: string) => badParts(c, partId).length > 0;
+
+/** Was am zuletzt weggelegten Teil dieser Zeichnung falsch war */
+export function lastProblems(c: StepContext, partId: string): string {
+  const last = [...c.game.session.parts].reverse().find((p) => p.partId === partId);
+  const part = findPart(partId);
+  const list = last && part ? partProblems(last, part).slice(0, 2) : [];
+  if (!last) return 'das Teil ist kaputtgegangen';
+  return list.length > 0 ? list.join(' und ') : 'es passte nicht zur Zeichnung';
+}
+
+/** Markierungen am Messplatz: messen, dann die passende Entscheidung */
+export function benchMarks(c: StepContext, partId: string, good: 'soft:Teil verw. 1. Spannung fertig' | 'soft:Teil verw. komplett fertig'): readonly string[] {
+  if (!c.ui.control?.bench) return ['soft:Messplatz'];
+  if (!c.game.session.inspection?.rows.every((r) => r.reading !== null)) return ['soft:Nächstes Maß'];
+  return [isScrap(c, partId) ? 'soft:Ausschuss' : good];
+}
+
+export interface RunIn {
+  /** Anhängsel an die Kennungen, z. B. „1“ für die erste Seite */
+  key: string;
+  /** Schritte, deren Ergebnis noch gelten muss */
+  requires: readonly string[];
+  /** Das Teil ist schon durchgelaufen oder weiter */
+  past: (c: StepContext) => boolean;
+  /** Was der Auftakt erklärt */
+  intro: string;
+  fallback?: LessonStep['fallback'];
+}
+
+/** Einfahren Schritt für Schritt: AUTO, Einzelsatz, Regler, NC-Start, Lineal, bis zum Ende */
+export function runInSteps(o: RunIn): LessonStep[] {
+  const s = (c: StepContext) => c.game.session;
+  const run = (c: StepContext) => s(c).run;
+  const begun = (c: StepContext) => o.past(c) || (run(c) !== null && run(c)!.state !== 'bereit');
+  const more = o.fallback ? { fallback: o.fallback } : {};
+  return [
+    {
+      id: `auto${o.key}`, goal: 'Drück AUTO', place: 'maschine', teaches: ['bedientasten'],
+      voll: o.intro,
+      marks: (c) => (s(c).door === 'offen' ? ['panel:Tür'] : s(c).spindle.on ? ['panel:Reset'] : ['mode:AUTO']),
+      advice: (c) => (s(c).door === 'offen' ? 'Mach zuerst die Tür zu.' : s(c).spindle.on ? 'Schalt die Spindel mit Reset aus.' : null),
+      done: (c) => inAuto(c) || o.past(c),
+      requires: o.requires, quiet: true, ...more,
+    },
+    {
+      id: `einzelsatz${o.key}`, goal: 'Schalt den Einzelsatz ein', place: 'auto', teaches: ['einzelsatz'],
+      voll: 'Ein neues Programm wird immer im Einzelsatz eingefahren. Drück 1S und nimm Halt 2, dann hält die Maschine nach jedem Zyklus.',
+      marks: ['mode:1S'],
+      done: (c) => s(c).single !== 'aus' || begun(c),
+      requires: o.requires, quiet: true, ...more,
+    },
+    {
+      id: `regler${o.key}`, goal: 'Vorschubregler auf 30 % oder weniger', place: 'auto', teaches: ['vorschubregler'],
+      voll: 'Den Vorschub wieder auf 30 % herunterdrehen. So hast du mehr Zeit zum Reagieren, falls Nullpunkt oder Werkzeuglänge nicht stimmen.',
+      marks: ['sel:.mc-knob'],
+      done: (c) => (s(c).override <= 0.3 && s(c).override > 0) || begun(c),
+      requires: o.requires, quiet: true, ...more,
+    },
+    {
+      id: `start${o.key}`, goal: 'Drück NC-Start', place: 'auto', teaches: ['nc-start', 'pruefpunkt'],
+      voll: 'NC-Start! Vor dem ersten Schnitt hält die Maschine am Prüfpunkt an.',
+      marks: ['panel:NC-Start'],
+      done: (c) => run(c)?.state === 'halt' || run(c)?.state === 'stopp' || o.past(c),
+      holds: begun,
+      requires: o.requires, ...more,
+    },
+    {
+      id: `lineal${o.key}`, goal: 'NC-Stopp, Tür auf und mit dem Lineal messen', place: 'auto', teaches: ['lineal', 'nc-stopp', 'pruefpunkt'],
+      voll: 'Drück NC-Stopp, öffne die Tür und nimm das Lineal. Halt es oben auf das Teil für X und rechts an die Planfläche für Z. Soll und Ist müssen ungefähr gleich sein.',
+      marks: (c) => (run(c)?.state === 'halt' ? ['panel:NC-Stopp'] : s(c).door === 'zu' ? ['panel:Tür'] : c.ui.control?.ruler ? ['area:fenster'] : ['soft:Lineal']),
+      advice: (c) => {
+        const { X, Z } = s(c).ruler;
+        const soll = s(c).controlGap();
+        if (soll && ((X !== null && Math.abs(X - soll.X) > 0.75) || (Z !== null && Math.abs(Z - soll.Z) > 0.75))) return 'Soll und Ist passen nicht zusammen. Brich mit Reset ab und prüf Werkzeuglänge und Nullpunkt.';
+        if (c.ui.control?.ruler && c.since('lineal-X') > 0 && c.since('lineal-Z') === 0) return 'X hast du. Jetzt das Lineal rechts an die Planfläche halten.';
+        if (c.ui.control?.ruler && c.since('lineal-Z') > 0 && c.since('lineal-X') === 0) return 'Z hast du. Jetzt das Lineal oben auf das Teil halten.';
+        return null;
+      },
+      done: (c) => (c.since('lineal-X') > 0 && c.since('lineal-Z') > 0) || o.past(c),
+      requires: [`start${o.key}`], ...more,
+    },
+    {
+      id: `durchlauf${o.key}`, goal: 'Lineal weg, Tür zu und bis zum Ende fahren', place: 'auto', teaches: ['nc-start', 'einzelsatz', 'zeitraffer'],
+      voll: 'Leg das Lineal weg, mach die Tür zu und drück NC-Start. An jedem Halt schaust du hin und drückst wieder NC-Start. Läuft es gut, darfst du den Regler hochdrehen.',
+      marks: (c) => (c.ui.control?.ruler ? ['soft:Lineal'] : s(c).door === 'offen' ? ['panel:Tür'] : run(c)?.state === 'laeuft' ? ['soft:Zeitraffer', 'sel:.mc-knob'] : ['panel:NC-Start']),
+      advice: (c) => (s(c).override === 0 ? 'Der Vorschubregler steht auf 0 %, so bewegt sich nichts.' : null),
+      done: o.past,
+      requires: [`start${o.key}`], ...more,
+    },
+  ];
+}
+
+/** Spannen und Nullpunkt von der Stange */
+export function barSetupSteps(o: { key: string; partId: string; length: string; past: (c: StepContext) => boolean; requires?: readonly string[]; intro: string; fallback?: LessonStep['fallback'] }): LessonStep[] {
+  const s = (c: StepContext) => c.game.session;
+  const more = o.fallback ? { fallback: o.fallback } : {};
+  const fits = (c: StepContext) => onPart(c, o.partId) && s(c).job?.part?.id === o.partId && clamped(c) && Math.abs(s(c).clamp!.protrusion - s(c).requiredProtrusion) <= 0.6;
+  return [
+    {
+      id: `spannen${o.key}`, goal: `Spann die Stange auf ${o.length} mm und mach die Tür zu`, place: 'jog', teaches: ['spannen'],
+      voll: o.intro,
+      normal: `Tür auf, Futter anklicken, Stange auf ${o.length} mm spannen, Tür zu.`,
+      values: () => [['Ausspannlänge', `${o.length} mm`]],
+      marks: (c) => {
+        if (c.ui.control?.dialog === 'rohteil') return Math.abs(c.ui.control.clampLength - s(c).requiredProtrusion) > 0.3 ? ['sel:.mc-slider'] : ['text:Spannen (Enter)'];
+        if (s(c).spindle.on) return ['panel:Reset'];
+        if (fits(c)) return ['panel:Tür'];
+        return s(c).door === 'zu' ? ['panel:Tür'] : s(c).fallen || s(c).partInChuck ? ['area:teil'] : ['area:futter'];
+      },
+      advice: (c) => {
+        if (s(c).fallen || s(c).partInChuck) return 'In der Maschine liegt noch ein Teil. Öffne die Tür und nimm es zuerst heraus.';
+        const clamp = s(c).clamp;
+        if (clamp && !clamp.remainder && clamp.kind === 'stange' && !clamp.touched && Math.abs(clamp.protrusion - s(c).requiredProtrusion) > 0.6) return `Gespannt sind ${Math.round(clamp.protrusion)} mm, das Programm will ${formatDecimal(s(c).requiredProtrusion, 1)} mm. Spann noch einmal.`;
+        return null;
+      },
+      done: (c) => (fits(c) && doorShut(c)) || o.past(c),
+      holds: (c) => clamped(c) || o.past(c),
+      ...(o.requires ? { requires: o.requires } : {}), ...more,
+    },
+    {
+      id: `werkzeuge${o.key}`, goal: 'Alle drei Werkzeuge sind vermessen', place: 'jog', teaches: ['werkzeug-vermessen'],
+      voll: `Es fehlt noch ein vermessenes Werkzeug. Hol es mit „Rev. ▸“ in Arbeitsstellung und drück „Werkzeug vermessen“: ${TOOLS.join(', ')}.`,
+      marks: (c) => (s(c).probeOut ? [probeMove(c)?.key ?? 'soft:Fertig'] : measured(c, s(c).toolId ?? '') ? ['panel:Rev. ▸'] : ['soft:Werkzeug vermessen']),
+      advice: (c) => (s(c).probeOut ? (probeMove(c)?.text ?? null) : `${TOOLS.find((id) => !measured(c, id)) ?? ''} ist noch nicht vermessen.`),
+      done: (c) => allMeasured(c) || o.past(c),
+      quiet: true, ...more,
+    },
+    {
+      id: `nullpunkt${o.key}`, goal: 'Setz den Nullpunkt mit „Auto“', place: 'jog', teaches: ['nullpunkt-auto'],
+      voll: 'Jedes Programm bekommt seinen Nullpunkt. Drück „Werkstück vermessen“ und dann rechts „Auto“.',
+      marks: (c) => (c.ui.control?.panel === 'werkstueck' ? ['soft:Auto'] : ['soft:Werkstück vermessen']),
+      done: (c) => (s(c).zeroState === 'ok' && onPart(c, o.partId)) || o.past(c),
+      requires: [`spannen${o.key}`], quiet: true, ...more,
+    },
+  ];
 }
 
 // ------------------------------------------------------------------ Programmkopf und Zyklen
@@ -101,10 +305,14 @@ function cycleMarks(c: StepContext, task: StepTask): readonly string[] {
     if (wrong === null) return ['soft:Abbrechen'];
     return wrong.length > 0 ? [fieldMark(wrong[0]!)] : ['soft:Übernehmen'];
   }
-  if (control.mode !== 'plan') return [];
+  // aus der Simulation heraus geht es über „Zurück“ bzw. „Zum Programm“
+  if (control.mode === 'sim') return ['soft:Zurück', 'soft:Zum Programm'];
+  if (control.mode !== 'plan') return ['mode:PRG'];
+  if (control.marking) return ['soft:Markieren'];
   const found = findStep(activeProgram(c), task);
   if (found) return [`row:N${found.index + 1}`, 'soft:Ändern'];
-  return control.menu === 'main' ? ['soft:Drehen'] : [task.kind === 'abstechen' ? 'soft:Stechen' : 'soft:Abspannen'];
+  const stechen = task.kind === 'abstechen';
+  return control.menu === 'main' ? ['soft:Drehen'] : [stechen ? 'soft:Stechen' : 'soft:Abspannen'];
 }
 
 /** Abweichungen in der offenen Maske; null = falsche Maske offen */
@@ -121,9 +329,11 @@ export function cycleAdvice(c: StepContext, task: StepTask, exact: boolean): str
     if (!exact) return null;
     const wrong = maskDeviations(c, task);
     if (wrong === null) return 'Das ist eine andere Maske. Brich sie mit Esc ab.';
-    if (wrong.length === 0) return 'Alles eingetragen: Drück „Übernehmen“.';
+    const error = control.mask?.errors?.[0];
+    if (wrong.length === 0) return error ? `Die Steuerung meldet: ${error}` : 'Alles eingetragen: Drück „Übernehmen“.';
     return `Nächstes Feld: ${describeDeviation(wrong[0]!, true)}`;
   }
+  if (control?.mode === 'plan' && control.marking) return 'Du markierst gerade. Drück „Markieren“ noch einmal, dann geht es weiter.';
   const found = findStep(activeProgram(c), task);
   if (!found || found.deviations.length === 0) return null;
   return `In N${found.index + 1}: ${describeDeviation(found.deviations[0]!, exact)}`;
@@ -134,14 +344,14 @@ const shortLabel = (label: string) => (label.startsWith('D (') ? 'D Zustellung' 
 
 /** Werte zum Eintragen; was der Zyklus vorgibt, steht mit dabei */
 export function cycleValues(task: StepTask): readonly (readonly [string, string])[] {
-  return maskFields(task).filter((f) => f.key !== 'speedMode' && f.key !== 'edge0Mode').map((f) => [shortLabel(f.label), taskValue(f)] as const);
+  return maskFields(task).filter((f) => f.key !== 'speedMode' && !/^edge\dMode$/.test(f.key)).map((f) => [shortLabel(f.label), taskValue(f)] as const);
 }
 
 /** Schritt „Zyklus anlegen“ */
-export function cycleStep(program: ProgramTask, index: number, text: { goal?: string; voll: string; normal?: string; tip?: string; teaches?: readonly MechanicId[] }): LessonStep {
+export function cycleStep(program: ProgramTask, index: number, text: { goal?: string; voll: string; normal?: string; tip?: string; teaches?: readonly MechanicId[]; past?: (c: StepContext) => boolean; requires?: readonly string[]; second?: boolean }): LessonStep {
   const task = program.steps[index]!;
   return {
-    id: `zyklus-${program.partId}-${index + 1}`,
+    id: `zyklus-${program.partId}${text.second ? '-s2' : ''}-${index + 1}`,
     goal: text.goal ?? `Zyklus „${task.label}“ anlegen`,
     voll: text.voll,
     ...(text.normal ? { normal: text.normal } : {}),
@@ -150,16 +360,18 @@ export function cycleStep(program: ProgramTask, index: number, text: { goal?: st
     values: () => cycleValues(task),
     advice: (c, exact) => cycleAdvice(c, task, exact),
     marks: (c) => cycleMarks(c, task),
-    done: (c) => onPart(c, program.partId) && c.ui.control?.mode !== 'mask' && stepDone(activeProgram(c), task),
+    done: (c) => (onPart(c, program.partId) && (!text.second || ownProgram(c, program.partId, true)) && c.ui.control?.mode !== 'mask' && stepDone(activeProgram(c), task)) || (text.past?.(c) ?? false),
+    ...(text.requires ? { requires: text.requires } : {}),
+    ...(text.past ? { quiet: true } : {}),
     ...(text.teaches ? { teaches: text.teaches } : {}),
   };
 }
 
 /** Schritt „Programmkopf prüfen“: Maske öffnen, Werte ansehen, übernehmen */
-export function headerStep(program: ProgramTask, id: string, text: { voll: string; normal?: string; tip?: string; teaches?: readonly MechanicId[] }): LessonStep {
+export function headerStep(program: ProgramTask, id: string, text: { voll: string; normal?: string; tip?: string; teaches?: readonly MechanicId[]; goal?: string; start?: LessonStep['start']; past?: (c: StepContext) => boolean; requires?: readonly string[] }): LessonStep {
   return {
     id,
-    goal: 'Programmkopf prüfen und übernehmen',
+    goal: text.goal ?? 'Programmkopf prüfen und übernehmen',
     voll: text.voll,
     ...(text.normal ? { normal: text.normal } : {}),
     ...(text.tip ? { tip: text.tip } : {}),
@@ -170,7 +382,8 @@ export function headerStep(program: ProgramTask, id: string, text: { voll: strin
       if (mask?.context === 'kopf') {
         const wrong = checkValues(program.header, mask.draft);
         if (wrong.length > 0) return exact ? `Nächstes Feld: ${describeDeviation(wrong[0]!, true)}` : null;
-        return exact ? 'Alles richtig: Drück „Übernehmen“.' : null;
+        const error = mask.errors?.[0];
+        return exact ? (error ? `Die Steuerung meldet: ${error}` : 'Alles richtig: Drück „Übernehmen“.') : null;
       }
       const wrong = headerDeviations(activeProgram(c), program);
       return wrong.length > 0 && c.since('kopf-ok') > 0 ? describeDeviation(wrong[0]!, exact) : null;
@@ -181,9 +394,13 @@ export function headerStep(program: ProgramTask, id: string, text: { voll: strin
         const wrong = checkValues(program.header, mask.draft);
         return wrong.length > 0 ? [fieldMark(wrong[0]!)] : ['soft:Übernehmen'];
       }
-      return c.ui.control?.mode === 'plan' ? ['row:P', 'soft:Ändern'] : ['soft:Abbrechen'];
+      const mode = c.ui.control?.mode;
+      return mode === 'plan' ? ['row:P', 'soft:Ändern'] : mode === 'mask' ? ['soft:Abbrechen'] : mode === 'sim' ? ['soft:Zurück', 'soft:Zum Programm'] : ['mode:PRG'];
     },
-    done: (c) => onPart(c, program.partId) && c.since('kopf-ok') > 0 && headerDeviations(activeProgram(c), program).length === 0,
+    done: (c) => (onPart(c, program.partId) && c.ui.control?.mode !== 'mask' && c.since('kopf-ok') > 0 && headerDeviations(activeProgram(c), program).length === 0) || (text.past?.(c) ?? false),
+    ...(text.start ? { start: text.start } : {}),
+    ...(text.past ? { quiet: true } : {}),
+    ...(text.requires ? { requires: text.requires } : {}),
     ...(text.teaches ? { teaches: text.teaches } : {}),
   };
 }
@@ -207,7 +424,11 @@ export function programAdvice(c: StepContext, task: ProgramTask, exact: boolean)
     if (!found) return exact ? `Es fehlt noch: ${t.label}.` : 'Es fehlt noch ein Zyklus. Vergleich mit dem letzten Programm.';
     if (found.deviations.length > 0) return `In N${found.index + 1} (${t.label}): ${describeDeviation(found.deviations[0]!, exact)}`;
   }
-  return programDone(program, task) ? null : 'Die Reihenfolge stimmt nicht: erst schruppen, dann schlichten, zuletzt abstechen.';
+  const extra = extraSteps(program, task)[0];
+  if (extra !== undefined) return `N${extra + 1} gehört nicht ins Programm. Klick die Zeile an und drück „Schritt löschen“.`;
+  const swapped = orderProblem(program, task);
+  if (swapped) return `Die Reihenfolge stimmt nicht: N${swapped.earlier + 1} muss vor N${swapped.later + 1} stehen. Schneid den Schritt aus und füg ihn an der richtigen Stelle ein.`;
+  return programDone(program, task) ? null : 'Vergleich noch einmal alle Werte mit der Zeichnung.';
 }
 
 /** Markierung zum ersten Fehler im ganzen Programm */
@@ -225,20 +446,24 @@ export function programMarks(c: StepContext, task: ProgramTask): readonly string
     const wrong = step ? maskDeviations(c, step) : null;
     return wrong && wrong.length > 0 ? [fieldMark(wrong[0]!)] : ['soft:Übernehmen'];
   }
-  if (control.mode !== 'plan') return [];
+  if (control.mode === 'sim') return ['soft:Zurück', 'soft:Zum Programm'];
+  if (control.mode !== 'plan') return ['mode:PRG'];
   if (headerDeviations(program, task).length > 0) return ['row:P', 'soft:Ändern'];
   for (const t of task.steps) {
     const found = findStep(program, t);
     if (found && found.deviations.length > 0) return [`row:N${found.index + 1}`, 'soft:Ändern'];
     if (!found) return control.menu === 'main' ? ['soft:Drehen', 'soft:Einfügen'] : [t.kind === 'abstechen' ? 'soft:Stechen' : 'soft:Abspannen'];
   }
-  return [];
+  const extra = extraSteps(program, task)[0];
+  if (extra !== undefined) return control.selected === extra ? ['soft:Schritt löschen'] : [`row:N${extra + 1}`];
+  const swapped = orderProblem(program, task);
+  return swapped ? [`row:N${swapped.earlier + 1}`, 'soft:Ausschneiden', 'soft:Einfügen'] : [];
 }
 
 /** Alle Werte eines Programms als Tabelle */
 export function programValues(task: ProgramTask): readonly (readonly [string, string])[] {
   return task.steps.map((t) => {
-    const main = t.fields.filter((f) => ['X0', 'Z0', 'X1', 'X2', 'Z1', 'edge0Value'].includes(f.key)).map((f) => `${f.key === 'edge0Value' ? 'Fase' : f.key} ${taskValue(f)}`);
+    const main = t.fields.filter((f) => ['X0', 'Z0', 'X1', 'X2', 'Z1', 'edge0Value', 'edge2Value'].includes(f.key)).map((f) => `${f.key === 'edge0Value' ? 'Kante 1 Fase' : f.key === 'edge2Value' ? 'Kante 3 Fase' : f.key} ${taskValue(f)}`);
     return [t.label, main.join(' · ')] as const;
   });
 }

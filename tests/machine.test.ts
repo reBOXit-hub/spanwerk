@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { allowanceHint, createInspection, featureAt, measuredAllowance, measureFeature, plannedAllowance, suggestedCorrection, summarizeLot } from '../src/cnc/inspection';
 import { HOME, MachineSession, PROBE, type MachineJob } from '../src/cnc/machineSession';
+import { PROBE_MID, PROBE_RETRACT } from '../src/cnc/probe';
 import { StockProfile } from '../src/cnc/stock';
 import { createDefaultToolTable, createDefaultWorkOffsets, findTool, setOverhang, toolCatalog } from '../src/cnc/toolTable';
 import { cutLoad } from '../src/cnc/programRun';
@@ -45,20 +46,26 @@ function jog(s: MachineSession, axis: 'X' | 'Z', dir: 1 | -1, seconds: number, r
   s.jogKey = null;
 }
 
-/** Werkzeug zum Taster fahren und in X und Z antasten, wie es der Spieler macht. */
+function probe(s: MachineSession, axis: 'X' | 'Z'): void {
+  ok(s.selectProbeAxis(axis));
+  ok(s.startProbing());
+  for (let i = 0; i < 2000 && s.probeRun; i++) s.update(0.05);
+  expect(s.probeRun).toBeNull();
+}
+
+/** Werkzeug zum Taster fahren und in X und Z vermessen, wie es der Spieler macht. */
 function measure(s: MachineSession, id: string): void {
   s.pos = { x: HOME.x, z: HOME.z };
   ok(s.applyTsm(id, null, 'M3'));
   ok(s.startToolMeasure());
-  const truth = trueToolLengths(findTool(s.toolTable, id)!);
-  // über den Taster fahren (Z), dann −X bis es schaltet
-  s.pos.z = (PROBE.zMin + PROBE.zMax) / 2 + truth.Z;
-  jog(s, 'X', -1, 20);
+  const tool = findTool(s.toolTable, id)!;
+  const truth = trueToolLengths(tool);
+  // von Hand vor den Knopf stellen, Achse wählen, NC-Start: die Maschine tastet selbst an
+  s.pos = { x: 2 * (PROBE.rMax + 8) + truth.X, z: PROBE_MID.z - tool.noseRadius + truth.Z };
+  probe(s, 'X');
   expect(s.probeTouched.X, `${id} X`).toBe(true);
-  jog(s, 'X', 1, 0.5);
-  s.pos.z = PROBE.zMax + 20 + truth.Z;
-  s.pos.x = (PROBE.rMin + PROBE.rMax) + truth.X;
-  jog(s, 'Z', -1, 20);
+  s.pos = { x: 2 * (PROBE_MID.r - tool.noseRadius) + truth.X, z: PROBE.zMax + 12 + truth.Z };
+  probe(s, 'Z');
   expect(s.probeTouched.Z, `${id} Z`).toBe(true);
   s.endToolMeasure();
   s.pos = { x: HOME.x, z: HOME.z };
@@ -143,7 +150,7 @@ describe('Revolver schwenken', () => {
     ok(s.swivelTurret(-1));
     expect(s.toolId).toBe('ABSTECHER_3');
     // zu nah am Taster schwenkt er nicht
-    s.pos = { x: 2 * PROBE.rMax + 65, z: 130 };
+    s.pos = { x: 2 * PROBE.rMax + 75, z: 130 };
     s.pos.z = 100 + trueToolLengths(s.tool!).Z;
     expect(s.swivelTurret(1).ok).toBe(false);
   });
@@ -174,6 +181,49 @@ describe('Werkzeug vermessen', () => {
     ok(s.reset());
     expect(s.spindle.on).toBe(false);
     ok(s.startToolMeasure());
+  });
+
+  it('tastet nur an, wenn die Schneide richtig vor dem Knopf steht', () => {
+    const s = session();
+    ok(s.applyTsm('SCHRUPPER_80', null, 'M3'));
+    ok(s.startToolMeasure());
+    const tool = findTool(s.toolTable, 'SCHRUPPER_80')!;
+    const truth = trueToolLengths(tool);
+    expect(s.startProbing().ok).toBe(false); // noch keine Achse
+    s.pos = { x: 2 * (PROBE.rMax + 8) + truth.X, z: PROBE_MID.z + 6 + truth.Z };
+    ok(s.selectProbeAxis('X'));
+    expect(s.probeButton).toBe('oben');
+    const off = s.startProbing();
+    expect(off.ok).toBe(false);
+    expect(off.message).toContain('−Z');
+    // zu weit weg
+    s.pos = { x: 2 * (PROBE.rMax + 40) + truth.X, z: PROBE_MID.z - tool.noseRadius + truth.Z };
+    expect(s.startProbing().message).toContain('−X');
+    s.pos.x = 2 * (PROBE.rMax + 8) + truth.X;
+    expect(s.probeCheck()!.ready).toBe(true);
+    ok(s.startProbing());
+    // währenddessen lässt sich nichts von Hand bewegen
+    const x = s.pos.x;
+    s.handwheel('X', 5, 1);
+    expect(s.pos.x).toBe(x);
+    for (let i = 0; i < 2000 && s.probeRun; i++) s.update(0.05);
+    expect(s.probeTouched).toEqual({ X: true, Z: false });
+    // nach dem Antasten hebt die Maschine wieder ab, und die nächste Achse wählt man neu
+    expect(s.pos.x).toBeCloseTo(2 * (PROBE.rMax + 2 + PROBE_RETRACT) + truth.X, 6);
+    expect(s.probeAxis).toBeNull();
+    expect(s.probeButton).toBe('seite');
+  });
+
+  it('lässt sich von Hand nicht gegen den Taster fahren', () => {
+    const s = session();
+    ok(s.applyTsm('SCHRUPPER_80', null, 'M3'));
+    ok(s.startToolMeasure());
+    s.pos.z = PROBE_MID.z + trueToolLengths(findTool(s.toolTable, 'SCHRUPPER_80')!).Z;
+    jog(s, 'X', -1, 20);
+    expect(s.probeTouched.X).toBe(false);
+    expect(s.probeOut).toBe(true);
+    expect(s.ledgerTotal.euros).toBe(0);
+    expect(s.events.some((e) => e.type === 'meldung' && e.text.includes('NC-Start'))).toBe(true);
   });
 
   it('beschädigt den Taster im Eilgang', () => {

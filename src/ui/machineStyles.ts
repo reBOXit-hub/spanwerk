@@ -25,11 +25,21 @@ export const MACHINE_CSS = `
 .mc-pos .mc-big { font-size:16px; line-height:17px; font-weight:bold; text-align:right; padding-right:6px; }
 .mc-pos .mc-rest { text-align:right; color:${P.screenDim}; }
 .mc-pos .mc-rest.on { color:${P.warnYellow}; font-weight:bold; }
+.mc-tech { display:grid; grid-template-columns:1fr 1fr; gap:3px; margin:2px 0 1px; }
+.mc-tile { padding:0 4px 1px; background:${P.screenPanel}; border:1px solid ${P.screenLine}; border-left:3px solid ${P.screenLine}; overflow:hidden; }
+.mc-tile.on { border-left-color:${P.ok}; }
+.mc-tile.warn { border-left-color:${P.alarm}; }
+.mc-tile-big { display:flex; justify-content:space-between; align-items:baseline; }
+.mc-tile-big i { font-style:normal; font-size:11px; line-height:16px; color:${P.screenDim}; }
+.mc-tile-big b { font-size:15px; line-height:17px; color:${P.white}; white-space:nowrap; }
+.mc-tile.on b { color:${P.warnYellow}; }
+.mc-tile.warn b { color:${P.alarm}; }
+.mc-tile-sub { font-size:8px; line-height:9px; text-align:right; color:${P.screenText}; white-space:nowrap; }
 .mc-line { display:flex; justify-content:space-between; white-space:nowrap; color:${P.screenDim}; }
 .mc-line b { color:${P.screenText}; font-weight:normal; }
 .mc-line .hot { color:${P.alarm}; font-weight:bold; }
 .mc-display.bench { overflow-y:auto; scrollbar-width:thin; }
-.mc-display.bench .mc-pos, .mc-display.bench .mc-line { display:none; }
+.mc-display.bench .mc-pos, .mc-display.bench .mc-tech, .mc-display.bench .mc-line { display:none; }
 .mc-sub { margin-top:3px; padding-top:2px; border-top:1px solid ${P.screenLine}; }
 .mc-title { color:${P.warnYellow}; font-weight:bold; }
 .mc-ok { color:${P.ok}; }

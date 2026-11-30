@@ -50,7 +50,7 @@ Automation und Personal übernehmen nach und nach Einrichten, Fertigen und Liefe
 | 6. Einfahren | Erstteil im Einzelsatz mit reduziertem Eilgang fahren | sicheres Einfahren |
 | 7. Messen & Korrigieren | Erstteil messen, Verschleißkorrektur eintragen | Messtechnik, Korrekturwerte |
 | 8. Fertigen | Restmenge fertigen: von Hand umspannen oder automatisiert | Fertigungsabläufe |
-| 9. Liefern | Teile prüfen, verpacken, ausliefern; Geld und Ruf erhalten | Qualität, Termintreue |
+| 9. Liefern | Teile prüfen, verpacken, ausliefern; Geld und bessere Marktstellung erhalten | Qualität, Termintreue |
 | 10. Investieren | Werkzeuge, Maschinen, Automation, Personal, Halle | Kalkulation |
 
 ### Zeit im Spiel
@@ -68,7 +68,7 @@ Automation und Personal übernehmen nach und nach Einrichten, Fertigen und Liefe
 3. Im Editor programmierst du Seite 1 und Seite 2, simulierst und behebst eine Kollision mit dem Futter.
 4. An der Maschine vermisst du die Werkzeuge, setzt den Nullpunkt und fährst das Erstteil im Einzelsatz ein.
 5. Das Erstteil ist 0,04 mm zu dick. Du trägst die Verschleißkorrektur ein und fertigst die restlichen vier Teile.
-6. Abends lieferst du aus, kassierst 240 € und gewinnst Ruf.
+6. Abends lieferst du aus, kassierst 240 € und verbesserst deine Marktstellung.
 
 ## 4. Story & Tutorial
 
@@ -85,18 +85,21 @@ Ein neues Spiel beginnt mit einer kurzen, überspringbaren Startsequenz: Brief d
 | Lektion | Inhalt | Lernziel |
 | --- | --- | --- |
 | 1 Rundgang | Werkstatt, Lager, Werkzeugwagen, Uhr, Tempo, Pause, Speichern | sich zurechtfinden |
-| 2 Erster Span | Tür, Spannen, T S M, Achsen, Handrad, Planfläche von Hand, Not-Aus | die Maschine von Hand bedienen |
+| 2 Erster Span | Tür, Spannen, T S M, Achsen, Handrad, ankratzen, abheben, Planfläche von Hand, Not-Aus, zurück in die Werkstatt (noch ohne Programm) | die Maschine von Hand bedienen |
 | 3 Einrichten | Werkzeuge mit dem Messtaster vermessen, OFS, Nullpunkt „Auto“ | einmessen |
 | 4 Programmieren | Anschlagbolzen: Zeichnung, Programmkopf, Planen, Längsdrehen, Schruppen und Schlichten, Abstechen, Simulation | ein Programm schreiben |
 | 5 Einfahren und Messen | Einzelsatz, Vorschubregler, Prüfpunkt, Lineal, Messplatz, Freigabe, Verschleißkorrektur | sicher einfahren |
 | 6 Zwei Spannungen | Distanzbolzen: Zyklen kopieren, Fase, Halbteil umspannen, ankratzen, G55 | beide Seiten fertigen |
-| 7 Ein ganzer Auftrag | zwei Zaunpfosten-Kappen: E-Mail, ERP, Material, Serie, Weggehen, Versand, Abnahme | Geld und Ruf verdienen |
+| 7 Ein ganzer Auftrag | zwei Zaunpfosten-Kappen: E-Mail, ERP, Material, Serie, Weggehen, Versand, Abnahme | Geld verdienen, bekannt werden |
 | 8 Betrieb | Werkzeughändler, Säge, Plattenwechsel, Einstich, Übungszeichnungen, KSS, Störung, Crash, Feierabend | den Betrieb am Laufen halten |
 
-- **Hilfestufen** (beim neuen Spiel gewählt, jederzeit änderbar): „Schritt für Schritt“ erklärt jeden Handgriff, markiert die passende Taste und zeigt alle Werte; „Normal“ nennt Ziel und Grund, der genaue Tipp kommt auf Wunsch oder nach 60 Sekunden; „Wenig“ nennt nur die Aufgaben. „Kein Tutorial“ legt gleich los, die Übungsprogramme T1–T3 liegen dann fertig da.
-- **Heinz** läuft in der Werkstatt mit und wartet dort, wo es weitergeht. An PC, Steuerung und Maschine spricht er als kleiner Avatar aus einer Sprechblase (höchstens drei Sätze). Wer zu arbeiten anfängt, sieht nur noch Aufgabe und nächsten Hinweis. Taste H klappt ihn ein, an seinem Bild lässt sich die Blase verschieben.
+- **Hilfestufen** (beim neuen Spiel gewählt, jederzeit änderbar): „Schritt für Schritt“ erklärt jeden Handgriff, markiert die passende Taste und zeigt alle Werte; „Normal“ nennt Ziel und Grund, der genaue Tipp kommt auf Wunsch oder nach 60 Sekunden; „Wenig“ nennt nur die Aufgaben. „Kein Tutorial“ legt gleich los, die Übungsprogramme T2 und T3 liegen dann fertig da.
+- **Heinz** läuft in der Werkstatt mit und wartet dort, wo es weitergeht. An PC, Steuerung und Maschine spricht er als kleiner Avatar aus einer Sprechblase (höchstens drei Sätze). Wer zu arbeiten anfängt, sieht nur noch Aufgabe und nächsten Hinweis. Eine Taste (Vorgabe H) klappt ihn ein, an seinem Bild lässt sich die Blase verschieben.
 - **Prüfung der Programme:** Heinz schaut auf jedes Feld und sagt, welches falsch ist und warum. Sinnvolle andere Werte (etwa mehr Vorschub) gelten auch.
 - **Nie festhängen:** Ist man am falschen Ort oder liegt ein anderes Programm auf der Steuerung, zeigt Heinz erst den Weg. Geht eine Voraussetzung verloren (Rohteil weg, Crash), wird sie nachgeholt, dann geht es dort weiter. Schritte und Lektionen lassen sich überspringen und im Pausenmenü wiederholen.
+- **Bewegungen zeigen:** An der Maschine zeigt ein Pfeil an der Schneide, wohin sie als Nächstes soll.
+- **Ausschuss im Tutorial:** Passt ein Teil nicht zur Zeichnung (auch die Form wird geprüft, etwa ein Absatz zu viel), sagt Heinz warum, lässt es aussortieren und beginnt wieder bei Seite 1 mit allen Erklärungen.
+- **Unterbrechen:** Verlässt man das Tutorial beim ersten Durchgang, steht am rechten Rand eine Karte wie bei einem Auftrag, und Heinz wartet in der Werkstatt: Ansprechen setzt die Lektion fort. Ist das Tutorial geschafft oder wiederholt man eine Lektion, ist er nicht mehr da.
 - **Schonzeit:** Bis Lektion 7 kommen keine Anfragen, und Zeitreisen nach einem Crash sind frei.
 - Nach allen Lektionen überreicht Heinz den „Spanführerschein“.
 - Zentrieren, Bohren und Konturdrehen kommen mit M7 als weitere Lektionen dazu (früher T4 und T5).
@@ -125,9 +128,9 @@ Aufträge sind die Haupteinnahmequelle; ob sich einer lohnt, entscheidest du anh
 - **An der Maschine:** Der Auftrag verbraucht sein zugewiesenes Material. Geht man weg und kommt wieder, kann man ihn fortsetzen oder abbrechen. Mit dem letzten verwendeten Teil ist er fertig: Das Spiel meldet Termin und Stückzahl, der Materialrest kommt ins Lager, die Maschine ist frei.
 - **Fortschritt:** Die Quest in der Werkstatt hat eine Leiste mit einem Abschnitt je Zustand. Auf dem Bildschirm der Maschine stehen dieselben Zustände mit Zahlen: komplett fertig, am Messplatz, 1. Spannung, in der Maschine, noch offen, dazu Ausschuss.
 - **Ablehnen:** keine Strafe. Wer einen Kunden oft ablehnt, bekommt von ihm seltener Anfragen.
-- **Nachverhandeln** (ab Ruf 2): Preis oder Termin ändern; der Erfolg hängt von Ruf und Kundenbeziehung ab.
+- **Nachverhandeln** (ab „Gefragter Zulieferer“): Preis oder Termin ändern; der Erfolg hängt von Marktstellung und Kundenbeziehung ab.
 - **Angebot schreiben** (ab Kapitel 3): Bei Anfragen kalkulierst du den Preis selbst und trittst gegen andere Betriebe an.
-- **Zu spät oder fehlerhaft geliefert:** Vertragsstrafe, Reklamation, Ruf sinkt deutlich.
+- **Zu spät oder fehlerhaft geliefert:** Vertragsstrafe, Reklamation, die Marktstellung sinkt deutlich.
 
 Anfragen kommen jeden Morgen um 6 Uhr und gelten bis zum Ende des nächsten Tages; über der Büroecke wippt dann ein Briefumschlag. Die Auftragsquellen wachsen mit: E-Mail am Büro-PC, Telefon für Eilaufträge, Messe-Events für neue Kunden und Rahmenverträge mit wiederkehrenden Lieferungen.
 
@@ -139,16 +142,25 @@ Anfragen kommen jeden Morgen um 6 Uhr und gelten bis zum Ende des nächsten Tage
 
 ### Kunden (alle Namen fiktiv)
 
-| Kunde | Branche | Typische Teile | Anforderungen | Freischaltung |
+| Kunde | Branche | Typische Teile | Anforderungen | Freischaltung (Punkte) |
 | --- | --- | --- | --- | --- |
 | Hof Brinkmann | Landwirtschaft | Bolzen, Buchsen, Ersatzteile | grobe Toleranzen, 1–5 Stück | Start |
-| Radladen Kettenblatt | Fahrradwerkstatt | Distanzhülsen, Achsen aus Alu | mittlere Toleranzen, schöne Oberfläche | Ruf 1 |
-| Modellbahnclub Spur 1 | Hobby | kleine Messingteile | kleine Durchmesser, saubere Kanten | Ruf 1 |
-| Druckwerk Hydraulik | Hydraulik | Anschlussnippel, Gewindeteile | Dichtflächen Ra 0,8, 100–1.000 Stück | Ruf 3, Gewindedrehen |
-| Armaturen Wasserlein | Sanitär | Messing-Drehteile | 5.000+ Stück, Stangenlader nötig | Ruf 4 |
-| Medivia Implantate | Medizintechnik | Teile aus Titan und Edelstahl | enge Toleranzen, Prüfprotokoll, ISO 13485 | Ruf 5, Zertifikat |
-| Skyline Aerotech | Luftfahrt | Präzisionsbuchsen | EN 9100, Erstmusterprüfbericht | Ruf 6, Zertifikat |
-| Formula-Student-Team | Hochschule | Einzelteile mit kniffliger Geometrie | knappe Termine, Ruf-Bonus | Event |
+| Tischlerei Tornow | Möbel und Innenausbau | Türanschläge, Stellfüße, Griffbolzen | einfache Teile, 2–6 Stück | Start |
+| Spielplatzbau Lindqvist | Spielgeräte | Kettenbolzen, Seilköpfe, Achsen | robust, saubere Fasen, 2–6 Stück | Start |
+| Bootswerft Haaken | Bootsbau | Klampenbolzen, Rollenachsen aus Alu und Messing | mittlere Toleranzen | 0,4 |
+| Radladen Kettenblatt | Fahrradwerkstatt | Distanzstücke, Achsen aus Alu | mittlere Toleranzen, schöne Oberfläche | 1 |
+| Modellbahnclub Spur 1 | Hobby | kleine Messingteile | kleine Durchmesser, saubere Kanten | 1 |
+| Hausbrauerei Kupferkessel | Brauerei | Stößel und Stopfen aus Messing | glatte Dichtflächen | 1,4 |
+| Orgelbau Reinholz | Musikinstrumente | Registerknöpfe, Wellenzapfen | feine Oberfläche, h9 | 2 |
+| Pumpen-Sievers | Pumpen und Wassertechnik | Lagerbolzen, Wellenstümpfe | Passungen h9, Einstiche | 2 |
+| Fördertechnik Obermaier | Förderanlagen | Zapfen und Spannwellen | Passungen, 4–10 Stück | 3,5 |
+| Druckwerk Hydraulik | Hydraulik | Anschlussnippel, Gewindeteile | Dichtflächen Ra 0,8, 100–1.000 Stück | 3, Gewindedrehen |
+| Armaturen Wasserlein | Sanitär | Messing-Drehteile | 5.000+ Stück, Stangenlader nötig | 4 |
+| Medivia Implantate | Medizintechnik | Teile aus Titan und Edelstahl | enge Toleranzen, Prüfprotokoll, ISO 13485 | 5, Zertifikat |
+| Skyline Aerotech | Luftfahrt | Präzisionsbuchsen | EN 9100, Erstmusterprüfbericht | 6, Zertifikat |
+| Formula-Student-Team | Hochschule | Einzelteile mit kniffliger Geometrie | knappe Termine, Bonus auf die Marktstellung | Event |
+
+Anfragen wechseln ab: nie zweimal hintereinander derselbe Kunde, wer sich lange nicht gemeldet hat, ist eher dran, und dasselbe Teil kommt erst wieder, wenn die anderen Teile des Kunden dran waren.
 
 ### Stückzahlen und Wiederholaufträge
 
@@ -270,7 +282,7 @@ Werkzeuge verkauft „Schneidwerk Kuhn“. Artikel, deren Zyklus es noch nicht g
 - **Spanformer F / M / R** (Schlichten, Mittel, Schruppen): entscheidet, ob Späne brechen.
 - **Einsatzbereich:** maximale Schnitttiefe, Vorschubbereich, Einstellwinkel, Schneidenlage.
 - **Standzeit** in Schnittminuten und Zahl der nutzbaren Ecken je Platte (z. B. 2 oder 4).
-- **Kosten:** Halter einmalig, Platten als Verbrauchsmaterial. Gekaufte Werkzeuge liegen sofort im virtuellen Magazin; jedes steckt nur in einer Maschine gleichzeitig. Platten wechselt man an der Maschine unter OFS aus dem Lager.
+- **Kosten:** Halter einmalig, Platten als Verbrauchsmaterial. Gekaufte Werkzeuge liegen sofort im Werkzeugwagen; jedes steckt nur in einer Maschine gleichzeitig. Platten wechselt man an der Maschine unter OFS aus dem Lager.
 
 ### Verschleiß
 
@@ -431,15 +443,15 @@ Vor jedem neuen Teil richtest du die Maschine ein; ein sauber eingefahrenes und 
 
 ### Einrichtablauf
 
-1. JOG drücken: Man steht vor der Maschine (Einschalten und Referenzpunkt kommen mit dem Tutorial T1).
+1. JOG drücken: Man steht vor der Maschine (von Hand bedienen geht auch ohne Programm; Einschalten und Referenzpunkt kommen später).
 2. Spannmittel wählen: harte Backen fürs Rohteil, weiche Backen für die zweite Aufspannung (müssen erst ausgedreht werden), Spannzange für kleine Durchmesser. Spanndruck einstellen: Zu niedrig, und das Teil rutscht oder fliegt heraus; zu hoch, und dünne Rohre werden unrund.
 3. Rohteil spannen: Tür auf, Futter anklicken und das Material mit einem Schieber bis zur gewünschten Ausspannlänge bewegen. Stangenmaterial liegt in der Spindel und schaut etwas heraus. Gesägte Stücke und Halbteile werden nur eingelegt, ohne Ausspannlänge: Sie liegen hinten am Anschlag im Spindelrohr an, der einmal auf die Länge aus dem Programm gestellt wird. Als Hilfe steht die Länge aus dem Programm dabei (Bearbeitungsmaß ZB plus Planaufmaß ZA). Faustregel ohne Reitstock: höchstens 3 × Durchmesser.
    Zur Auswahl steht nur, was für den Auftrag daliegt: Stange (lang genug für mehrere Teile), gesägtes Stück, und Halbteile erst, wenn welche aus der 1. Spannung da sind. Ein gewähltes Halbteil zeigt gleich seine wirkliche Form.
 4. Werkzeuge in den Revolver setzen und in der Werkzeugliste anlegen.
-5. Werkzeuge vermessen: immer mit dem ausklappenden Messtaster; seine Flächen werden mit Achstasten oder Handrad in X und Z angefahren, die Achse hält beim Antasten von selbst. Nach einem Plattenwechsel oder Crash neu vermessen. Ungemessene Werkzeuge liegen zufällig um 0,2 bis 1,5 mm daneben.
+5. Werkzeuge vermessen: mit dem ausklappenden Messtaster, einem Würfel mit drei Knöpfen (oben X außen, rechts Z, unten X für Innenwerkzeuge). Man stellt die Schneide von Hand vor den Knopf (höchstens 2 mm neben der Mitte und 15 mm entfernt), wählt die Achse und drückt NC-Start: Die Maschine fährt mit Messvorschub dagegen, misst und hebt ab. Ein kleiner Pfeil zeigt den Knopf, die Steuerung und Heinz sagen, ob die Schneide richtig steht. Von Hand lässt sich der Taster nicht berühren, im Eilgang wird er beschädigt. Nach einem Plattenwechsel oder Crash neu vermessen. Ungemessene Werkzeuge liegen zufällig um 0,2 bis 1,5 mm daneben.
 6. Werkstück-Nullpunkt setzen: bei der Stange mit **Auto** (Backenvorderkante plus Bearbeitungsmaß ZB). Bei der zweiten Seite oder einem gesägten Stück **manuell**: Werkzeug und Drehzahl wählen, mit dem Handrad an die Planfläche kratzen und das Aufmaß eingeben (steht noch 0,5 mm, dann 0,5). In der Serie gilt der Nullpunkt weiter, weil das nächste Teil am selben Anschlag sitzt. Einmal für ein Programm gesetzt, gilt er auch später als gesetzt (wird gespeichert). Passt die Spannung vielleicht nicht mehr (anders ausgespannt, ZB geändert), kommt nur ein Hinweis, der den Start nicht aufhält. Hat ein anderes Programm dieselbe Verschiebung überschrieben, warnt NC-Start einmal; die 2. Spannung nutzt darum als Vorschlag G55.
 7. Programm wählen und simulieren.
-8. Einfahren: AUTO, Einzelsatz an, Vorschubregler herunter. Vor dem ersten Schnitt jedes Werkzeugs hält die Maschine am **Prüfpunkt**. Zum Nachmessen: NC-Stopp (hält auch die Spindel an), Tür auf, Lineal mit der Maus ans Teil halten; Soll (Steuerung) und Ist (Lineal) stehen nebeneinander; dann Tür zu und NC-Start oder Reset. Halt 1 stoppt nach jedem Satz, Halt 2 nach jedem Zyklus.
+8. Einfahren: AUTO, Einzelsatz an, Vorschubregler herunter. Vor dem ersten Schnitt jedes Werkzeugs hält die Maschine am **Prüfpunkt**. Zum Nachmessen: NC-Stopp (hält auch die Spindel an), Tür auf, Lineal mit der Maus ans Teil halten; Soll (Steuerung) und Ist (Lineal) stehen nebeneinander; dann Tür zu und NC-Start oder Reset. 1S schaltet den Einzelsatz ein, erst dann gibt es die Tasten Halt 1 (nach jedem Satz) und Halt 2 (nach jedem Zyklus).
 9. Nach dem Abstechen fällt das Teil in die Späne; kurz vor der Mitte bricht es ab und behält einen kleinen Butzen. Der zählt nicht zur Länge, muss am fertigen Teil aber weg: Meist ist darum eine zweite Aufspannung nötig, in der die Rückseite geplant und gefast wird (bei T2 darf er bleiben). Die Kontur am Stangenende bleibt erhalten und ist beim nächsten Teil wieder zu sehen. Ein nicht abgestochenes Teil lässt sich nur herausziehen, wenn dahinter höchstens 6 mm oder der halbe Durchmesser Stange steckt. Sonst ergänzt man den Abstich und lässt das Programm noch einmal laufen, oder man sägt es ab (10 min). Tür öffnen, der Zeiger wird zur Hand, Teil herausnehmen, am Messplatz messen und entscheiden (verwenden oder Ausschuss).
 10. Mit dem ersten verwendeten Teil ist das Programm freigegeben. In der Serie läuft es ohne Halt durch; ohne Automation wird jedes Teil von Hand herausgenommen und neu gespannt. Gespannt wird direkt nach dem Herausnehmen, gemessen (freiwillig) auch, während das nächste Teil läuft.
 
@@ -466,6 +478,7 @@ Zwei Welten: Die Simulation kennt nur, was die Steuerung glaubt (Werkzeuglängen
 - **Absätze und Einstiche:** Ein Klick auf eine Schulter misst die Absatzlänge, ein Klick in den Einstich Breite oder Grund-Ø. Seite 2 wird in der Lage der Zeichnung gemessen.
 - **Eine oder zwei Spannungen:** Programme wissen davon nichts. Nach dem Messen schlägt Heinz anhand der Form vor (Butzen, Längenaufmaß, fehlende Merkmale hinten, raue Rückseite), ob das Teil fertig ist oder noch eine Spannung braucht. Entschieden wird frei: „Teil verwenden – 1. Spannung fertig“ legt es für die zweite bereit, „Teil verwenden – komplett fertig“ zählt es zum Auftrag (dann gilt die ganze Zeichnung). Das Programm für die 2. Spannung wählt man selbst.
 - **Aufmaß für die 2. Spannung:** Nach der ersten ist das Teil um das Aufmaß länger. Das Protokoll weist es eigens aus (Zwischenmaß, Fertigmaß, gemessenes Aufmaß); der gemessene Wert erscheint beim Ankratzen. Zu kurz ist ein Teil hier erst, wenn es auch als fertiges Teil zu kurz wäre; wenig oder kein Aufmaß ist nur ein gelber Hinweis. Die Steuerung kennt das Halbteil nicht: Im Programmkopf steht auch für Seite 2 ein Zylinder oder Rohr, damit rechnen Simulation und Sollwerte. An der Maschine zählt das wirkliche Teil; der Nullpunkt entscheidet, wie viel abgeplant wird.
+- **Form:** Neben den Prüfmaßen wird die ganze Kontur mit der Zeichnung verglichen. Fehlt irgendwo mehr als 0,45 mm am Radius oder steht am fertigen Teil zu viel, ist es Ausschuss, und Heinz nennt die Stelle.
 - **Prüfprotokoll:** Ist-Werte je gemessenem Merkmal mit Ampel. Man darf auch ungemessen bestätigen; schlechte Teile, die so durchrutschen, führen später zu Qualitätsmeldungen.
 - **Übermaß** lässt sich nacharbeiten (Schlichtschnitt wiederholen), **Untermaß** ist Ausschuss.
 - **Serie:** Prüfplan (jedes n-te Teil), später eine Regelkarte, die den Maßverlauf durch Werkzeugverschleiß zeigt.
@@ -559,7 +572,7 @@ Die Werkstatt baust du auf einem Kachelraster aus; kurze Wege und eine kluge Ano
 
 ## 14. Wirtschaft & Fortschritt
 
-Geld, Ruf und Wissen sind die drei Fortschrittswährungen: Geld kauft Ausstattung, Ruf bringt bessere Kunden, Wissen schaltet neue Zyklen frei.
+Geld, Marktstellung und Wissen sind die drei Fortschrittswährungen: Geld kauft Ausstattung, eine bessere Marktstellung bringt bessere Kunden, Wissen schaltet neue Zyklen frei.
 
 ### Geld
 
@@ -581,11 +594,12 @@ Beispiel: 2,50 € Material, 60 min Rüsten, 20 Stück, 4 min Stückzeit, 60 €
 
 Ab Kapitel 1 rechnet ein Kalkulations-Assistent im Büro vor; ab Kapitel 3 schreibst du Angebote selbst.
 
-### Ruf und Zertifikate
+### Marktstellung und Zertifikate
 
-- Ruf von 0 bis 10 steigt mit pünktlichen, fehlerfreien Lieferungen und sinkt durch Verspätung und Reklamation; zusätzlich gibt es eine Beziehung je Kunde.
-- Startwerte je Lieferung: alles gut und pünktlich +0,2, alles gut, aber zu spät −0,2, mit schlechten Teilen −0,1 und bis zu −0,4 je nach Anteil (bei Verspätung weitere −0,2). Zehn saubere Aufträge ergeben also Ruf 2.
-- Erreicht der Ruf die Schwelle eines neuen Kunden, meldet der sich an einem der nächsten Morgen als Erster. Fällt der Ruf wieder darunter, fragt er nicht mehr an.
+- Die Marktstellung hat Stufen mit Namen: Neu am Markt (0), Geheimtipp im Ort (0,4), Zuverlässige Werkstatt (1), Gefragter Zulieferer (2), In der Region bekannt (3,5), Etablierter Fertiger (5), Überregional gefragt (6,5), Geschätzter Spezialist (8), Renommiertes Unternehmen (9,5). Gezeigt werden Stufe und Fortschrittsbalken, die Punkte (0 bis 10) rechnet das Spiel im Hintergrund.
+- Sie steigt mit pünktlichen, fehlerfreien Lieferungen und sinkt durch Verspätung und Reklamation; zusätzlich gibt es eine Beziehung je Kunde.
+- Startwerte je Lieferung: alles gut und pünktlich +0,2, alles gut, aber zu spät −0,2, mit schlechten Teilen −0,1 und bis zu −0,4 je nach Anteil (bei Verspätung weitere −0,2). Zehn saubere Aufträge ergeben also 2 Punkte.
+- Erreichen die Punkte die Schwelle eines neuen Kunden, meldet der sich an einem der nächsten Morgen als Erster. Fallen sie wieder darunter, fragt er nicht mehr an.
 - Zertifikate öffnen neue Branchen: ISO 9001 (Messraum, Prüfer, Prüfprotokolle), ISO 13485 (Medizintechnik), EN 9100 (Luftfahrt). Jedes Zertifikat endet mit einem Audit-Event.
 
 ### Kapitel
@@ -593,7 +607,7 @@ Ab Kapitel 1 rechnet ein Kalkulations-Assistent im Büro vor; ab Kapitel 3 schre
 | Kapitel | Titel | Schwerpunkt | Abschlussziel |
 | --- | --- | --- | --- |
 | 0 | Die alte Garage | Tutorial T1–T6 | Spanführerschein |
-| 1 | Erste Kunden | Einzelteile, Kontur, Bohren, Einstich, Freistich, Gewinde | 10 Aufträge, Ruf 2 |
+| 1 | Erste Kunden | Einzelteile, Kontur, Bohren, Einstich, Freistich, Gewinde | 10 Aufträge, Gefragter Zulieferer |
 | 2 | Kleinserien | zwei Aufspannungen effizient, weiche Backen, zweite Maschine, erster Mitarbeiter | Umzug in die kleine Halle |
 | 3 | Serienfertigung | Abstich, Stangenlader, Teilefänger, Schichtbetrieb, Angebote | erster Rahmenvertrag |
 | 4 | Komplettbearbeitung | angetriebene Werkzeuge, C- und Y-Achse, Fräszyklen, Doppelspindel | Hydraulik-Nippel in Serie |
@@ -653,7 +667,7 @@ Das Spiel sieht aus wie ein warmes Pixel-Art-Indiegame, und jede Grafik entsteht
 
 - **Vorbilder:** Stardew Valley für Draufsicht, warme Farben und Gemütlichkeit; RollerCoaster Tycoon für die wuselige Detailsimulation.
 - **Perspektive:** Werkstatt in Draufsicht mit leichter 3/4-Neigung. Ein Isometrie-Raster ist bewusst nicht geplant, weil es im Code schwerer sauber zu zeichnen ist.
-- **Auflösung:** interne Bildgröße 640 × 360 Pixel, ganzzahlig hochskaliert (×2, ×3, ×4) auf 1280 × 720 bis 2560 × 1440, ohne Weichzeichnen.
+- **Auflösung:** interne Bildgröße 640 × 360 Pixel (16:9), so weit hochskaliert, dass das Bild das Fenster an zwei Rändern ganz ausfüllt, ohne Weichzeichnen. Das Seitenverhältnis bleibt immer gleich.
 - **Raster:** Kacheln 16 × 16 Pixel, Figuren 16 × 32 Pixel.
 - **Palette:** etwa 32 Farben: warmes Holz, Beton, Maschinengrün und -grau, Warngelb, Kühlmittel-Türkis. Späne haben die Farbe ihres Werkstoffs (Stahl silbrig-blau, Messing gold, Alu hell, Titan mit Anlauffarben).
 
@@ -710,31 +724,31 @@ Startmenü, Pausenmenü, Speicherstände mit Autosave und ein vollständiges Ein
 
 ### Startmenü
 
-Abend in der Werkstatt als Pixelszene: Die Maschine dreht, Späne fliegen, Heinz trinkt Kaffee, die Katze döst, hinter dem Fenster wird es Nacht. Ein Drehmeißel dreht den Schriftzug frei, die Kulisse folgt der Maus ein paar Pixel.
+Abend in der Werkstatt als Pixelszene: Die Maschine dreht, Späne fliegen, Heinz trinkt Kaffee, die Katze döst, hinter dem Fenster wird es Nacht. Ein Drehmeißel dreht den Schriftzug frei, die Wand hinter der Maschine folgt der Maus ein paar Pixel. In der Maschine entsteht aus der Stange immer wieder ein Teil: schruppen, abstechen, nachschieben.
 
 - Weiterspielen (letzter Stand, mit Firmenname und Tag)
-- Neues Spiel: Firmenname, Hilfe im Tutorial, Schwierigkeitsgrad
-- Spiel laden
+- Neues Spiel, eine Frage je Seite: Firmenname, Hilfe im Tutorial, Schwierigkeitsgrad, wie oft von selbst gespeichert wird, Überblick
+- Spiel laden: alle Stände in einer Liste, der neueste oben
 - Optionen
 - Credits
 - später: CNC-Lexikon; Beenden (nur in der Desktop-Version)
 
 ### Pausenmenü (Esc, an der Steuerung „☰ Menü“)
 
-Weiterspielen, Speichern, Spiel laden, Tutorial (Lektionen beginnen oder wiederholen, Hilfestufe), Optionen, Tastenbelegung, Zum Hauptmenü. Solange es offen ist, steht die Spielzeit still.
+Weiterspielen, Speichern, Spiel laden, Tutorial (Lektionen beginnen oder wiederholen, Hilfestufe), Optionen (mit Tastenbelegung), Zum Hauptmenü. Solange es offen ist, steht die Spielzeit still.
 
 ### Speichern
 
 | Funktion | Festlegung |
 | --- | --- |
 | Manuelle Speicherplätze | 5, mit Vorschau: Firmenname, Spieltag, Uhrzeit, Geld, Schwierigkeitsgrad, Spielzeit |
-| Autosave | jeden Spieltag um 6 Uhr, zusätzlich alle 5 Minuten Echtzeit (einstellbar) und vor Käufen ab 250 €; 3 rotierende Plätze |
+| Autosave | jeden Spieltag um 6 Uhr, zusätzlich im Abstand, den man beim neuen Spiel wählt (nur morgens, 2, 5, 10 oder 20 min Echtzeit, in den Optionen änderbar), und vor Käufen ab 250 €; 3 rotierende Plätze |
 | Schnellspeichern | Strg + S, eigener Platz |
 | Aktueller Stand | liegt immer griffbereit im Browser („Weiterspielen“), auch beim Schließen des Fensters. Wer ein anderes Spiel beginnt oder lädt, findet den alten Stand in einem automatischen Platz wieder |
 | Speicherort | Browser-Speicher (IndexedDB, notfalls localStorage); in der Desktop-Version später eine Datei |
 | Export und Import | Spielstand als .json-Datei sichern und auf einen anderen PC übertragen |
 | Versionierung | Jeder Spielstand trägt eine Versionsnummer (jetzt 2); Stände aus M4 werden beim Laden umgewandelt |
-| Inhalt | Firma, Schwierigkeitsgrad, Spielzeit, Zeit, Geld, Ruf, Lager, Aufträge, Zeichnungen, Programmbibliothek, Werkzeuge und Nullpunkte, Pflege, Tutorial und der ganze Zustand der Maschine: gespanntes Teil, Teil in den Spänen, Teil am Messplatz, Halbteile, Freigaben, offener Crash |
+| Inhalt | Firma, Schwierigkeitsgrad, Spielzeit, Zeit, Geld, Marktstellung, Lager, Aufträge, Zeichnungen, Programmbibliothek, Werkzeuge und Nullpunkte, Pflege, Tutorial und der ganze Zustand der Maschine: gespanntes Teil, Teil in den Spänen, Teil am Messplatz, Halbteile, Freigaben, offener Crash |
 
 Läuft beim Speichern gerade ein Programm, wird der Stand von vor NC-Start gesichert. Im Schwierigkeitsgrad Meister speichert das Spiel nur von selbst. Browserdaten können beim Löschen des Verlaufs verschwinden; der Export ist deshalb die eigentliche Sicherung. Einstellungen werden getrennt vom Spielstand gespeichert.
 
@@ -742,14 +756,15 @@ Läuft beim Speichern gerade ein Programm, wird der Stand von vor NC-Start gesic
 
 | Bereich | Optionen |
 | --- | --- |
-| Grafik | Vollbild, Teilchen (viele, wenige, aus; Funken bei Überlast bleiben sichtbar), Wackeln und Zittern, Licht und Tageszeit. Skaliert wird immer ganzzahlig |
+| Grafik | Vollbild, Teilchen (viele, wenige, aus; Funken bei Überlast bleiben sichtbar), Wackeln und Zittern, Licht und Tageszeit |
 | Spiel | Autosave-Abstand, Tipps von Heinz, Hilfe im Tutorial, Texttempo |
+| Steuerung | Tastenbelegung, getrennt für Werkstatt und Maschine, je Aktion zwei frei wählbare Tasten |
 | Barrierefreiheit | Signalleuchte mit Zeichen, weniger Blinken |
-| später | Audio (M6), Tastenbelegung ändern, Handrad-Schrittweiten, Sprache, Schriftgröße |
+| später | Audio (M6), Handrad-Schrittweiten, Sprache, Schriftgröße |
 
 ## 19. Steuerung (Tastatur & Maus)
 
-Gespielt wird mit Maus und Tastatur; die CNC-Steuerung lässt sich komplett per Mausklick bedienen, Tastenkürzel machen sie schneller.
+Gespielt wird mit Maus und Tastatur; die CNC-Steuerung lässt sich komplett per Mausklick bedienen, Tastenkürzel machen sie schneller. Die Tabelle zeigt die Vorgaben; in den Optionen lassen sich fast alle Tasten frei belegen, streng getrennt nach Werkstatt und Maschine (`src/core/keys.ts`).
 
 | Taste | Funktion |
 | --- | --- |
@@ -765,7 +780,10 @@ Gespielt wird mit Maus und Tastatur; die CNC-Steuerung lässt sich komplett per 
 | H | Heinz’ Sprechblase ein- und ausklappen |
 | 1 bis 8 (Steuerung) | horizontale Softkeys |
 | Umschalt + 1 bis 8 (Steuerung) | vertikale Softkeys |
-| Enter | Eingabe übernehmen |
+| Pfeiltasten, + und − (Maschine) | Achsen, Handrad |
+| Enter, Leertaste, Rücktaste, T (Maschine) | NC-Start, NC-Stopp, Reset, Tür |
+| J, A, S, M, P, O (Maschine) | JOG, AUTO, 1S, PM, PRG, OFS |
+| Enter | Eingabe übernehmen (fest) |
 | Strg + S | Schnellspeichern |
 
 Die F-Tasten bleiben frei, weil der Browser sie selbst nutzt (F5 lädt die Seite neu, F11 schaltet Vollbild). Gamepad-Unterstützung ist für später vorgesehen.
@@ -857,10 +875,10 @@ Branch `m4-werkstatt`, nichts davon ist auf GitHub hochgeladen. M4 läuft in sec
 | 3 Oberfläche und Teile | Ra, Absätze und Einstiche, Teilegenerator, neue Teile mit Fasen und Merkmalen auf beiden Seiten | fertig |
 | 4 Aufträge | E-Mails, WerkPlan ERP (Material reservieren, Maschine freigeben), Quests, Fortsetzen/Abbrechen, Material an der Maschine, halbe Teile je Auftrag | fertig |
 | – Überarbeitungen | Butzen, Stangenende mit Kontur, Absägen, Werkzeug-Ausspannung, Simulation an der Maschine, Zeichnungsverzeichnis, 1. Spannung/komplett fertig, Nullpunkt je Programm, Einlegen gegen Anschlag | fertig |
-| 5 Versand, Geld, Ruf | Versenden, Abnahme und Abrechnung, Ruf, Reklamation und Nachlieferung, neue Kunden ab Ruf 1 | fertig |
+| 5 Versand, Geld, Marktstellung | Versenden, Abnahme und Abrechnung, Marktstellung, Reklamation und Nachlieferung, neue Kunden | fertig |
 | 6 Maschinenpflege | KSS, Maschinenzustand, Störungen, Werkbank, Tipps von Heinz | fertig |
 
-**Schritt 5 – Versand (fertig):** Am Versandtisch verschickt man fertige Aufträge; ein Paket wippt darüber, solange einer wartet. Das ERP hat dafür die Liste „Lieferungen“, der Ruf steht oben neben dem Geld. Regeln in Abschnitt 5 „Versand und Abnahme“ und 14 „Ruf“. Werte in `src/data/shipping.ts`, Logik in `src/core/shipping.ts`, `Game.shipOrder` und `OrderBook.sendComplaints`, Anzeige in `src/ui/shippingViews.ts`. Bewusst noch nicht dabei: Beziehung je Kunde, Teillieferung, Stornieren angenommener Aufträge.
+**Schritt 5 – Versand (fertig):** Am Versandtisch verschickt man fertige Aufträge; ein Paket wippt darüber, solange einer wartet. Das ERP hat dafür die Liste „Lieferungen“, die Marktstellung steht oben neben dem Geld. Regeln in Abschnitt 5 „Versand und Abnahme“ und 14 „Ruf“. Werte in `src/data/shipping.ts`, Logik in `src/core/shipping.ts`, `Game.shipOrder` und `OrderBook.sendComplaints`, Anzeige in `src/ui/shippingViews.ts`. Bewusst noch nicht dabei: Beziehung je Kunde, Teillieferung, Stornieren angenommener Aufträge.
 
 **Schritt 6 – Maschinenpflege (fertig):** KSS und Zustand stehen als Balken über der Maschine, gepflegt wird an der Werkbank; Meister Heinz gibt in der Werkstatt Tipps. Regeln in Abschnitt 9 „Maschinenpflege“. Werte in `src/data/upkeep.ts`, Logik in `src/cnc/upkeep.ts`, Tipps in `src/core/tips.ts`, Anzeige in `src/ui/upkeepView.ts`.
 
@@ -880,6 +898,8 @@ Wo was steht: Aufträge `src/core/orders.ts`, Zusammenspiel `src/core/game.ts`, 
 - **Verständlichkeit:** `src/data/mechanics.ts` listet jede eingebaute Mechanik. Ein Test schlägt fehl, wenn eine in keiner Lektion vorkommt oder nur erklärt statt ausgeführt wird. Wer etwas Neues einbaut, trägt es dort ein und ergänzt eine Lektion. Ein automatischer Spieler (`tests/tutorial.test.ts`) spielt alle Lektionen in allen drei Hilfestufen bis zum bezahlten Auftrag durch; ein zweiter Test folgt beim Antasten, Ankratzen und Planen nur den Hinweisen.
 - **Dabei behoben:** Beim Herausnehmen eines Halbteils galt seine schon fertige Planfläche als gesägt (Ra 12,5). Dadurch wurde jedes Auftragsteil mit zwei Spannungen abgelehnt.
 - **Rechenzeit** je Bild: Hauptmenü 0,1 ms, Werkstatt 0,1 ms, Maschine 0,2 ms (nur der Spielcode, ohne Zeichnen der Grafikkarte).
+
+**Überarbeitung nach dem ersten Durchspielen (30.11.2026):** Bild füllt das Fenster, Tastenbelegung, neues Spiel in Schritten, Marktstellung statt Ruf, Messtaster mit drei Knöpfen (`src/cnc/probe.ts`), größere Anzeige für S und F, sichtbar drehendes Werkstück, Bedientasten, Formprüfung (`src/cnc/inspection.ts`), zehn Kunden mit 40 Teilen, Lektionen 2 bis 7 überarbeitet. Beim Planen knapp über die Mitte bleibt keine lange Nadel mehr stehen; bis zur Mitte gilt kein Aufmaß UX. Fertige Programme im Tutorial müssen genau die verlangten Zyklen haben, die Reihenfolge ist nur dort vorgeschrieben, wo sie zählt (schruppen vor schlichten derselben Fläche, abstechen zuletzt).
 
 Nach jedem Meilenstein: selbst spielen, Feedback an Claude geben, Stand committen und auf GitHub hochladen. Passende Prompts für jeden Meilenstein stehen im Tab Claude Code – Anleitung.
 

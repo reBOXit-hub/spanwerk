@@ -1,4 +1,4 @@
-import { programDone } from '../../core/programTasks';
+import { headerDeviations, programDone } from '../../core/programTasks';
 import type { Lesson } from '../../core/tutorial';
 import { activeProgram, cycleStep, headerStep, newProgramMarks, onPart, ownProgram, programAdvice } from './helpers';
 import { BOLT } from './tasks';
@@ -52,16 +52,25 @@ export const LESSON_4: Lesson = {
       done: (c) => c.ui.control?.clipboardOpen === false,
     },
     headerStep(BOLT, 'kopf', {
-      voll: 'Jedes Programm beginnt mit dem Programmkopf. Doppelklick auf „Programmkopf“ und sieh dir die Werte an: XA ist der Durchmesser der Stange, ZA das Aufmaß vorn, ZB die Grenze, an der die Backen anfangen. Alles passt schon, drück „Übernehmen“.',
-      normal: 'Öffne den Programmkopf mit Doppelklick: Rohteil Ø XA, Aufmaß ZA, Bearbeitungsmaß ZB (dort beginnen die Backen). Die Werte kommen aus der Zeichnung, prüf sie und übernimm.',
+      goal: 'Trag die richtigen Werte in den Programmkopf ein',
+      voll: 'Jedes Programm beginnt mit dem Programmkopf, Doppelklick darauf. XA ist der Durchmesser der Stange, ZA das Aufmaß vorn, ZB die Grenze, an der die Backen anfangen. Hier stehen noch fremde Werte: Trag ein, was unser Bolzen braucht, und drück „Übernehmen“.',
+      normal: 'Öffne den Programmkopf mit Doppelklick. Rohteil Ø XA, Aufmaß ZA und Bearbeitungsmaß ZB (dort beginnen die Backen) passen noch nicht zum Bolzen: Stell sie richtig.',
+      tip: 'Die Stange hat Ø 25, vorne bleibt 1 mm Aufmaß. Bis zu den Backen braucht der Bolzen 30 mm, der Abstecher 3 mm und etwas Luft: ZB −38.',
       teaches: ['programmkopf'],
+      start: (c) => {
+        // Startwerte verstellen, damit man die Maske wirklich ausfüllt (nur solange noch nichts geändert ist)
+        if (!onPart(c, BOLT.partId) || headerDeviations(activeProgram(c), BOLT).length > 0) return;
+        c.game.editProgram((p) => {
+          Object.assign(p.header, { XA: 30, ZA: 3, ZB: -30, ZI: -60, XRA: 40 });
+        });
+      },
     }),
     {
       id: 'ablauf', goal: 'So läuft jedes Drehteil ab', place: 'programm', mood: 'zeigt', teaches: ['schruppen-schlichten', 'technologie', 'aufmass'],
       voll: 'Erst schruppen: viel weg mit großem Vorschub, aber etwas Aufmaß stehen lassen. Dann schlichten: ein dünner Schnitt mit kleinem Vorschub auf Fertigmaß. Zum Schluss stechen wir das Teil ab.',
     },
     cycleStep(BOLT, 0, {
-      voll: 'Drück „Drehen“, dann „Abspannen“. Stell die Richtung auf „plan“ und trag die Werte aus der Tabelle ein: X0/Z0 ist der Start, X1/Z1 das Ziel. Das gelbe Hilfebild zeigt, was du gerade eingibst.',
+      voll: 'Drück „Drehen“, dann „Abspannen“. Stell die Richtung auf „plan“ und trag die Werte aus der Tabelle ein: X0/Z0 ist der Start, X1/Z1 das Ziel. Das Hilfebild zeigt, was du gerade eingibst.',
       normal: 'Drehen → Abspannen, Richtung „plan“, Bearbeitung „Schruppen“. Von außerhalb des Rohteils bis knapp über die Mitte, auf Z0.',
       tip: 'X0 etwas größer als das Rohteil, Z0 = ZA, X1 = −1,6 (knapp über die Mitte), Z1 = 0. Lass mit UZ 0,1 mm fürs Schlichten stehen.',
       teaches: ['planen', 'schruppen-schlichten', 'aufmass', 'technologie', 'pruefung'],
@@ -72,7 +81,7 @@ export const LESSON_4: Lesson = {
       teaches: ['laengsdrehen', 'durchmesser', 'aufmass'],
     }),
     cycleStep(BOLT, 2, {
-      voll: 'Jetzt das Schlichten. Wähl oben den SCHLICHTER_35 und „▽▽▽ Schlichten“, Richtung „plan“. Aufmaß und Zustellung fallen weg, es ist ja nur ein einziger Schnitt auf Maß.',
+      voll: 'Jetzt das Schlichten: SCHLICHTER_35, „▽▽▽ Schlichten“, Richtung „plan“. Trag zuerst Z0 und Z1 ein, dann X1; sonst meldet die Prüfung kurz eine viel zu große Schnitttiefe. Das ist nicht schlimm, sie verschwindet, sobald alle Werte stimmen.',
       normal: 'Die Planfläche schlichten: anderes Werkzeug, kleiner Vorschub, Ziel ist genau Z0.',
       teaches: ['planen', 'schruppen-schlichten', 'technologie'],
     }),
@@ -82,8 +91,8 @@ export const LESSON_4: Lesson = {
       teaches: ['laengsdrehen', 'schruppen-schlichten', 'technologie'],
     }),
     cycleStep(BOLT, 4, {
-      voll: 'Zum Schluss trennen wir den Bolzen ab: „Drehen“, dann „Stechen“. X1 ist außen, X2 die Mitte, und Z0 ist die Rückseite des Bolzens, also −30. Den kleinen Butzen in der Mitte darf dieser Bolzen behalten.',
-      normal: 'Mit „Stechen → Abstechen“ das Teil bei seiner Rückseite trennen. In der Mitte bleibt ein kleiner Butzen, hier darf er stehen bleiben.',
+      voll: 'Zum Schluss trennen wir den Bolzen ab: „Drehen“, dann „Stechen“. Drei Startwerte passen nicht: Z0 ist die Rückseite, also −30, der Vorschub ist mit 0,08 ruhiger, und die Drehzahl geht auf 900 herunter. Den kleinen Butzen in der Mitte darf dieser Bolzen behalten.',
+      normal: 'Mit „Stechen → Abstechen“ das Teil bei seiner Rückseite trennen, Vorschub und Drehzahl kleiner als vorgegeben. In der Mitte bleibt ein kleiner Butzen, hier darf er stehen bleiben.',
       teaches: ['abstechen', 'butzen'],
     }),
     {
@@ -94,10 +103,10 @@ export const LESSON_4: Lesson = {
     },
     {
       id: 'simulation', goal: 'Simuliere das ganze Programm', place: 'programm', teaches: ['simulation'],
-      voll: 'Drück „Simulation“ und schau zu, mit „Schneller“ geht es flotter. Die Steuerung fährt alles durch und färbt jede Kollision rot. Hier kostet ein Fehler nichts, an der Maschine schon.',
+      voll: 'Drück „Simulation“ und schau zu. Die Steuerung fährt alles durch und färbt jede Kollision rot. Hier kostet ein Fehler nichts, an der Maschine schon.',
       normal: 'Lass die Simulation einmal ganz durchlaufen. Fehler kosten hier nichts.',
       advice: (c, exact) => programAdvice(c, BOLT, exact),
-      marks: (c) => (c.ui.control?.mode === 'sim' ? ['soft:Schneller', 'soft:Sofort fertig'] : ['soft:Simulation']),
+      marks: (c) => (c.ui.control?.mode === 'sim' ? [] : ['soft:Simulation']),
       done: (c) => c.since('sim-gut') > 0 && onPart(c, BOLT.partId) && programDone(activeProgram(c), BOLT),
     },
     {

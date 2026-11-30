@@ -1,7 +1,7 @@
-import { formatDecimal } from '../core/decimal';
 import { formatMoney } from '../core/economy';
 import type { Game } from '../core/game';
 import type { Order } from '../core/orders';
+import { standingChange, standingOf } from '../core/standing';
 import { complaints, invoice, punctuality } from '../core/shipping';
 import { CUSTOMERS, findCustomer } from '../data/customers';
 import { findPart } from '../data/parts';
@@ -12,9 +12,14 @@ import { table, uiButton } from './warehouseViews';
 
 /** Versandtisch: fertige Aufträge verschicken und die Abnahme des Kunden lesen. */
 
-/** „+0,2“ oder „−0,3“ */
+/** Wirkung einer Lieferung auf die Marktstellung */
 export function formatChange(value: number): string {
-  return value === 0 ? '±0' : `${value > 0 ? '+' : '−'}${formatDecimal(Math.abs(value), 2)}`;
+  return value === 0 ? 'unverändert' : value > 0 ? '▲ besser' : '▼ schlechter';
+}
+
+function standingText(points: number): string {
+  const { level, next, share } = standingOf(points);
+  return `Marktstellung: ${level.name}${next ? `, ${Math.round(share * 100)} % bis „${next.name}“` : ''}`;
 }
 
 function row(label: string, value: string, cls = ''): HTMLElement {
@@ -67,7 +72,7 @@ export function deliveryReceipt(order: Order): HTMLElement[] {
     ...(d.rush > 0 ? [row('Eilzuschlag', `+ ${formatMoney(d.rush)}`, 'pc-good')] : []),
     ...(d.penalty > 0 ? [row('Vertragsstrafe 20 %', `− ${formatMoney(d.penalty)}`, 'pc-bad')] : []),
     row('Gutgeschrieben', formatMoney(d.total)),
-    row('Ruf', `${formatDecimal(d.reputationAfter, 2)} (${formatChange(d.reputation)})`, d.reputation < 0 ? 'pc-bad' : d.reputation > 0 ? 'pc-good' : ''),
+    row('Marktstellung', standingChange(d.reputationAfter - d.reputation, d.reputationAfter), d.reputation < 0 ? 'pc-bad' : d.reputation > 0 ? 'pc-good' : ''),
   ];
   const before = d.reputationAfter - d.reputation;
   // nur Kunden, deren Schwelle mit dieser Lieferung erreicht wurde
@@ -94,18 +99,20 @@ export function deliveriesView(game: Game): HTMLElement[] {
       el('span', d.bad > 0 ? 'pc-bad' : 'pc-good', `${d.good} / ${o.parts.length}`),
       el('span', d.late ? 'pc-bad' : undefined, `Tag ${d.day} (Termin ${o.dueDay})`),
       formatMoney(d.total),
-      formatChange(d.reputation),
+      el('span', d.reputation < 0 ? 'pc-bad' : d.reputation > 0 ? 'pc-good' : undefined, formatChange(d.reputation)),
     ]];
   });
   return [
-    el('div', 'pc-dim', `Ruf ${formatDecimal(game.orders.reputation, 2)} von 10`),
-    table(['Auftrags-Nr.', 'Kunde', 'Artikel', 'Gutmenge', 'Lieferung', 'Betrag', 'Ruf'], rows, 'Noch keine Lieferungen.'),
+    el('div', 'pc-dim', standingText(game.orders.reputation)),
+    table(['Auftrags-Nr.', 'Kunde', 'Artikel', 'Gutmenge', 'Lieferung', 'Betrag', 'Marktstellung'], rows, 'Noch keine Lieferungen.'),
   ];
 }
 
 export const SHIPPING_CSS = `
 .pc-issue { padding:0 4px; color:#a3281a; }
-.ws-rep { margin-left:auto; color:#f2c230; white-space:nowrap; }
+.ws-rep { margin-left:auto; display:flex; align-items:center; gap:5px; color:#f2c230; white-space:nowrap; }
+.ws-rep i { display:block; width:34px; height:4px; background:#2b1a0e; border-radius:2px; overflow:hidden; }
+.ws-rep u { display:block; height:100%; background:#f2c230; }
 .ws-rep + .ws-money { margin-left:0; }
 .pc-tag.geliefert { background:#c6f0b5; }
 `;

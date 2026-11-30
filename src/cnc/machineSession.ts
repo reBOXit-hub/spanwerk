@@ -16,6 +16,7 @@ import { coolantRoughness, coolantWear, consume, crashDamage, createUpkeep, type
 import { CONDITION_LOW, COOLANT_LOW } from '../data/upkeep';
 import { createInspection, judgeFinished, measuredAllowance, type PartInspection } from './inspection';
 import { loadInspection, saveInspection, type SavedHalf, type SavedMachine } from './machineState';
+import { BUTTON, buttonFor, hitsProbe, leftReach, PROBE, PROBE_FEED, PROBE_RETRACT, probePosition, type ProbeAxis, type ProbeButton, type ProbePosition } from './probe';
 import { describeStep, hasErrors, validateProgram, type Program } from './program';
 import { ProgramRun, cutLoad, mayTouch, type CrashKind, type CutInfo, type Overload, type SingleBlock } from './programRun';
 import { CRASH_DEPTH, simulateProgram, type SimulationResult } from './simulator';
@@ -50,6 +51,7 @@ import {
  * Lage des Revolvers; die Werkzeugspitze steht um die WIRKLICHE Werkzeuglänge versetzt.
  */
 
+export { PROBE } from './probe';
 export type MachineMode = 'JOG' | 'AUTO';
 export type Axis = 'X' | 'Z';
 /** M3 = Spindel rechts (dafür sind die Werkzeuge gemacht), M4 = Spindel links */
@@ -121,8 +123,6 @@ export type SessionEvent =
   | { type: 'kontakt' }
   | { type: 'taster'; axis: Axis };
 
-/** Messtaster (Würfel), ausgeklappt vor dem Werkstück; Maschinenkoordinaten in mm (r = Radius) */
-export const PROBE = { zMin: 96, zMax: 104, rMin: 26, rMax: 34 } as const;
 /** Verfahrbereich des Revolvers (X als Durchmesser) */
 export const LIMITS = { xMin: -10, xMax: 260, zMin: 5, zMax: 200 } as const;
 export const HOME = { x: 140, z: 180 } as const;
@@ -164,6 +164,12 @@ export class MachineSession {
   private clampFront = 0;
   probeOut = false;
   probeTouched: { X: boolean; Z: boolean } = { X: false, Z: false };
+  /** gewählte Achse zum Vermessen; null = noch keine */
+  probeAxis: ProbeAxis | null = null;
+  /** Messfahrt: erst zum Knopf, dann ein Stück zurück */
+  probeRun: { axis: ProbeAxis; dir: 1 | -1; rest: number; phase: 'hin' | 'zurueck' } | null = null;
+  /** Der Taster wurde eben von Hand berührt (Meldung nur einmal) */
+  private probeWarned = false;
   /** letzte Bewegung endete im Werkstück (Ankratzen) */
   contact: { axis: Axis; z: number; start: number } | null = null;
   cut: CutInfo | null = null;
@@ -263,7 +269,7 @@ export class MachineSession {
     this.inspection = null;
     this.contact = null;
     this.stopSpindle();
-    this.probeOut = false;
+    this.endToolMeasure();
     this.pos = { x: HOME.x, z: HOME.z };
     this.lastFree = { ...this.pos };
     this.fallen = null;
@@ -404,6 +410,7 @@ export class MachineSession {
     if (this.crash) return { ok: false, message: 'Erst den Crash abschließen.' };
     if (this.emergency) return { ok: false, message: 'Not-Aus ist gedrückt. Löse ihn mit Reset.' };
     if (this.upkeep.broken) return { ok: false, message: BROKEN_TEXT };
+    if (this.probeRun) return { ok: false, message: 'Die Messfahrt läuft noch.' };
     if (this.run && this.run.state !== 'bereit' && this.run.state !== 'fertig' && this.run.state !== 'crash') {
       return { ok: false, message: 'Ein Programm läuft noch. Erst NC-Stopp und Reset drücken.' };
     }
@@ -519,7 +526,7 @@ export class MachineSession {
       const clear = this.turretClear(toolId);
       if (!clear.ok) return clear;
       this.toolId = toolId;
-      this.probeTouched = { X: false, Z: false };
+      this.resetProbe();
       this.contact = null;
       this.keepInside();
     }
@@ -540,7 +547,7 @@ export class MachineSession {
       if (this.clamp && c.z < front + TURRET_CLEARANCE && c.r < maxR + TURRET_CLEARANCE) {
         return { ok: false, message: 'Zu nah am Werkstück: Fahre erst nach +X oder +Z weg, sonst rammt der Revolver das Teil.' };
       }
-      if (this.probeOut && c.z < PROBE.zMax + PROBE_CLEARANCE && c.r < PROBE.rMax + PROBE_CLEARANCE) {
+      if (this.probeOut && c.z < PROBE.zMax + BUTTON.height + PROBE_CLEARANCE && c.r < PROBE.rMax + BUTTON.height + PROBE_CLEARANCE) {
         return { ok: false, message: 'Zu nah am Messtaster: Fahre erst nach +X oder +Z weg, dann schwenkt der Revolver.' };
       }
     }
@@ -566,7 +573,7 @@ export class MachineSession {
       if (!clear.ok) return clear;
       this.toolId = id;
       this.onAction('revolver');
-      this.probeTouched = { X: false, Z: false };
+      this.resetProbe();
       this.contact = null;
       this.keepInside();
       this.lastFree = { ...this.pos };
@@ -591,6 +598,10 @@ export class MachineSession {
     this.cutAge += dt;
     if (this.cutAge > 0.15) this.cut = null;
     if (this.crash || this.emergency) return;
+    if (this.probeRun) {
+      this.updateProbe(dt);
+      return;
+    }
     if (this.mode === 'AUTO') {
       this.updateRun(dt);
       return;
@@ -604,7 +615,7 @@ export class MachineSession {
 
   /** Handrad: `clicks` Rasten in Schritten von `step` mm (X als Durchmesser). */
   handwheel(axis: Axis, clicks: number, step: number): void {
-    if (this.mode !== 'JOG' || !this.ready().ok || this.door === 'offen') return;
+    if (this.mode !== 'JOG' || !this.ready().ok || this.door === 'offen' || this.probeRun) return;
     this.onAction('handrad');
     for (let i = 0; i < Math.min(40, Math.abs(clicks)); i++) {
       if (this.crash) return;
@@ -640,7 +651,7 @@ export class MachineSession {
       const shape = this.shapeOf(tool);
       const a = this.centerFor(tool, this.pos);
       const b = this.centerFor(tool, next);
-      if (this.probeOut && !this.checkProbe(tool, shape, axis, delta, a, b, rapid)) return false;
+      if (this.probeOut && !this.checkProbe(tool, shape, a, b, rapid)) return false;
       if (this.clamp) {
         const { stock, jaws } = this.clamp;
         if (mayTouch(a, b, shape, 0, jaws.maxRadius())) {
@@ -710,55 +721,115 @@ export class MachineSession {
     if (!this.tool) return { ok: false, message: 'Wähle zuerst mit T, S, M ein Werkzeug.' };
     if (this.spindle.on) return { ok: false, message: 'Die Spindel dreht noch. Drück Reset, dann klappt der Taster aus.' };
     const c = this.noseCenter()!;
-    if (c.z < PROBE.zMax + 5 && c.r < PROBE.rMax + 5) {
+    if (c.z < PROBE.zMax + BUTTON.height + 4 && c.r < PROBE.rMax + BUTTON.height + 4) {
       return { ok: false, message: 'Das Werkzeug steht dem Taster im Weg. Fahre nach +X und +Z weg.' };
     }
     this.probeOut = true;
-    this.probeTouched = { X: false, Z: false };
-    return { ok: true, message: 'Messtaster ist ausgeklappt. Fahre seine Oberseite in −X und seine rechte Seite in −Z an.' };
+    this.resetProbe();
+    this.onAction('taster-aus');
+    return { ok: true, message: 'Messtaster ist ausgeklappt. Stell die Schneide vor einen Knopf, wähl die Achse und drück NC-Start.' };
   }
 
   endToolMeasure(): void {
     this.probeOut = false;
+    this.probeRun = null;
+    this.probeAxis = null;
   }
 
-  /** true = Bewegung frei; false = Taster hat geschaltet oder blockiert */
-  private checkProbe(tool: ToolEntry, shape: ToolShape, axis: Axis, delta: number, a: PathPoint, b: PathPoint, rapid: boolean): boolean {
+  private resetProbe(): void {
+    this.probeTouched = { X: false, Z: false };
+    this.probeAxis = null;
+    this.probeRun = null;
+    this.probeWarned = false;
+  }
+
+  /** Achse zum Vermessen wählen (Softkeys am ausgeklappten Taster) */
+  selectProbeAxis(axis: ProbeAxis): CommandResult {
+    if (!this.probeOut || !this.tool) return { ok: false, message: 'Klapp zuerst mit „Werkzeug vermessen“ den Messtaster aus.' };
+    this.probeAxis = axis;
+    this.onAction(`achse-${axis}`);
+    return { ok: true };
+  }
+
+  /** Achse, die als Nächstes dran ist: die gewählte, sonst die noch fehlende */
+  get nextProbeAxis(): ProbeAxis | null {
+    if (!this.probeOut) return null;
+    return this.probeAxis ?? (!this.probeTouched.X ? 'X' : !this.probeTouched.Z ? 'Z' : null);
+  }
+
+  /** Knopf, der berührt werden muss */
+  get probeButton(): ProbeButton | null {
+    const axis = this.nextProbeAxis;
+    return axis && this.tool ? buttonFor(this.tool, axis) : null;
+  }
+
+  /** Steht die Schneide richtig vor dem Knopf? */
+  probeCheck(axis: ProbeAxis | null = this.nextProbeAxis): ProbePosition | null {
+    const tool = this.tool;
+    if (!this.probeOut || !tool || !axis) return null;
+    return probePosition(buttonFor(tool, axis), this.centerFor(tool, this.pos), tool.noseRadius, leftReach(tool, this.shapeOf(tool)));
+  }
+
+  /** NC-Start am Messtaster: Die Maschine fährt die Schneide selbst gegen den Knopf. */
+  startProbing(): CommandResult {
+    const ready = this.ready();
+    if (!ready.ok) return ready;
+    const lock = this.doorLock;
+    if (!lock.ok) return lock;
+    const tool = this.tool;
+    if (!this.probeOut || !tool) return { ok: false, message: 'Klapp zuerst mit „Werkzeug vermessen“ den Messtaster aus.' };
+    if (!this.probeAxis) return { ok: false, message: 'Wähl zuerst rechts die Achse, X oder Z.' };
+    if (this.override <= 0) return { ok: false, message: 'Der Vorschubregler steht auf 0 %, so bewegt sich nichts.' };
+    const check = this.probeCheck()!;
+    if (!check.ready) return { ok: false, message: `So trifft die Schneide den Knopf nicht. ${check.text}` };
+    this.jogKey = null;
+    this.probeRun = { axis: this.probeAxis, dir: buttonFor(tool, this.probeAxis) === 'unten' ? 1 : -1, rest: check.gap, phase: 'hin' };
+    this.onAction('messfahrt');
+    return { ok: true };
+  }
+
+  private updateProbe(dt: number): void {
+    const run = this.probeRun;
+    if (!run || this.override <= 0 || this.door === 'offen') return;
+    const way = Math.min(run.rest, (PROBE_FEED / 60) * this.override * dt);
+    run.rest -= way;
+    const sign = run.phase === 'hin' ? run.dir : -run.dir;
+    if (run.axis === 'X') this.pos.x += 2 * sign * way;
+    else this.pos.z += sign * way;
+    if (run.rest > 1e-9) return;
+    if (run.phase === 'hin') {
+      this.touchProbe(run.axis);
+      run.phase = 'zurueck';
+      run.rest = PROBE_RETRACT;
+      return;
+    }
+    this.probeRun = null;
+    this.probeAxis = null;
+    this.lastFree = { ...this.pos };
+  }
+
+  /** true = Bewegung frei; false = der Taster steht im Weg */
+  private checkProbe(tool: ToolEntry, shape: ToolShape, a: PathPoint, b: PathPoint, rapid: boolean): boolean {
     const rho = tool.noseRadius;
-    const left = shape.cutting.reduce((m, p) => Math.min(m, p.z), -rho);
-    const halfLeft = tool.kind === 'abstecher' ? -left : rho;
-    const overlapsZ = (c: PathPoint) => c.z + halfLeft > PROBE.zMin && c.z - halfLeft < PROBE.zMax - 0.0005;
-    const overlapsR = (c: PathPoint) => c.r + rho > PROBE.rMin && c.r - rho < PROBE.rMax - 0.0005;
-    if (!(overlapsZ(b) && overlapsR(b))) return true;
-    const wasAbove = a.r - rho >= PROBE.rMax - 0.001;
-    const wasRight = a.z - halfLeft >= PROBE.zMax - 0.001;
+    const left = leftReach(tool, shape);
+    if (!hitsProbe(b, rho, left) || hitsProbe(a, rho, left)) return true;
+    this.jogKey = null;
     if (rapid) {
       const euros = PROBE_DAMAGE.euros * this.damageRules.cost;
       this.book(PROBE_DAMAGE.label, PROBE_DAMAGE.minutes, euros);
-      this.probeOut = false;
-      this.say(`Im Eilgang in den Messtaster gefahren: ${fmt(euros)} € Schaden. Nimm zum Antasten die Taste ohne Eilgang oder das Handrad.`, 'warnung');
-      this.jogKey = null;
+      this.endToolMeasure();
+      this.say(`Im Eilgang in den Messtaster gefahren: ${fmt(euros)} € Schaden. Schalt den Eilgang aus, bevor du in seine Nähe kommst.`, 'warnung');
       return false;
     }
-    if (axis === 'X' && delta < 0 && wasAbove) {
-      this.pos = { ...this.pos, x: this.posFromCenter(tool, { z: a.z, r: PROBE.rMax + rho }).x };
-      this.touchProbe('X');
-      return false;
-    }
-    if (axis === 'Z' && delta < 0 && wasRight) {
-      this.pos = { ...this.pos, z: this.posFromCenter(tool, { z: PROBE.zMax + halfLeft, r: a.r }).z };
-      this.touchProbe('Z');
-      return false;
-    }
-    this.jogKey = null;
+    this.onAction('taster-hand');
+    if (!this.probeWarned) this.say('Halt, da ist der Messtaster. Von Hand wird er nicht berührt: Stell die Schneide vor den Knopf, wähl die Achse und drück NC-Start.', 'warnung');
+    this.probeWarned = true;
     return false;
   }
 
-  private touchProbe(axis: Axis): void {
+  private touchProbe(axis: ProbeAxis): void {
     const tool = this.tool;
-    this.jogKey = null;
-    this.lastFree = { ...this.pos };
-    if (!tool || this.probeTouched[axis]) return;
+    if (!tool) return;
     const truth = trueToolLengths(tool);
     this.probeTouched[axis] = true;
     const both = this.probeTouched.X && this.probeTouched.Z;
@@ -779,8 +850,7 @@ export class MachineSession {
     this.events.push({ type: 'taster', axis });
     if (both) this.book(`${tool.id} vermessen`, ACTION_MINUTES.werkzeugMessen);
     this.say(
-      `Länge ${axis} von ${tool.id}: ${fmt(now, 3)} mm (vorher ${fmt(old, 3)}).` +
-        (both ? ' Werkzeug ist vermessen.' : ` Jetzt noch ${axis === 'X' ? 'Z: rechts neben den Taster und in −Z' : 'X: über den Taster und in −X'} antasten.`),
+      `Länge ${axis} von ${tool.id}: ${fmt(now, 3)} mm (vorher ${fmt(old, 3)}).` + (both ? ' Werkzeug ist vermessen.' : ` Jetzt fehlt noch ${axis === 'X' ? 'Z am Knopf rechts' : 'X am Knopf oben'}.`),
       both ? 'gut' : 'info',
     );
   }
@@ -1003,7 +1073,7 @@ export class MachineSession {
     if (this.spindle.on) return { ok: false, message: 'Die Spindel dreht noch. Drück Reset, dann öffnet die Tür.' };
     this.door = 'offen';
     this.jogKey = null;
-    this.probeOut = false;
+    this.endToolMeasure();
     return { ok: true };
   }
 
@@ -1358,7 +1428,7 @@ export class MachineSession {
     const ready = this.ready();
     if (!ready.ok) return ready;
     if (mode === 'AUTO') {
-      this.probeOut = false;
+      this.endToolMeasure();
       this.jogKey = null;
       this.stopSpindle();
     }
@@ -1479,7 +1549,7 @@ export class MachineSession {
     if (coolant < COOLANT_LOW) items.push({ ok: true, hint: true, text: `KSS nur ${Math.round(coolant * 100)} %: mehr Verschleiß, rauere Flächen` });
     if (condition < CONDITION_LOW) items.push({ ok: true, hint: true, text: `Zustand ${Math.round(condition * 100)} %: Ausfälle drohen` });
     const result = this.nominal()?.result;
-    items.push({ ok: !!result && result.valid && !result.crash, text: result?.crash ? 'Simulation: Crash!' : result?.valid ? 'Simulation ohne Crash' : 'Programm hat Fehler' });
+    if (job.program.steps.length > 0) items.push({ ok: !!result && result.valid && !result.crash, text: result?.crash ? 'Simulation: Crash!' : result?.valid ? 'Simulation ohne Crash' : 'Programm hat Fehler' });
     return items;
   }
 
@@ -1553,6 +1623,7 @@ export class MachineSession {
     this.run?.stop();
     if (this.run?.state === 'stopp') this.stopSpindle();
     this.jogKey = null;
+    this.probeRun = null;
   }
 
   /** Reset: Spindel aus, Not-Aus lösen bzw. das angehaltene Programm abbrechen. */
@@ -1561,6 +1632,7 @@ export class MachineSession {
     this.onAction('reset');
     this.emergency = false;
     this.jogKey = null;
+    this.probeRun = null;
     const run = this.run;
     if (!run || run.state === 'fertig' || run.state === 'crash') {
       this.stopSpindle();
@@ -1582,6 +1654,7 @@ export class MachineSession {
     this.onAction('not-aus');
     this.emergency = true;
     this.jogKey = null;
+    this.probeRun = null;
     this.run?.stop();
     this.stopSpindle();
   }
@@ -1613,7 +1686,7 @@ export class MachineSession {
   /** Der Bediener geht weg. Nur ein eingefahrenes Programm darf allein zu Ende laufen. */
   walkAway(): void {
     this.jogKey = null;
-    this.probeOut = false;
+    this.endToolMeasure();
     if (this.run?.state === 'laeuft' && this.released) this.onAction('weggegangen');
     if (this.mode === 'JOG') this.stopSpindle();
     if (this.run?.state === 'laeuft' && !this.released) {
@@ -1685,6 +1758,7 @@ export class MachineSession {
     // Im Zeitraffer kann der Abstich schon vorbei sein: dann zählt, ob er gelaufen ist
     const reached = run.state === 'fertig' || run.stepIndex < 0 ? Number.POSITIVE_INFINITY : run.stepIndex;
     const parted = run.config.program.steps.some((step, i) => i <= reached && step.kind === 'stechen' && step.operation === 'abstechen');
+    clamp.stock.dropNeedle();
     clamp.stock.breakNecks(parted ? NUB.radius : NECK_RADIUS);
     const pieces = clamp.stock.pieces();
     if (pieces.length < 2) return;

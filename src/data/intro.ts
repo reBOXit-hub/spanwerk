@@ -15,14 +15,14 @@ export interface IntroLine {
 export const INTRO: readonly IntroLine[] = [
   {
     stage: 'brief', speaker: 'brief',
-    text: 'Hallo!\n\nWenn du das liest, dreht bei mir keiner mehr. Vierzig Jahre Späne sind genug.\n\nDie Garage, die Maschine und was im Regal liegt, das gehört jetzt dir. Auf dem Konto sind noch 2.000 Euro, mach was draus.\n\nDie Bauer ist von 1994, aber ehrlich. Behandle sie gut, dann hält sie dich länger aus als jeder Chef.\n\nUnd wenn du nicht weiterweißt, frag Heinz von nebenan. Der weiß alles und sagt es auch.\n\nDein Großonkel Albert',
+    text: 'Hallo!\n\nNach vierzig Jahren an der Drehmaschine ist für mich Schluss. Die Hände machen nicht mehr mit, und die Enkel wollen auch etwas von mir haben.\n\nDie Garage, die Maschine und alles, was im Regal liegt, gehört ab heute dir. Auf dem Konto sind noch 2.000 Euro, damit kommst du über den Anfang.\n\nDie Bauer ist von 1994. Pflege sie gut, dann läuft sie noch viele Jahre.\n\nUnd wenn du nicht weiterweißt, frag Heinz von nebenan. Er war Zerspanungsmeister und erklärt gern.\n\nDein Großonkel Albert',
   },
   { stage: 'ankunft', speaker: 'erzaehler', text: 'Ein paar Tage später, kurz nach Sonnenaufgang. Du stehst zum ersten Mal vor deiner Werkstatt.', caption: 'Montag, kurz vor sechs' },
-  { stage: 'ankunft', speaker: 'heinz', mood: 'freut', text: 'Da bist du ja! Heinz mein Name, Zerspanungsmeister, seit drei Jahren in Rente und seit drei Jahren in Alberts Werkstatt.' },
-  { stage: 'ankunft', speaker: 'heinz', mood: 'normal', text: 'Albert und ich haben hier manche Nacht durchgedreht. Er hat immer gesagt: Das Programm schreibt der Chef, den Rest lernt man.' },
-  { stage: 'tor', speaker: 'heinz', mood: 'zeigt', text: 'So, hereinspaziert. Pass auf die Katze auf, die heißt Span und gehört zum Inventar.' },
-  { stage: 'tor', speaker: 'heinz', mood: 'normal', text: 'Riechst du das? Kühlschmierstoff und Kaffee. So riecht Arbeit, die Spaß macht.' },
-  { stage: 'maschine', speaker: 'heinz', mood: 'zeigt', text: 'Und das ist sie: die Bauer DL 180. Älter als mancher Azubi, aber auf zwei Hundertstel genau, wenn man sie lässt.' },
-  { stage: 'maschine', speaker: 'heinz', mood: 'ernst', text: 'Sie tut genau das, was du ihr sagst. Auch den Unsinn. Darum lernen wir das in Ruhe und der Reihe nach.' },
-  { stage: 'maschine', speaker: 'heinz', mood: 'freut', text: 'Bring die Werkstatt wieder zum Laufen, dann wird aus der Garage ein richtiger Betrieb. Na dann, an die Arbeit, Chef!' },
+  { stage: 'ankunft', speaker: 'heinz', mood: 'freut', text: 'Guten Morgen, da bist du ja! Ich bin Heinz, Zerspanungsmeister im Ruhestand und der Nachbar von Albert.' },
+  { stage: 'ankunft', speaker: 'heinz', mood: 'normal', text: 'Albert und ich haben hier viele Teile zusammen gedreht. Er hat mich gebeten, dir am Anfang alles zu zeigen.' },
+  { stage: 'tor', speaker: 'heinz', mood: 'zeigt', text: 'So, hereinspaziert. Pass auf die Katze auf, die heißt Span und wohnt hier.' },
+  { stage: 'tor', speaker: 'heinz', mood: 'normal', text: 'Riechst du das? Kühlschmierstoff und frischer Kaffee, so fängt hier jeder Arbeitstag an.' },
+  { stage: 'maschine', speaker: 'heinz', mood: 'zeigt', text: 'Und das ist sie: die Bauer DL 180. Älter als mancher Facharbeiter, aber sie hält immer noch zwei Hundertstel.' },
+  { stage: 'maschine', speaker: 'heinz', mood: 'ernst', text: 'Sie macht genau das, was im Programm steht, auch wenn es falsch ist. Darum gehen wir alles in Ruhe und der Reihe nach durch.' },
+  { stage: 'maschine', speaker: 'heinz', mood: 'freut', text: 'Wenn du die ersten Aufträge sauber ablieferst, wird aus der Garage bald ein richtiger Betrieb. Dann fangen wir an!' },
 ];

@@ -1,4 +1,4 @@
-import type { PartDefinition, PartDimension } from '../data/parts';
+import type { PartDefinition, PartDimension, PartOutlinePoint } from '../data/parts';
 import { formatDecimal } from '../core/decimal';
 import { measurePart, type MeasurementResult, type MeasurementStatus } from './measurement';
 import type { StockProfile } from './stock';
@@ -40,6 +40,61 @@ export interface PartInspection {
   surfaces: SurfaceResult[];
   /** Merkmale, die wirklich außerhalb der Toleranz liegen (der Spieler sieht das erst beim Messen) */
   trulyBad: string[];
+  /** Stelle, an der die Form nicht zur Zeichnung passt, z. B. ein Absatz zu viel */
+  form: FormError | null;
+}
+
+/** Abweichung der Form: Ist- und Soll-Ø an der Stelle z */
+export interface FormError {
+  z: number;
+  actual: number;
+  nominal: number;
+}
+
+/** So weit dürfen Schultern in Z und die Fläche im Radius von der Zeichnung weg sein, bevor die Form nicht stimmt (mm) */
+const FORM_LIMIT = { z: 0.7, r: 0.45 } as const;
+
+function outlineRadii(outline: readonly PartOutlinePoint[], z: number): [number, number] {
+  let min = Number.POSITIVE_INFINITY;
+  let max = 0;
+  for (let i = 0; i < outline.length - 1; i++) {
+    const a = outline[i]!;
+    const b = outline[i + 1]!;
+    const lo = Math.max(Math.min(a.z, b.z), z - FORM_LIMIT.z);
+    const hi = Math.min(Math.max(a.z, b.z), z + FORM_LIMIT.z);
+    if (lo > hi + 1e-9) continue;
+    const at = (x: number) => (Math.abs(a.z - b.z) < 1e-9 ? null : (a.diameter + ((b.diameter - a.diameter) * (x - a.z)) / (b.z - a.z)) / 2);
+    for (const r of [at(lo) ?? a.diameter / 2, at(hi) ?? b.diameter / 2]) {
+      min = Math.min(min, r);
+      max = Math.max(max, r);
+    }
+  }
+  return [min, max];
+}
+
+/**
+ * Vergleicht die ganze Kontur mit der Zeichnung. Die Prüfmaße liegen nur an einzelnen Stellen, ein
+ * versehentlich gedrehter Absatz fiele ihnen nicht auf. Nach der 1. Spannung (full = false) darf
+ * hinten noch Material stehen, fehlen darf aber nirgends welches.
+ */
+export function findFormError(part: PartDefinition, stock: StockProfile, full: boolean): FormError | null {
+  const back = Math.min(...part.outline.map((p) => p.z));
+  let worst: FormError | null = null;
+  let size = 0;
+  for (let z = -FORM_LIMIT.z; z > back + FORM_LIMIT.z; z -= 0.1) {
+    const r = stock.outerRadiusAt(z);
+    if (r === null) continue;
+    const [min, max] = outlineRadii(part.outline, z);
+    const off = r < min - FORM_LIMIT.r ? min - r : full && r > max + FORM_LIMIT.r ? r - max : 0;
+    if (off <= size) continue;
+    size = off;
+    worst = { z: Math.round(z * 10) / 10, actual: Math.round(r * 20) / 10, nominal: Math.round((r < min ? min : max) * 20) / 10 };
+  }
+  return worst;
+}
+
+export function describeForm(e: FormError): string {
+  return `bei Z ${formatDecimal(e.z, 1)} ist das Teil Ø ${formatDecimal(e.actual, 1)} statt Ø ${formatDecimal(e.nominal, 1)}`;
 }
 
 /** Ist das Teil der Form nach fertig, oder braucht es noch eine Spannung? */
@@ -85,7 +140,7 @@ function measured(part: PartDefinition, full: boolean, stock: StockProfile): Mea
 }
 
 /** Was wirklich nicht stimmt: Maße, Oberflächen, Butzen */
-function judgeAll(part: PartDefinition, full: boolean, stock: StockProfile): { truth: MeasurementResult[]; surfaces: SurfaceResult[]; bad: string[] } {
+function judgeAll(part: PartDefinition, full: boolean, stock: StockProfile): { truth: MeasurementResult[]; surfaces: SurfaceResult[]; bad: string[]; form: FormError | null } {
   const truth = measured(part, full, stock);
   const surfaces = measureSurfaces(surfacesForSetup(part, 1, full ? 1 : 2), stock);
   // Auch ohne Oberflächenangabe darf ein fertiges Teil keinen Butzen haben
@@ -93,13 +148,15 @@ function judgeAll(part: PartDefinition, full: boolean, stock: StockProfile): { t
     surfaces.push({ surface: { id: 'butzen', label: 'Rückseite', kind: 'stirn-hinten', ra: 12.5 }, ra: null, ok: false, nub: true });
   }
   const bad = [...truth.filter((t) => t.actual === null || judge(caliperReading(t.actual), t.lowerLimit, t.upperLimit) !== 'passend').map((t) => t.dimension.id), ...surfaces.filter((s) => !s.ok).map((s) => s.surface.id)];
-  return { truth, surfaces, bad };
+  const form = findFormError(part, stock, full);
+  if (form) bad.push('form');
+  return { truth, surfaces, bad, form };
 }
 
 export function createInspection(nr: number, part: PartDefinition, side: 1 | 2, stock: StockProfile): PartInspection {
   const next = suggestNext(part, stock, side);
   const full = side === 2 || next.finished;
-  const { truth, surfaces, bad } = judgeAll(part, full, stock);
+  const { truth, surfaces, bad, form } = judgeAll(part, full, stock);
   return {
     nr,
     partId: part.id,
@@ -112,13 +169,15 @@ export function createInspection(nr: number, part: PartDefinition, side: 1 | 2, 
     decision: 'offen',
     surfaces,
     trulyBad: bad,
+    form,
   };
 }
 
 /** Der Spieler erklärt das Teil für fertig: jetzt zählt die ganze Zeichnung. */
 export function judgeFinished(inspection: PartInspection, part: PartDefinition): void {
-  const { surfaces, bad } = judgeAll(part, true, inspection.stock);
+  const { surfaces, bad, form } = judgeAll(part, true, inspection.stock);
   inspection.surfaces = surfaces;
+  inspection.form = form;
   inspection.trulyBad = bad;
 }
 
@@ -143,6 +202,7 @@ export function describeIssues(inspection: PartInspection, part: PartDefinition)
     if (reading === null || (t.dimension.kind === 'chamfer' && reading < 0.05)) issues.push({ text: `${name}: fehlt`, cause: 'fehlt' });
     else issues.push({ text: `${name}: ${formatDecimal(reading, 2)} mm, erlaubt ${formatDecimal(t.lowerLimit, 3)} bis ${formatDecimal(t.upperLimit, 3)} mm`, cause: status === 'uebermass' ? 'uebermass' : 'untermass' });
   }
+  if (inspection.form) issues.push({ text: `Form: ${describeForm(inspection.form)}`, cause: inspection.form.actual < inspection.form.nominal ? 'untermass' : 'uebermass' });
   for (const s of inspection.surfaces) {
     if (s.ok) continue;
     if (s.nub) issues.push({ text: `${s.surface.label}: Butzen steht noch`, cause: 'butzen' });
@@ -150,6 +210,19 @@ export function describeIssues(inspection: PartInspection, part: PartDefinition)
     else issues.push({ text: `${s.surface.label}: Ra ${formatDecimal(s.ra, 1)} µm, erlaubt Ra ${formatDecimal(s.surface.ra, 1)} µm`, cause: 'oberflaeche' });
   }
   return issues;
+}
+
+/** Was an diesem Teil nicht zur Zeichnung passt, in kurzen Sätzen; leer = in Ordnung */
+export function partProblems(inspection: PartInspection, part: PartDefinition): string[] {
+  const problems: string[] = inspection.form ? [describeForm(inspection.form)] : [];
+  for (const t of measured(part, inspection.full, inspection.stock)) {
+    if (!inspection.trulyBad.includes(t.dimension.id)) continue;
+    const name = t.dimension.kind === 'length' ? `die Länge ${t.dimension.label}` : t.dimension.kind === 'chamfer' ? `die Fase ${t.dimension.label}` : t.dimension.label;
+    if (t.actual === null || (t.dimension.kind === 'chamfer' && t.actual < 0.05)) problems.push(`${name} fehlt`);
+    else problems.push(`${name} ist ${formatDecimal(caliperReading(t.actual), 2)} mm`);
+  }
+  for (const s of inspection.surfaces) if (!s.ok) problems.push(s.nub ? 'der Butzen steht noch' : `${s.surface.label} ist zu rau`);
+  return problems;
 }
 
 /** Ein Merkmal messen und ins Protokoll schreiben. */

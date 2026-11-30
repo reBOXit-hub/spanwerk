@@ -234,6 +234,7 @@ export const ORDER_CSS = `
 .ws-quest { padding:3px 6px 4px; color:#f4efe6; background:#2b1f16e6; border:1px solid #8a5a34; border-left:3px solid #f2c230; border-radius:4px; box-shadow:0 2px 4px #00000080; }
 .ws-quest.late { border-left-color:#e0503c; }
 .ws-quest.fertig { border-left-color:#7ccf6a; }
+.ws-quest.lesson { border-left-color:#7ccf6a; }
 .ws-quest.maschine { border-left-color:#3fbfb0; }
 .ws-quest-head { display:flex; justify-content:space-between; gap:4px; color:#e0b98a; font-size:8px; line-height:9px; }
 .ws-quest b { display:block; font-size:9px; line-height:11px; }

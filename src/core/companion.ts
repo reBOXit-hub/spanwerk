@@ -1,4 +1,6 @@
+import { LESSON_IDS } from '../data/lessonIds';
 import type { Game } from './game';
+import { tutorialDone } from './tutorialState';
 import { TILE, type Placed, type Point, type TileMap } from './grid';
 
 /** Meister Heinz in der Werkstatt: läuft mit, geht voraus und zeigt, wo es weitergeht. */
@@ -113,9 +115,16 @@ export class Companion {
   }
 }
 
-/** Ist Heinz gerade da? Im Tutorial immer, sonst in den ersten Tagen und morgens auf einen Kaffee. */
+/**
+ * Ist Heinz gerade da? Beim ersten Durchgang durchs Tutorial immer, auch wenn man es unterbrochen hat;
+ * davor in den ersten Tagen und morgens auf einen Kaffee. Ist das Tutorial geschafft, kommt er nicht mehr,
+ * auch nicht beim Wiederholen einer Lektion.
+ */
 export function heinzPresent(game: Game, teaching: boolean): boolean {
-  return teaching || game.clock.day <= 2 || game.clock.minute < 8 * 60;
+  const t = game.tutorial;
+  if (t.paused) return true;
+  if (teaching) return t.lesson === null || !t.finished.includes(t.lesson);
+  return !tutorialDone(t, LESSON_IDS) && (game.clock.day <= 2 || game.clock.minute < 8 * 60);
 }
 
 /** Was Heinz sagt, wenn man ihn anspricht und er gerade nichts erklärt */

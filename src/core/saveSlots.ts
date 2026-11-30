@@ -37,6 +37,11 @@ export function saveInfo(save: SaveData, savedAt = save.savedAt): SaveInfo {
   return { company: save.company, day: save.day, minute: save.minute, money: save.balance, playSeconds: save.playSeconds, difficulty: save.difficulty, savedAt };
 }
 
+/** Neueste zuerst (Stände ohne Zeit aus älteren Versionen ans Ende) */
+export function newestFirst<T extends { info: SaveInfo }>(entries: readonly T[]): T[] {
+  return [...entries].sort((a, b) => b.info.savedAt - a.info.savedAt);
+}
+
 /** Der Platz, den der nächste Autosave überschreibt: ein leerer, sonst der älteste */
 export function nextAutoSlot(entries: readonly SlotEntry[]): SlotId {
   const free = AUTO_SLOTS.find((slot) => !entries.some((e) => e.slot === slot));

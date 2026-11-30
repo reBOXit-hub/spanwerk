@@ -13,7 +13,8 @@ import { BREAKDOWN_REPAIR, COOLANT_FILL, SERVICE } from '../data/upkeep';
 import { GameClock, type GameSpeed } from './clock';
 import { Economy } from './economy';
 import { DEFAULT_COMPANY, type SaveData } from './save';
-import { addSamples, createDefaultTestbenchState, createTutorialLibrary, createTutorialPrograms, type ManagedProgram, type TestbenchState } from './programStore';
+import type { Program } from '../cnc/program';
+import { addSamples, createDefaultTestbenchState, emptyProgram, createTutorialLibrary, createTutorialPrograms, type ManagedProgram, type TestbenchState } from './programStore';
 import { createTutorialData, type HelpLevel, type TutorialData } from './tutorialState';
 import { findDifficulty, type DifficultyData, type DifficultyId } from '../data/difficulty';
 import { FIRST_LESSON } from '../data/lessonIds';
@@ -163,6 +164,21 @@ export class Game {
     if (!file) return;
     if (!own) this.library.managerPrograms.push(file);
     this.library = { ...this.library, activeProgramId: file.id, program: structuredClone(file.program), materialId: file.materialId, partId: file.partId, tutorial: file.tutorial };
+    this.libraryVersion++;
+  }
+
+  /** Programm auf der Steuerung ändern (das Tutorial verstellt Werte, die der Spieler richtigstellen soll) */
+  editProgram(change: (program: Program) => void): void {
+    const program = structuredClone(this.library.program);
+    change(program);
+    const id = this.library.activeProgramId;
+    this.library = { ...this.library, program, managerPrograms: this.library.managerPrograms.map((f) => (f.id === id ? { ...f, program: structuredClone(program) } : f)) };
+    this.libraryVersion++;
+  }
+
+  /** Kein Programm auf der Steuerung: Die ersten Lektionen üben von Hand an einer Stange. */
+  clearProgram(): void {
+    this.library = { ...this.library, ...emptyProgram() };
     this.libraryVersion++;
   }
 
@@ -346,7 +362,7 @@ export class Game {
     this.justCompleted = order;
   }
 
-  /** Fertigen Auftrag verschicken: Abnahme, Zahlung und Ruf sofort; Reklamationen kommen morgens per E-Mail. */
+  /** Fertigen Auftrag verschicken: Abnahme, Zahlung und Marktstellung sofort; Reklamationen kommen morgens per E-Mail. */
   shipOrder(orderId: number): StoreResult {
     const order = this.orders.find(orderId);
     if (!order || order.status !== 'fertig' || order.parts.length < order.quantity) return { ok: false, message: 'Dieser Auftrag ist nicht versandbereit.' };
@@ -433,7 +449,7 @@ export class Game {
     this.session.setTables(result.table, this.session.workOffsets);
     this.session.onTablesChanged(this.session.toolTable, this.session.workOffsets);
     this.economy.book(this.clock.day, `Werkzeug ${result.id}`, -product.price);
-    return { ok: true, message: `${result.id} liegt im Magazin. An der Maschine lädst du es unter OFS in den Revolver.` };
+    return { ok: true, message: `${result.id} liegt im Werkzeugwagen. An der Maschine lädst du es unter OFS in den Revolver.` };
   }
 
   buyPlates(type: PlateType, count: number): StoreResult {

@@ -1,9 +1,9 @@
 import { findTool } from '../../cnc/toolTable';
 import { buildProgram, programDone } from '../../core/programTasks';
 import { createDefaultHeader } from '../../cnc/program';
-import type { Lesson, LessonStep, StepContext } from '../../core/tutorial';
+import type { Lesson, StepContext } from '../../core/tutorial';
 import type { Game } from '../../core/game';
-import { allMeasured, clamped, doorShut, inAuto, inJog, offsetTool, onPart, TOOLS } from './helpers';
+import { barSetupSteps, inAuto, inJog, offsetTool, TOOLS } from './helpers';
 import { BOLT } from './tasks';
 
 const session = (c: StepContext) => c.game.session;
@@ -13,7 +13,9 @@ const run = (c: StepContext) => session(c).run;
 const started = (c: StepContext) => run(c) !== null || session(c).fallen !== null || session(c).inspection !== null || session(c).released;
 
 /** Ohne eigenes Programm (Lektion 4 übersprungen) liegt das Muster bereit. */
-function ensureBolt(game: Game): void {
+function ensureBolt(game: Game, fresh: boolean): void {
+  // der Einzelsatz soll in dieser Lektion von Hand eingeschaltet werden
+  if (fresh && !game.session.busy) game.session.single = 'aus';
   const own = game.library.managerPrograms.find((f) => f.partId === BOLT.partId && programDone(f.program, BOLT));
   if (own) {
     if (game.library.activeProgramId !== own.id) game.activateProgram(own.id);
@@ -26,32 +28,6 @@ function ensureBolt(game: Game): void {
     });
   }
   game.activateProgram(id);
-}
-
-/** Rohteil spannen, auch für spätere Lektionen */
-export function clampStep(partId: string, length: () => string, voll: string, teaches: LessonStep['teaches'] = ['spannen']): LessonStep {
-  return {
-    id: 'spannen', goal: 'Spann das Rohteil und mach die Tür zu', place: 'jog', teaches,
-    voll,
-    normal: () => `Tür auf, Futter anklicken, Stange auf ${length()} mm spannen (ZB plus ZA aus dem Programmkopf), Tür zu.`,
-    marks: (c) => {
-      const s = session(c);
-      if (c.ui.control?.dialog === 'rohteil') return Math.abs(c.ui.control.clampLength - s.requiredProtrusion) > 0.3 ? ['sel:.mc-slider'] : ['text:Spannen (Enter)'];
-      if (clamped(c)) return ['panel:Tür'];
-      return s.door === 'zu' ? ['panel:Tür'] : ['area:futter'];
-    },
-    advice: (c) => {
-      const s = session(c);
-      if (s.fallen) return 'In den Spänen liegt noch ein Teil. Nimm es zuerst heraus.';
-      if (s.clamp && !s.clamp.touched && s.clamp.kind === 'stange' && Math.abs(s.clamp.protrusion - s.requiredProtrusion) > 0.6) return `Es sind ${Math.round(s.clamp.protrusion)} mm gespannt, das Programm will ${Math.round(s.requiredProtrusion * 10) / 10} mm. Spann noch einmal.`;
-      return null;
-    },
-    done: (c) => {
-      const s = session(c);
-      if (!onPart(c, partId) || !clamped(c) || s.job?.part?.id !== partId) return false;
-      return (doorShut(c) && Math.abs(s.clamp!.protrusion - s.requiredProtrusion) <= 0.6) || s.busy || s.clamp!.finished;
-    },
-  };
 }
 
 /** Lektion 5: das Programm einfahren, messen und freigeben */
@@ -78,36 +54,27 @@ export const LESSON_5: Lesson = {
       voll: 'Auf dem Bildschirm steht die Prüfliste: Rohteil, Werkzeuge, Nullpunkt, Simulation. Alles muss grün sein, bevor du startest. Ein rotes Kreuz sagt dir genau, was noch fehlt.',
       marks: ['sel:.mc-sub'],
     },
-    clampStep(BOLT.partId, () => '39', 'Der Bolzen braucht mehr Länge: ZB 38 plus ZA 1 macht 39 mm. Tür auf, Futter anklicken, Schieber auf 39 mm, „Spannen“ und Tür wieder zu.'),
-    {
-      id: 'werkzeuge', goal: 'Alle drei Werkzeuge sind vermessen', place: 'jog', teaches: ['werkzeug-vermessen'],
-      voll: () => `Alle drei Werkzeuge müssen vermessen sein: ${TOOLS.join(', ')}. Was rot ist, holst du mit „Rev. ▸“ und „Werkzeug vermessen“ nach.`,
-      marks: ['soft:Werkzeug vermessen', 'panel:Rev. ▸'],
-      done: allMeasured,
-    },
-    {
-      id: 'nullpunkt', goal: 'Setz den Nullpunkt mit „Auto“', place: 'jog', teaches: ['nullpunkt-auto'],
-      voll: 'Jedes Programm bekommt seinen Nullpunkt. „Werkstück vermessen“ und dann „Auto“, wie eben.',
-      marks: (c) => (c.ui.control?.panel === 'werkstueck' ? ['soft:Auto'] : ['soft:Werkstück vermessen']),
-      done: (c) => session(c).zeroState === 'ok' && onPart(c, BOLT.partId),
-      requires: ['spannen'],
-    },
+    ...barSetupSteps({
+      key: '', partId: BOLT.partId, length: '39', past: started,
+      intro: 'Der Bolzen braucht mehr Länge als vorhin: ZB 38 plus ZA 1 macht 39 mm. Tür auf, Futter anklicken, Schieber auf 39 mm, „Spannen“ und Tür wieder zu.',
+    }),
     {
       id: 'auto', goal: 'Drück AUTO', place: 'maschine', teaches: ['bedientasten'],
-      voll: 'In AUTO fährt die Maschine dein Programm. Drück AUTO.',
+      voll: 'Die Werkzeuge hast du schon vermessen, der Nullpunkt sitzt. In AUTO fährt die Maschine jetzt dein Programm: Drück AUTO.',
+      normal: 'In AUTO fährt die Maschine dein Programm. Drück AUTO.',
       marks: ['mode:AUTO'],
       done: inAuto,
       requires: ['spannen', 'nullpunkt'],
     },
     {
       id: 'einzelsatz', goal: 'Schalt den Einzelsatz ein', place: 'auto', teaches: ['einzelsatz'],
-      voll: 'Beim Einfahren soll die Maschine immer wieder anhalten. Halt 1 stoppt nach jeder einzelnen Bewegung, Halt 2 nach jedem Zyklus. Nimm Halt 2, die Taste 1S schaltet ihn auch ein und aus.',
-      marks: ['soft:Halt 2', 'mode:1S'],
+      voll: 'Beim Einfahren soll die Maschine immer wieder anhalten, das ist der Einzelsatz. Drück 1S: Unten erscheinen Halt 1, er stoppt nach jeder Bewegung, und Halt 2, er stoppt nach jedem Zyklus. Nimm Halt 2.',
+      marks: (c) => (session(c).single === 'aus' ? ['mode:1S'] : ['soft:Halt 2']),
       done: (c) => session(c).single !== 'aus',
     },
     {
       id: 'regler', goal: 'Vorschubregler auf 30 % oder weniger', place: 'auto', teaches: ['vorschubregler'],
-      voll: 'Und den Vorschubregler runter auf 30 %. Passiert jetzt doch etwas, ist der Schaden kleiner und du hast Zeit für NC-Stopp.',
+      voll: 'Dreh den Vorschubregler auf 30 %. Das ist nicht unbedingt nötig, gibt aber Sicherheit: Stimmt eine Werkzeuglänge oder der Nullpunkt nicht, siehst du es früher und hast Zeit für NC-Stopp. Und falls es doch kracht, ist der Schaden kleiner.',
       marks: ['sel:.mc-knob'],
       done: (c) => session(c).override <= 0.3 && session(c).override > 0,
     },
@@ -182,9 +149,16 @@ export const LESSON_5: Lesson = {
       requires: ['entnehmen'],
     },
     {
-      id: 'ruestprotokoll', goal: 'Was das gekostet hat', place: 'maschine', mood: 'zeigt', teaches: ['ruestprotokoll', 'freigabe'],
-      voll: 'Im Rüstprotokoll steht, wie viel Zeit jeder Handgriff gebraucht hat. Beim Nachdenken steht die Uhr, beim Arbeiten nicht. Rüsten lohnt sich darum erst bei mehreren Teilen so richtig.',
+      id: 'ruestprotokoll', goal: 'Öffne das Rüstprotokoll', place: 'maschine', mood: 'zeigt', teaches: ['ruestprotokoll', 'freigabe'],
+      voll: 'Drück „Rüstprotokoll“: Da steht, wie viel Zeit jeder Handgriff gebraucht hat. Beim Nachdenken steht die Uhr, beim Arbeiten nicht. Rüsten lohnt sich darum erst bei mehreren Teilen so richtig.',
       marks: ['soft:Rüstprotokoll'],
+      done: (c) => c.ui.control?.dialog === 'protokoll' || c.since('protokoll') > 0,
+    },
+    {
+      id: 'ruestprotokoll-zu', goal: 'Schließ das Rüstprotokoll wieder', place: 'maschine', teaches: ['ruestprotokoll'],
+      voll: 'Sieh es dir in Ruhe an. Mit „Schließen“ oder Esc geht das Fenster wieder zu.',
+      marks: ['text:Schließen (Esc)'],
+      done: (c) => c.ui.control?.dialog !== 'protokoll',
     },
     {
       id: 'korrektur', goal: 'Trag unter OFS → Verschleiß eine Korrektur ein', place: 'offset', teaches: ['verschleisskorrektur', 'ofs'],

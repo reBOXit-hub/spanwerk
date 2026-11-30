@@ -24,11 +24,10 @@ describe('Umstieg auf echte Spannbacken (M3)', () => {
 });
 
 describe('Testbench-Programmverwaltung', () => {
-  it('stellt T1 bis T3 im Tutorialordner bereit und startet mit T2', () => {
+  it('stellt T2 und T3 im Tutorialordner bereit und startet mit T2', () => {
     const state = createDefaultTestbenchState();
 
     expect(state.managerPrograms.map((file) => file.program.name)).toEqual([
-      'T1_PROBESTUECK_JOG',
       'T2_ANSCHLAGBOLZEN',
       'T3_DISTANZBOLZEN_S1',
       'T3_DISTANZBOLZEN_S2',

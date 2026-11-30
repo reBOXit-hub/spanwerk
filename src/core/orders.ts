@@ -35,7 +35,7 @@ export interface OrderDelivery {
   rush: number;
   penalty: number;
   total: number;
-  /** Änderung des Rufs und neuer Stand */
+  /** Änderung der Marktstellung (Punkte) und neuer Stand */
   reputation: number;
   reputationAfter: number;
   /** Der Kunde hat sich wegen schlechter Teile schon gemeldet */
@@ -98,6 +98,8 @@ export interface OrderBookData {
 
 /** So viele offene Anfragen liegen höchstens im Postfach. */
 const MAX_OPEN = 5;
+/** So viele Anfragen zurück zählt, wer sich zuletzt gemeldet hat */
+const CUSTOMER_MEMORY = 8;
 /** Mindestzugabe am Durchmesser (mm) */
 const MIN_STOCK = 2;
 
@@ -201,7 +203,7 @@ export class OrderBook {
     const farm = findCustomer('brinkmann')!;
     const random = createRandom(this.seed + 11);
     this.addInquiry(day, farm, 'hb-0008', 2, random);
-    this.addInquiry(day, farm, 'hb-0017', 3, random);
+    this.addInquiry(day, findCustomer('tornow')!, 'tt-1004', 3, random);
   }
 
   /** Übungsauftrag im Tutorial: eine Anfrage über zwei Zaunpfosten-Kappen mit reichlich Zeit */
@@ -219,19 +221,46 @@ export class OrderBook {
     const wanted = 1 + (random() < 0.5 ? 1 : 0) + (this.reputation >= 2 && random() < 0.5 ? 1 : 0);
     const customers = CUSTOMERS.filter((c) => c.reputation <= this.reputation);
     for (let i = 0; i < Math.min(wanted, MAX_OPEN - open); i++) {
-      // Ein neuer Kunde, der durch den Ruf dazukommt, meldet sich zuerst
+      // Ein neuer Kunde, der durch die Marktstellung dazukommt, meldet sich zuerst
       const fresh = customers.find((c) => c.reputation > 0 && !this.orders.some((o) => o.customerId === c.id));
-      const customer = fresh ?? pick(random, customers);
+      const customer = fresh ?? this.pickCustomer(random, customers);
       // Wer oft abgelehnt wird, fragt seltener an
       const refused = this.orders.filter((o) => o.customerId === customer.id && !o.replaces && (o.status === 'abgelehnt' || o.status === 'verfallen')).length;
       const done = this.orders.filter((o) => o.customerId === customer.id && (o.status === 'fertig' || o.status === 'geliefert')).length;
       if (refused > done + 3 && random() < 0.6) continue;
       const [lo, hi] = customer.levels;
       const level = lo + Math.floor(random() * (hi - lo + 1));
-      const partId = random() < 0.5 ? pick(random, customer.parts) : generatedPartId(level, Math.floor(random() * 1e6));
+      const own = this.pickPart(random, customer);
+      const partId = own && random() < 0.7 ? own : generatedPartId(level, Math.floor(random() * 1e6));
       const [qLo, qHi] = customer.quantity;
       this.addInquiry(day, customer, partId, qLo + Math.floor(random() * (qHi - qLo + 1)), random, fresh ? `${REFERRAL_TEXT}\n` : '');
     }
+  }
+
+  /** Kunden, die sich lange nicht gemeldet haben, sind eher wieder dran; nie zweimal hintereinander derselbe */
+  private pickCustomer(random: () => number, customers: readonly CustomerData[]): CustomerData {
+    const asked = this.orders.filter((o) => !o.replaces);
+    const last = asked.at(-1)?.customerId;
+    const others = customers.filter((c) => c.id !== last);
+    const pool = others.length > 0 ? others : customers;
+    const weights = pool.map((c) => {
+      const recent = asked.slice(-CUSTOMER_MEMORY).filter((o) => o.customerId === c.id).length;
+      return 1 / (1 + 2 * recent);
+    });
+    let rest = random() * weights.reduce((a, b) => a + b, 0);
+    for (let i = 0; i < pool.length; i++) {
+      rest -= weights[i]!;
+      if (rest <= 0) return pool[i]!;
+    }
+    return pool.at(-1)!;
+  }
+
+  /** Teil des Kunden, das nicht gerade erst dran war; null = alle waren vor Kurzem dran */
+  private pickPart(random: () => number, customer: CustomerData): string | null {
+    const recent = new Set(this.orders.filter((o) => o.customerId === customer.id).slice(-Math.max(2, customer.parts.length - 1)).map((o) => o.partId));
+    const open = new Set(this.active.map((o) => o.partId));
+    const pool = customer.parts.filter((id) => !recent.has(id) && !open.has(id));
+    return pool.length > 0 ? pick(random, pool) : null;
   }
 
   private addInquiry(day: number, customer: CustomerData, partId: string, quantity: number, random: () => number, opening = ''): Order | null {

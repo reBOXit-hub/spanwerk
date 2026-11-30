@@ -1,6 +1,6 @@
 import { TOOL_CATALOG, type ToolCatalog, type ToolData } from '../data/tools';
 import { drillTipZ, type AbspanenStep, type BohrenStep, type EdgeTreatment, type Program, type ProgramHeader, type SpeedMode, type StechenStep } from './program';
-import { activeTreatment, cornerContour, edgeCorners } from './edges';
+import { activeTreatment, cornerContour, edgeCorners, type EdgeCorner } from './edges';
 
 /**
  * Zyklus-Generator (Konzept Abschnitt 20, „Der CNC-Kern“ Punkt 2).
@@ -28,7 +28,10 @@ export interface Move {
   stepIndex: number;
   /** aktives Werkzeug (null, solange noch keins eingewechselt ist) */
   toolId: string | null;
-  /** Eckenradius rε des aktiven Werkzeugs in mm */
+  /**
+   * Eckenradius rε des aktiven Werkzeugs in mm. Bei Innenwerkzeugen (Bohrstange) negativ: Dort schneidet
+   * die Schneide oberhalb des Rundungsmittelpunkts, der geschnittene Ø ist 2 · (r + rε).
+   */
   noseRadius: number;
   /** Vorschub in mm/U (0 bei Eilgang) */
   feed: number;
@@ -67,6 +70,13 @@ class PathBuilder {
   speedMode: SpeedMode = 'V';
   speed = 0;
   toolDiameter: number | undefined = undefined;
+  /** −1 bei Innenwerkzeugen: Die Schneide liegt über dem Rundungsmittelpunkt */
+  noseSign: 1 | -1 = 1;
+  /**
+   * Rechenrahmen der Zyklen: +1 normal, −1 gespiegelt für die Innenbearbeitung. Gespiegelt rechnen die
+   * Außenzyklen mit negativen Radien; rapid, cut und approach drehen das Vorzeichen beim Speichern um.
+   */
+  frame: 1 | -1 = 1;
   /** Bohren: Planfläche und Tiefe, bis zu der die Späne zuletzt herausgeholt wurden */
   drill: { face: number; cleared: number } | null = null;
 
@@ -82,7 +92,7 @@ class PathBuilder {
       to: { ...to },
       stepIndex: this.stepIndex,
       toolId: this.toolId,
-      noseRadius: this.noseRadius,
+      noseRadius: this.noseSign * this.noseRadius,
       feed: type === 'vorschub' ? this.feed : 0,
       speedMode: this.speedMode,
       speed: this.speed,
@@ -98,29 +108,38 @@ class PathBuilder {
     this.pos = { ...to };
   }
 
+  /** Lage im Rechenrahmen des Zyklus */
+  get fpos(): PathPoint {
+    return { z: this.pos.z, r: this.frame * this.pos.r };
+  }
+
   rapid(z: number, r: number): void {
-    this.push('eilgang', { z, r });
+    this.push('eilgang', { z, r: this.frame * r });
   }
 
   cut(z: number, r: number): void {
-    this.push('vorschub', { z, r });
+    this.push('vorschub', { z, r: this.frame * r });
   }
 
-  /** Eilgang zu einem Punkt: nach unten zuerst in Z, nach oben zuerst in X (sicher am Rohteil vorbei). */
+  /**
+   * Eilgang zu einem Punkt: zum Material hin zuerst in Z, davon weg zuerst in X (sicher am Werkstück vorbei).
+   * Im gespiegelten Rahmen heißt das innen: aus der Bohrung erst in Z heraus, in die Bohrung erst radial vor dem Teil.
+   */
   approach(z: number, r: number): void {
-    if (r < this.pos.r) {
-      this.rapid(z, this.pos.r);
+    if (r < this.fpos.r) {
+      this.rapid(z, this.fpos.r);
       this.rapid(z, r);
     } else {
-      this.rapid(this.pos.z, r);
+      this.rapid(this.fpos.z, r);
       this.rapid(z, r);
     }
   }
 
-  changeTool(toolId: string, noseRadius: number): void {
+  changeTool(toolId: string, noseRadius: number, inner = false): void {
     this.toolChanges.push({ beforeMove: this.moves.length, stepIndex: this.stepIndex, toolId });
     this.toolId = toolId;
     this.noseRadius = noseRadius;
+    this.noseSign = inner ? -1 : 1;
   }
 }
 
@@ -138,6 +157,12 @@ function retract(b: PathBuilder, h: ProgramHeader): void {
   b.rapid(Math.max(b.pos.z, h.ZRA), b.pos.r);
 }
 
+/** Rückzug aus der Bohrung: erst in Z heraus auf ZRA, dann in X auf XRA. */
+function retractInner(b: PathBuilder, h: ProgramHeader): void {
+  b.rapid(Math.max(b.pos.z, h.ZRA), b.pos.r);
+  b.rapid(b.pos.z, Math.max(b.pos.r, h.XRA / 2));
+}
+
 /** Teilt eine Strecke in gleich große Schnitte, keiner größer als maxStep. */
 export function splitCuts(depth: number, maxStep: number): number[] {
   if (depth <= EPS) return [];
@@ -153,7 +178,23 @@ function cornerClearance(edge: EdgeTreatment | null, depth: number): number {
   return edge.mode === 'chamfer' ? rest : edge.value - Math.sqrt(Math.max(0, edge.value ** 2 - rest ** 2));
 }
 
-function abspanenLaengs(b: PathBuilder, h: ProgramHeader, s: AbspanenStep): void {
+/**
+ * Ecken eines Abspanschritts im Rechenrahmen: außen wie gehabt, innen an der Z-Achse gespiegelt
+ * (negative Radien), damit dieselben Zyklen auch in der Bohrung rechnen.
+ */
+function frameCorners(real: AbspanenStep, frame: 1 | -1, X1: number, Z1: number): EdgeCorner[] {
+  // X1 ist der wirkliche Ø (innen positiv)
+  const corners = edgeCorners({ ...real, X1, Z1 }, 0);
+  return frame > 0 ? corners : corners.map((c) => ({ ...c, r: -c.r, mirrored: false }));
+}
+
+/** Abspanschritt im Rechenrahmen: innen werden X0 und X1 negativ */
+function inFrame(s: AbspanenStep, frame: 1 | -1): AbspanenStep {
+  return frame > 0 ? s : { ...s, X0: -s.X0, X1: -s.X1 };
+}
+
+function abspanenLaengs(b: PathBuilder, h: ProgramHeader, real: AbspanenStep): void {
+  const s = inFrame(real, b.frame);
   const rho = b.noseRadius;
   const R0 = s.X0 / 2;
   const roughing = s.machining === 'schruppen';
@@ -178,51 +219,61 @@ function abspanenLaengs(b: PathBuilder, h: ProgramHeader, s: AbspanenStep): void
     b.rapid(zStart, rAbove);
   }
   // Schlichten, oder nach dem Schruppen die Fasen und Radien mit Aufmaß nachfahren
-  if (!roughing || [0, 1, 2].some((i) => activeTreatment(s.edges, i))) {
-    // Kontur mit optionaler Fase/Rundung an der Schulter
-    const rc = R1 + rho;
-    b.rapid(zStart, rc);
-    const shoulder = s.edges[1]!;
-    const shoulderSize = shoulder.mode === 'none' ? 0 : shoulder.value;
-    b.cut(zEnd + shoulderSize, rc);
-    if (shoulderSize > 0) {
-      const points = cornerPoints(
-        { z: zEnd + shoulderSize, r: rc },
-        { z: zEnd, r: rc + shoulderSize },
-        shoulder.mode,
-        shoulderSize,
-        { z: zEnd + shoulderSize, r: rc + shoulderSize },
-      );
-      for (const point of points) b.cut(point.z, point.r);
-    } else {
-      b.cut(zEnd, rc);
-    }
-    const backEdge = s.edges[2]!;
-    const backSize = backEdge.mode === 'none' ? 0 : backEdge.value;
-    b.cut(zEnd, R0 + rho - backSize);
-    if (backSize > 0) {
-      const points = cornerPoints(
-        { z: zEnd, r: R0 + rho - backSize },
-        { z: zEnd - backSize, r: R0 + rho },
-        backEdge.mode,
-        backSize,
-        { z: zEnd - backSize, r: R0 + rho - backSize },
-      );
-      for (const point of points) b.cut(point.z, point.r);
-    }
-    // im Vorschub unter 45° von der Kontur abheben (wie beim Schruppen)
-    b.cut(zEnd + h.SC, R0 + rho + h.SC);
-  }
+  if (!roughing || [0, 1, 2].some((i) => activeTreatment(s.edges, i))) laengsFinish(b, h, real, s, R0, R1, Z1);
 
   applyFrontEdge(b, h, s, R1 + rho);
 }
 
-function abspanenPlan(b: PathBuilder, h: ProgramHeader, s: AbspanenStep): void {
+/**
+ * Längs schlichten entlang der Kontur: Ø X1 nach hinten, Innenecke (Kante 2), Schulter nach außen,
+ * Außenkante (Kante 3). Die Schneidenradiuskorrektur rechnet offsetContour, so werden Fasen und Radien
+ * an beiden Ecken genau so groß wie programmiert.
+ */
+function laengsFinish(b: PathBuilder, h: ProgramHeader, real: AbspanenStep, s: AbspanenStep, R0: number, R1: number, Z1: number): void {
   const rho = b.noseRadius;
+  const frame = b.frame;
+  const corners = frameCorners(real, frame, frame * 2 * R1, Z1);
+  // die Außenkante liegt am Ø X0 (ohne Aufmaß)
+  const outerCorner = frameCorners(real, frame, real.X1, Z1).find((c) => c.index === 2);
+  const at = (index: number) => {
+    const corner = index === 2 ? outerCorner : corners.find((c) => c.index === index);
+    const treatment = corner ? activeTreatment(s.edges, index) : null;
+    return corner && treatment ? { treatment, contour: cornerContour(corner, treatment.value) } : null;
+  };
+  const contour: PathPoint[] = [{ z: s.Z0 + h.SC + rho, r: R1 }];
+  const inner = at(1);
+  if (inner) {
+    const { start, end, center } = inner.contour;
+    contour.push(start, ...cornerPoints(start, end, inner.treatment.mode, inner.treatment.value, center));
+  } else {
+    contour.push({ z: Z1, r: R1 });
+  }
+  const outer = at(2);
+  if (outer) {
+    const { start, end, center } = outer.contour;
+    contour.push(end, ...cornerPoints(end, start, outer.treatment.mode, outer.treatment.value, center));
+    // über die Kante hinaus, damit die Rundung ganz entsteht
+    contour.push({ z: start.z - h.SC, r: start.r + h.SC });
+  } else {
+    contour.push({ z: Z1, r: R0 + h.SC });
+  }
+  const path = offsetContour(contour, rho, -1);
+  const first = path[0]!;
+  b.rapid(first.z, first.r);
+  for (const point of path.slice(1)) b.cut(point.z, point.r);
+  // im Vorschub unter 45° von der Kontur abheben (wie beim Schruppen)
+  b.cut(b.fpos.z + h.SC, b.fpos.r + h.SC);
+}
+
+function abspanenPlan(b: PathBuilder, h: ProgramHeader, real: AbspanenStep): void {
+  const rho = b.noseRadius;
+  const frame = b.frame;
+  const s = inFrame(real, frame);
   const R0 = s.X0 / 2;
   const roughing = s.machining === 'schruppen';
   // geht die Fläche bis zur Mitte, gibt es dort kein Aufmaß: Sonst bliebe ein Zapfen stehen
-  const R1 = s.X1 / 2 + (roughing && s.X1 > 0 ? s.UX : 0);
+  const toCenter = frame > 0 && s.X1 <= 0;
+  const R1 = s.X1 / 2 + (roughing && !toCenter ? s.UX : 0);
   const Z1 = s.Z1 + (roughing ? s.UZ : 0);
   const rStart = R0 + h.SC + rho;
   const rEnd = R1 + rho;
@@ -230,7 +281,7 @@ function abspanenPlan(b: PathBuilder, h: ProgramHeader, s: AbspanenStep): void {
 
   b.approach(zAbove, rStart);
   if (roughing) {
-    const inner = R1 > 0 ? activeTreatment(s.edges, 1) : null;
+    const inner = !toCenter ? activeTreatment(s.edges, 1) : null;
     for (const depth of splitCuts(s.Z0 - Z1, s.infeed)) {
       const zc = s.Z0 - depth + rho;
       const rStop = rEnd + cornerClearance(inner, s.Z0 - depth - Z1);
@@ -243,7 +294,7 @@ function abspanenPlan(b: PathBuilder, h: ProgramHeader, s: AbspanenStep): void {
     b.rapid(zAbove, rStart);
   }
   // Schlichten, oder nach dem Schruppen die Fasen und Radien mit Aufmaß nachfahren
-  if (!roughing || edgeCorners(s).some((c) => activeTreatment(s.edges, c.index))) planFinish(b, h, s, R0, R1, Z1);
+  if (!roughing || frameCorners(real, frame, real.X1, real.Z1).some((c) => activeTreatment(s.edges, c.index))) planFinish(b, h, real, R0, R1, Z1);
 }
 
 /**
@@ -252,7 +303,8 @@ function abspanenPlan(b: PathBuilder, h: ProgramHeader, s: AbspanenStep): void {
  */
 function planFinish(b: PathBuilder, h: ProgramHeader, s: AbspanenStep, R0: number, R1: number, Z1: number): void {
   const rho = b.noseRadius;
-  const corners = edgeCorners({ ...s, X1: 2 * R1, Z1 }, 0);
+  const frame = b.frame;
+  const corners = frameCorners(s, frame, frame * 2 * R1, Z1);
   const at = (index: number) => {
     const corner = corners.find((c) => c.index === index);
     const treatment = corner ? activeTreatment(s.edges, index) : null;
@@ -269,7 +321,7 @@ function planFinish(b: PathBuilder, h: ProgramHeader, s: AbspanenStep, R0: numbe
     contour.push({ z: Z1, r: R0 + h.SC + rho });
   }
 
-  if (R1 <= 0) {
+  if (frame > 0 && R1 <= 0) {
     // bis zur Mitte: wie bisher endet die Schneidenmitte bei R1 + rε
     contour.push({ z: Z1, r: R1 + rho });
   } else {
@@ -292,11 +344,11 @@ function planFinish(b: PathBuilder, h: ProgramHeader, s: AbspanenStep, R0: numbe
 
   const path = offsetContour(contour, rho, 1);
   const first = path[0]!;
-  b.rapid(first.z, Math.max(first.r, b.pos.r));
+  b.rapid(first.z, Math.max(first.r, b.fpos.r));
   b.rapid(first.z, first.r);
   for (const point of path.slice(1)) b.cut(point.z, point.r);
   // im Vorschub unter 45° abheben
-  b.cut(b.pos.z + h.SC, b.pos.r + h.SC);
+  b.cut(b.fpos.z + h.SC, b.fpos.r + h.SC);
 }
 
 /**
@@ -526,22 +578,26 @@ export function generateToolpath(program: Program, tools: ToolCatalog = TOOL_CAT
     }
     if (b.toolId !== tool.id) {
       goToToolChangePoint(b, h);
-      b.changeTool(tool.id, tool.noseRadius);
+      b.changeTool(tool.id, tool.noseRadius, tool.kind === 'drehen-innen');
     }
+    const inner = step.kind === 'abspanen' && step.position === 'innen';
     b.feed = step.F;
     b.speedMode = step.speedMode;
     b.speed = step.speed;
     b.toolDiameter = step.kind === 'bohren' ? (tool.diameter ?? undefined) : undefined;
 
     if (step.kind === 'abspanen') {
+      b.frame = inner ? -1 : 1;
       if (step.direction === 'laengs') abspanenLaengs(b, h, step);
       else abspanenPlan(b, h, step);
+      b.frame = 1;
     } else if (step.kind === 'stechen') {
       stechen(b, h, step, tool.cuttingWidth);
     } else {
       bohren(b, h, step, tool);
     }
-    retract(b, h);
+    if (inner) retractInner(b, h);
+    else retract(b, h);
   });
 
   b.stepIndex = -1;

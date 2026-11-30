@@ -1,4 +1,4 @@
-import { drillGeometry, isDrillKind, type DrillKind, type ToolData } from '../data/tools';
+import { boringBarGeometry, drillGeometry, isDrillKind, type DrillKind, type ToolData } from '../data/tools';
 import { defaultOverhang } from './toolOverhang';
 
 /**
@@ -96,8 +96,63 @@ function drillShape(kind: DrillKind, diameter: number, pointAngle: number, overh
   };
 }
 
+/** Eckpunkte einer rhombischen Platte (Schneidenlage 3) um den Rundungsmittelpunkt */
+function insertCorners(rho: number, angle: number, le: number): { t1: Pt; t2: Pt; A: Pt; B: Pt; F: Pt } {
+  const eps = deg(angle);
+  const a1 = deg(MAIN_EDGE_ANGLE);
+  const a2 = a1 - eps;
+  const bis = (a1 + a2) / 2;
+  const e1 = { z: Math.cos(a1), r: Math.sin(a1) };
+  const e2 = { z: Math.cos(a2), r: Math.sin(a2) };
+  // theoretische (spitze) Schneidenecke T: auf der Winkelhalbierenden hinter dem Kreismittelpunkt
+  const dT = rho / Math.sin(eps / 2);
+  const T = { z: -Math.cos(bis) * dT, r: -Math.sin(bis) * dT };
+  const along = (e: Pt, len: number): Pt => ({ z: T.z + e.z * len, r: T.r + e.r * len });
+  // Berührpunkte der Schneiden am Kreis
+  const tangent = rho / Math.tan(eps / 2);
+  const t1 = along(e1, tangent);
+  const t2 = along(e2, tangent);
+  const A = along(e1, le); // Ende der Hauptschneide
+  const B = along(e2, le); // Ende der Nebenschneide
+  const F = { z: A.z + B.z - T.z, r: A.r + B.r - T.r }; // ferne Plattenecke
+  return { t1, t2, A, B, F };
+}
+
+/**
+ * Bohrstange (Schneidenlage 2): dieselbe Platte, an der Z-Achse gespiegelt, sodass das Material über
+ * der Schneide liegt. Darunter der runde Schaft, dessen Achse um die Spitzenhöhe unter der Spitze liegt,
+ * hinten die axiale Aufnahme am Revolver.
+ */
+function boringShape(tool: ToolData, overhang: number): ToolShape {
+  const rho = tool.noseRadius;
+  const le = tool.cuttingEdgeLength;
+  const flip = (p: Pt): Pt => ({ z: p.z, r: -p.r });
+  const { t1, t2, A, B, F } = insertCorners(rho, tool.insertAngle ?? 55, le);
+  const d = tool.diameter ?? 8;
+  const g = boringBarGeometry(d);
+  // Achse des Schafts relativ zum Rundungsmittelpunkt; die Spitze liegt rε über dem Mittelpunkt
+  const axis = rho - g.tipHeight;
+  const half = d / 2;
+  const front = rho + 0.5;
+  const end = Math.max(front + 1, overhang);
+  return {
+    noseRadius: rho,
+    cutting: [t2, B, A, t1].map(flip),
+    body: hullPolygon([flip(A), flip(F), flip(B), { z: end, r: axis - half }, { z: end, r: axis + half }, { z: front, r: axis + half }, { z: front, r: axis - half }]),
+    block: [
+      { z: end, r: axis - DRILL_HOLDER.radius },
+      { z: end + DRILL_HOLDER.length, r: axis - DRILL_HOLDER.radius },
+      { z: end + DRILL_HOLDER.length, r: axis + DRILL_HOLDER.radius },
+      { z: end, r: axis + DRILL_HOLDER.radius },
+    ],
+    insert: [t2, B, F, A, t1].map(flip),
+    cuttingEdgeLength: le,
+  };
+}
+
 export function buildToolShape(tool: ToolData & { overhang?: number }): ToolShape {
   const overhang = tool.overhang ?? defaultOverhang(tool);
+  if (tool.kind === 'drehen-innen') return boringShape(tool, overhang);
   if (isDrillKind(tool.kind)) {
     const d = tool.diameter ?? 8;
     return drillShape(tool.kind, d, tool.insertAngle ?? drillGeometry(tool.kind, d).pointAngle, overhang);
@@ -134,28 +189,9 @@ export function buildToolShape(tool: ToolData & { overhang?: number }): ToolShap
   if (tool.kind !== 'drehen-aussen' || tool.insertAngle === null) {
     return circleShape(tool.noseRadius);
   }
+  const { t1, t2, A, B, F } = insertCorners(tool.noseRadius, tool.insertAngle, tool.cuttingEdgeLength);
   const rho = tool.noseRadius;
-  const eps = deg(tool.insertAngle);
-  const a1 = deg(MAIN_EDGE_ANGLE);
-  const a2 = a1 - eps;
-  const bis = (a1 + a2) / 2;
-  const e1 = { z: Math.cos(a1), r: Math.sin(a1) };
-  const e2 = { z: Math.cos(a2), r: Math.sin(a2) };
-
-  // theoretische (spitze) Schneidenecke T: auf der Winkelhalbierenden hinter dem Kreismittelpunkt
-  const dT = rho / Math.sin(eps / 2);
-  const T = { z: -Math.cos(bis) * dT, r: -Math.sin(bis) * dT };
-  const along = (e: Pt, len: number): Pt => ({ z: T.z + e.z * len, r: T.r + e.r * len });
-
-  // Berührpunkte der Schneiden am Kreis
-  const tangent = rho / Math.tan(eps / 2);
-  const t1 = along(e1, tangent);
-  const t2 = along(e2, tangent);
   const le = tool.cuttingEdgeLength;
-  const A = along(e1, le); // Ende der Hauptschneide
-  const B = along(e2, le); // Ende der Nebenschneide
-  const F = { z: A.z + B.z - T.z, r: A.r + B.r - T.r }; // ferne Plattenecke
-
   const top = Math.max(A.r + 1, overhang);
   return {
     noseRadius: rho,
@@ -176,7 +212,8 @@ export function cuttingCapacity(shape: ToolShape): { radial: number; axial: numb
   const B = shape.cutting[1];
   const A = shape.cutting[2];
   if (!A || !B) return { radial: Number.POSITIVE_INFINITY, axial: Number.POSITIVE_INFINITY };
-  return { radial: A.r + shape.noseRadius, axial: B.z + shape.noseRadius };
+  // Bohrstange: gespiegelt, die Hauptschneide zeigt nach unten
+  return { radial: Math.abs(A.r) + shape.noseRadius, axial: B.z + shape.noseRadius };
 }
 
 /** Untere und obere Kante einer konvexen Hülle, beide von links nach rechts. */
@@ -204,6 +241,13 @@ export function convexHull(points: readonly Pt[]): Hull | null {
     upper.push(p);
   }
   return { lower, upper, zMin: pts[0]!.z, zMax: pts[pts.length - 1]!.z };
+}
+
+/** Konvexe Hülle als geschlossenes Vieleck im Umlaufsinn (zum Zeichnen) */
+export function hullPolygon(points: readonly Pt[]): Pt[] {
+  const hull = convexHull(points);
+  if (!hull) return [];
+  return [...hull.lower, ...hull.upper.slice(1, -1).reverse()];
 }
 
 /** Wert einer Hüllkante bei z (pick: kleinster oder größter Wert bei senkrechten Stücken). */

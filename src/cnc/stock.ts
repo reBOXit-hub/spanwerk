@@ -75,11 +75,16 @@ function total(segs: Intervals): number {
   return sum;
 }
 
+/**
+ * Radien, die ein Werkzeug bei z überdeckt. Reicht es über die Drehachse (r < 0, etwa ein Bohrer oder der
+ * Schaft einer Bohrstange), überstreicht es durch die Drehung alle Radien von 0 bis zum weitesten Punkt.
+ */
 function hullInterval(hull: Hull | null, z: number): [number, number] | null {
   if (!hull || z < hull.zMin || z > hull.zMax) return null;
   const lo = chainAt(hull.lower, z, 'min');
   const hi = chainAt(hull.upper, z, 'max');
-  return lo === null || hi === null ? null : [lo, hi];
+  if (lo === null || hi === null) return null;
+  return lo >= 0 ? [lo, hi] : [0, Math.max(-lo, hi)];
 }
 
 /** Rauheit von unbearbeitetem Material (Ra in µm) und von fertig vorgegebenen Konturen */

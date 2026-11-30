@@ -1,4 +1,4 @@
-import { drillLabel, type DrillKind, type ToolKind } from './tools';
+import { boringBar, drillLabel, type DrillKind, type ToolKind } from './tools';
 
 /** Sortiment des Werkzeughändlers (Konzept Abschnitt 8). Preise sind Startwerte fürs Balancing. */
 export type ToolCategory = 'Drehen außen' | 'Stechen' | 'Bohren' | 'Drehen innen' | 'Gewinde' | 'Fräsen' | 'Messmittel' | 'Spannmittel';
@@ -45,6 +45,15 @@ const drill = (kind: DrillKind, d: number, id: string, price: number, use: strin
   spec: { kind, diameter: d },
 });
 
+const bar = (d: number, price: number, use: string): ToolProduct => ({
+  id: `BOHRSTANGE_${d}`,
+  label: boringBar(d, '').label,
+  category: 'Drehen innen',
+  price,
+  use,
+  spec: { kind: 'drehen-innen', diameter: d, insertAngle: 55, noseRadius: 0.4 },
+});
+
 const locked = (id: string, label: string, category: ToolCategory, price: number, why: string): ToolProduct => ({ id, label, category, price, use: '', locked: why });
 
 const CYCLE = 'Lieferbar, sobald die Steuerung den Zyklus dafür hat.';
@@ -68,7 +77,8 @@ export const TOOL_PRODUCTS: readonly ToolProduct[] = [
   drill('senker', 16, 'SENKER_16', 32, 'Fasen 90° an Bohrungen bis Ø 16, entgraten'),
   drill('senker', 20, 'SENKER_20', 38, 'Fasen 90° an Bohrungen bis Ø 20, entgraten'),
   locked('REIBAHLE_10', 'Reibahle Ø 10 H7', 'Bohren', 45, CYCLE),
-  locked('BOHRSTANGE_12', 'Bohrstange Ø 12, WSP 55°', 'Drehen innen', 140, CYCLE),
+  bar(8, 135, 'kleine Bohrungen ab Ø 10 innen drehen und anfasen'),
+  bar(12, 150, 'Bohrungen ab Ø 16, stabiler und tiefer'),
   locked('GEWINDE_A60', 'Gewindedrehmeißel außen 60°', 'Gewinde', 150, CYCLE),
   locked('GEWINDE_I60', 'Gewindedrehmeißel innen 60°', 'Gewinde', 160, CYCLE),
   locked('SCHAFTFRAESER_8', 'Schaftfräser Ø 8', 'Fräsen', 55, 'Braucht angetriebene Werkzeuge an der Maschine.'),

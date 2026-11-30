@@ -451,7 +451,8 @@ export class TestbenchScene extends Phaser.Scene {
       const outward = corner.kind === 'outer' ? corner.side : -corner.side;
       labels.push({
         x: x + outward * 4,
-        y: y - 7,
+        // innen liegt das Material oben: Nummer unter der Ecke in die freie Bohrung
+        y: corner.mirrored ? y + 3 : y - 7,
         text: String(corner.index + 1),
         color: isFocus ? PALETTE.warnYellow : PALETTE.screenText,
         align: outward > 0 ? 'left' : 'right',

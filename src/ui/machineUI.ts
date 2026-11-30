@@ -767,7 +767,7 @@ export class MachineUI {
       {
         table: this.session.toolTable,
         current: this.tsmDraft.tool,
-        allowedKinds: ['drehen-aussen', 'abstecher', ...DRILL_KINDS],
+        allowedKinds: ['drehen-aussen', 'drehen-innen', 'abstecher', ...DRILL_KINDS],
         cycleName: 'T, S, M',
         note: 'Wählbar sind alle Werkzeuge im Revolver. Enter übernimmt, Esc bricht ab.',
         onPick: (id) => {

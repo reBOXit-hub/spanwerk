@@ -1,6 +1,6 @@
 import { isDrillKind, type ToolKind } from '../data/tools';
 import { defaultOverhang } from './toolOverhang';
-import { defaultLengths, type ToolEntry } from './toolTable';
+import { defaultLengths, isAxialTool, type ToolEntry } from './toolTable';
 
 /**
  * Wirkliche Werkzeuglängen. Die Werkzeugtabelle enthält, was die Steuerung GLAUBT;
@@ -46,9 +46,9 @@ export function trueToolLengths(tool: Pick<ToolEntry, 'id' | 'plateNo' | 'mountS
   const plateX = tool.plateNo > 0 ? (hash01(`${tool.id}:X:${tool.plateNo}`) - 0.5) * 0.1 : 0;
   const plateZ = tool.plateNo > 0 ? (hash01(`${tool.id}:Z:${tool.plateNo}`) - 0.5) * 0.1 : 0;
   return {
-    // weiter ausgespannt = länger (X ist ein Durchmessermaß)
+    // weiter ausgespannt = länger (X ist ein Durchmessermaß); axiale Werkzeuge werden in Z länger, das steckt schon in defaultLengths
     // Bohrwerkzeuge sitzen in der Drehmitte, ihre Länge X ist immer 0
-    X: isDrillKind(tool.kind) ? 0 : round3(base.X + 2 * ((tool.overhang ?? defaultOverhang(tool)) - defaultOverhang(tool)) + estimateError(`${tool.id}:X:${tool.mountSeed}`) + plateX),
+    X: isDrillKind(tool.kind) ? 0 : round3(base.X + (isAxialTool(tool.kind) ? 0 : 2 * ((tool.overhang ?? defaultOverhang(tool)) - defaultOverhang(tool))) + estimateError(`${tool.id}:X:${tool.mountSeed}`) + plateX),
     Z: round3(base.Z + estimateError(`${tool.id}:Z:${tool.mountSeed}`) + plateZ),
   };
 }

@@ -14,7 +14,8 @@ export interface PlateType {
 /** Welche Platte passt in dieses Werkzeug? null = Vollwerkzeug ohne Platte (Bohrer) */
 export function plateType(tool: Pick<ToolData, 'kind' | 'insertAngle' | 'noseRadius' | 'cuttingWidth'>): PlateType | null {
   const text = (v: number) => String(v).replace('.', ',');
-  if (tool.kind === 'drehen-aussen') {
+  // Bohrstangen nehmen dieselben Wendeplatten wie die Drehmeißel außen
+  if (tool.kind === 'drehen-aussen' || tool.kind === 'drehen-innen') {
     return { key: `wsp-${tool.insertAngle}-${tool.noseRadius}`, label: `Wendeplatte ${tool.insertAngle}°, rε ${text(tool.noseRadius)}`, price: PLATE_PRICE['drehen-aussen'] };
   }
   if (tool.kind === 'abstecher') return { key: `stech-${tool.cuttingWidth}`, label: `Stechplatte ${text(tool.cuttingWidth)} mm`, price: PLATE_PRICE.abstecher };

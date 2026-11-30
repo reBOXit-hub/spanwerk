@@ -1,7 +1,7 @@
 import { formatDecimal } from '../core/decimal';
 import { BAUER_DL180, JAW_DEPTH, type MachineData } from '../data/machines';
 import { edgeCorners } from './edges';
-import { isDrillKind, TOOL_CATALOG, type ToolCatalog, type ToolData } from '../data/tools';
+import { boringBarGeometry, isDrillKind, TOOL_CATALOG, type ToolCatalog, type ToolData } from '../data/tools';
 import { drillTipLength } from './toolShape';
 
 /**
@@ -49,6 +49,8 @@ export interface ProgramHeader {
 }
 
 export type Machining = 'schruppen' | 'schlichten';
+/** außen am Werkstück oder innen in einer Bohrung */
+export type TurningPosition = 'aussen' | 'innen';
 export type CutDirection = 'laengs' | 'plan';
 export type SpeedMode = 'V' | 'S';
 export type EdgeMode = 'none' | 'chamfer' | 'radius';
@@ -78,6 +80,9 @@ export interface AbspanenStep {
   speed: number;
   machining: Machining;
   direction: CutDirection;
+  /** Lage: außen (Drehmeißel) oder innen (Bohrstange); fehlt bei älteren Programmen = außen */
+  position?: TurningPosition;
+  /** außen: Ø am Rohteil, innen: Ø der vorhandenen Bohrung */
   X0: number;
   Z0: number;
   X1: number;
@@ -89,6 +94,10 @@ export interface AbspanenStep {
   /** Schlichtaufmaß in Z, nur beim Schruppen */
   UZ: number;
   edges: ThreeEdges;
+}
+
+export function isInner(step: ProgramStep): boolean {
+  return step.kind === 'abspanen' && step.position === 'innen';
 }
 
 /** Abstechen oder Einstechen mit dem Abstechwerkzeug. X wird als Durchmesser programmiert. */
@@ -333,10 +342,13 @@ function validateAbspanen(s: AbspanenStep, index: number, h: ProgramHeader, tool
     }
   }
 
+  const inner = s.position === 'innen';
   const tool = tools.get(s.tool);
   if (!tool) add('fehler', 'T', `${nr}: Werkzeug „${s.tool}“ gibt es nicht.`);
-  else if (tool.kind !== 'drehen-aussen') {
-    add('fehler', 'T', `${nr}: „${s.tool}“ ist kein Außendrehmeißel. Dieser Zyklus braucht einen Drehmeißel.`);
+  else if (inner && tool.kind !== 'drehen-innen') {
+    add('fehler', 'T', `${nr}: „${s.tool}“ ist keine Bohrstange. Innen drehst du mit einer Bohrstange, sie passt in die Bohrung.`);
+  } else if (!inner && tool.kind !== 'drehen-aussen') {
+    add('fehler', 'T', `${nr}: „${s.tool}“ ist kein Außendrehmeißel. ${tool.kind === 'drehen-innen' ? 'Für eine Bohrstange stell die Lage auf „innen“.' : 'Dieser Zyklus braucht einen Drehmeißel.'}`);
   }
   if (s.edge !== 1) add('fehler', 'D', `${nr}: Das Werkzeug hat nur die Schneide D1.`);
 
@@ -344,6 +356,10 @@ function validateAbspanen(s: AbspanenStep, index: number, h: ProgramHeader, tool
   const corners = new Set(edgeCorners(s).map((c) => c.index));
   s.edges.forEach((edge, i) => {
     if (corners.has(i) || edge.mode === 'none' || !(edge.value > 0)) return;
+    if (inner) {
+      add('warnung', `edge${i + 1}`, `${nr}: Ecke ${i + 1} gibt es hier nicht. ${s.X0 <= 0 ? 'Ohne Bohrung (X0 = 0) gibt es Ecke 3 nicht.' : 'X0 und X1 sind gleich: Nimm Ecke 1 (X1/Z0).'}`);
+      return;
+    }
     const why = s.X1 <= 0 ? 'Die Fläche geht bis zur Drehmitte.' : 'X0 und X1 sind gleich.';
     const instead = s.X1 <= 0 ? 'Außen am Teil ist es Ecke 3 (X0/Z1).' : 'Nimm Ecke 1 (X1/Z0).';
     add('warnung', `edge${i + 1}`, `${nr}: Ecke ${i + 1} gibt es hier nicht. ${why} ${instead}`);
@@ -358,17 +374,38 @@ function validateAbspanen(s: AbspanenStep, index: number, h: ProgramHeader, tool
   }
   if (s.speed <= 0) add('fehler', s.speedMode, `${nr}: ${s.speedMode} muss größer als 0 sein.`);
 
-  if (s.X1 > s.X0) {
-    add('fehler', 'X1', `${nr}: X1 muss kleiner als X0 sein. X0 ist außen am Rohteil, X1 ist der Fertigdurchmesser.`);
-  }
-  if (s.X1 === s.X0 && s.edges.every((edge) => edge.mode === 'none')) {
-    add('fehler', 'X1', `${nr}: X0 und X1 sind gleich. Trage eine Fase/einen Radius ein oder ändere den Zieldurchmesser.`);
+  if (inner) {
+    if (s.X0 < 0) add('fehler', 'X0', `${nr}: X0 ist der Ø der vorhandenen Bohrung und kann nicht negativ sein.`);
+    if (s.X1 < s.X0) {
+      add('fehler', 'X1', `${nr}: Innen muss X1 größer als X0 sein. X0 ist die vorhandene Bohrung, X1 der fertige Innen-Ø.`);
+    }
+    if (s.X1 === s.X0 && s.edges.every((edge) => edge.mode === 'none')) {
+      add('fehler', 'X1', `${nr}: X0 und X1 sind gleich. Trage eine Fase/einen Radius ein oder ändere den Innen-Ø.`);
+    }
+    if (tool?.kind === 'drehen-innen') {
+      const bar = boringBarGeometry(tool.diameter ?? 8);
+      if (s.X0 < bar.minBore - 1e-9) {
+        add('warnung', 'X0', `${nr}: ${tool.id} passt erst in eine Bohrung ab Ø ${fmt(bar.minBore)}, X0 ist Ø ${fmt(s.X0)}. Bohr zuerst groß genug vor, sonst stößt der Schaft an.`);
+      }
+      const reach = (tool as ToolData & { overhang?: number }).overhang;
+      if (reach !== undefined && s.Z0 - s.Z1 > reach - 1) {
+        add('warnung', 'Z1', `${nr}: ${tool.id} ist nur ${fmt(reach)} mm ausgespannt, innen soll ${fmt(s.Z0 - s.Z1)} mm tief gedreht werden. Spann die Stange unter OFS weiter aus.`);
+      }
+    }
+  } else {
+    if (s.X1 > s.X0) {
+      add('fehler', 'X1', `${nr}: X1 muss kleiner als X0 sein. X0 ist außen am Rohteil, X1 ist der Fertigdurchmesser.`);
+    }
+    if (s.X1 === s.X0 && s.edges.every((edge) => edge.mode === 'none')) {
+      add('fehler', 'X1', `${nr}: X0 und X1 sind gleich. Trage eine Fase/einen Radius ein oder ändere den Zieldurchmesser.`);
+    }
   }
   if (s.Z1 >= s.Z0) {
     add('fehler', 'Z1', `${nr}: Z1 muss kleiner als Z0 sein. Das Werkstück liegt bei negativen Z-Werten.`);
   }
-  if (s.direction === 'laengs' && s.X1 < 0) add('fehler', 'X1', `${nr}: Beim Längsdrehen ist X1 ein Durchmesser und kann nicht negativ sein.`);
-  if (s.Z1 < h.ZB) add('fehler', 'Z1', `${nr}: Z1 liegt hinter der Bearbeitungsgrenze ZB = ${fmt(h.ZB)}.`);
+  if (!inner && s.direction === 'laengs' && s.X1 < 0) add('fehler', 'X1', `${nr}: Beim Längsdrehen ist X1 ein Durchmesser und kann nicht negativ sein.`);
+  // Die Backen spannen außen: innen darf man auch im gespannten Bereich drehen
+  if (!inner && s.Z1 < h.ZB) add('fehler', 'Z1', `${nr}: Z1 liegt hinter der Bearbeitungsgrenze ZB = ${fmt(h.ZB)}.`);
 
   if ((s.direction === 'laengs' || s.direction === 'plan') && s.machining === 'schruppen') {
     if (s.infeed <= 0) add('fehler', 'D', `${nr}: Die Zustellung D muss größer als 0 sein.`);
@@ -516,5 +553,5 @@ export function describeStep(step: ProgramStep): string {
   if (step.kind === 'stechen') return step.operation === 'abstechen' ? 'Abstechen' : 'Einstechen';
   const symbol = step.machining === 'schruppen' ? '▽' : '▽▽▽';
   const dir = step.direction === 'laengs' ? 'längs' : 'plan';
-  return `Abspanen ${symbol} ${dir}`;
+  return `Abspanen ${symbol} ${step.position === 'innen' ? 'innen ' : ''}${dir}`;
 }

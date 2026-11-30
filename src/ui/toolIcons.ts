@@ -70,6 +70,13 @@ export function toolIcon(tool: ToolData): SVGSVGElement {
       node('rect', { x: 7, y: 1, width: 5, height: 6, fill: HOLDER }),
       node('polygon', { points: points.map((p) => `${p.x.toFixed(2)},${p.y.toFixed(2)}`).join(' '), fill: INSERT, stroke: EDGE, 'stroke-width': 0.6 }),
     );
+  } else if (tool.kind === 'drehen-innen') {
+    // Bohrstange: waagrechter Schaft, vorne oben die gespiegelte Platte (Spitze oben links)
+    const points = insertOutline(tool.insertAngle ?? 55, 4.5).map((p) => ({ x: p.x, y: 12 - p.y }));
+    icon.append(
+      node('rect', { x: 2.5, y: 4.2, width: 9.5, height: 4, rx: 1.6, fill: HOLDER, stroke: EDGE, 'stroke-width': 0.5 }),
+      node('polygon', { points: points.map((p) => `${p.x.toFixed(2)},${p.y.toFixed(2)}`).join(' '), fill: INSERT, stroke: EDGE, 'stroke-width': 0.6 }),
+    );
   } else if (tool.kind === 'abstecher') {
     icon.append(
       node('rect', { x: 3, y: 0.5, width: 8, height: 4, fill: HOLDER }),
@@ -86,12 +93,14 @@ export function toolSummary(tool: ToolData): string {
   const n = (value: number) => String(Math.round(value * 1000) / 1000).replace('.', ',');
   if (tool.kind === 'drehen-aussen') return `Drehmeißel außen · ${tool.insertAngle ?? '?'}° · rε ${n(tool.noseRadius)}`;
   if (tool.kind === 'abstecher') return `Abstecher · B ${n(tool.cuttingWidth)}`;
+  if (tool.kind === 'drehen-innen') return `Bohrstange Ø ${n(tool.diameter ?? 0)} · ${tool.insertAngle ?? '?'}° · rε ${n(tool.noseRadius)}`;
   if (isDrillKind(tool.kind)) return `${TOOL_KIND_LABEL[tool.kind]} · Ø ${n(tool.diameter ?? 0)} · ${tool.insertAngle ?? '?'}°`;
   return tool.label;
 }
 
 export const TOOL_KIND_LABEL: Record<ToolData['kind'], string> = {
   'drehen-aussen': 'Drehmeißel außen',
+  'drehen-innen': 'Bohrstange',
   abstecher: 'Abstecher',
   bohrer: 'Spiralbohrer',
   anbohrer: 'Anbohrer',

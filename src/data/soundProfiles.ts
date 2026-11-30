@@ -49,6 +49,8 @@ export type CutSoundId = 'drehen' | 'stechen' | 'bohren';
 /** Werkzeugart → Geräusch; ein neues Werkzeug muss hier eingetragen werden */
 export const TOOL_CUTS: Readonly<Record<ToolKind, CutSoundId>> = {
   'drehen-aussen': 'drehen',
+  // Bohrstange: dasselbe Drehgeräusch, aus der Bohrung heraus etwas gedämpfter durch die kleinere Schnitttiefe
+  'drehen-innen': 'drehen',
   abstecher: 'stechen',
   bohrer: 'bohren',
   // Anbohrer und Senker schneiden kurz und kegelig: dasselbe Bohrgeräusch, durch die kleinere Tiefe leiser

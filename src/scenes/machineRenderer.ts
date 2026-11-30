@@ -511,6 +511,16 @@ export class MachineRenderer {
       const holder = behind ? c('#3b4652') : Math.abs(theta) < 0.02 ? c('#5f6f86') : c('#6f7d92');
       const tip = session.centerFor(tool, carriage);
       const rhoTip = rc - tip.r;
+      if (tool.kind === 'drehen-innen') {
+        // Bohrstange axial in der Aufnahme: Halter, runder Schaft, vorne oben die Wendeplatte
+        const shape = this.toolShape(tool);
+        const map = (points: readonly Pt[]) => points.map((pt) => at(tip.z + pt.z, rhoTip - pt.r, theta));
+        if (shape.block) this.poly(map(shape.block), holder, 1, COLOR.night);
+        this.poly(map(shape.body), behind ? COLOR.steelDark : COLOR.grey, 1, COLOR.night);
+        this.poly(map(shape.insert), behind ? c('#8f7433') : COLOR.brass);
+        if (shape.noseRadius > 0 && Math.abs(theta) < 0.02) this.disc(tip, shape.noseRadius, COLOR.brass);
+        return;
+      }
       if (isDrillKind(tool.kind)) {
         // axial in der Spannzange: Aufnahme, Schaft, Schneidteil mit echtem Spitzenwinkel
         const shape = this.toolShape(tool);
@@ -625,8 +635,8 @@ export class MachineRenderer {
 
   /** Kühlmitteldüse am Klemmhalter: beim Abstecher neben der Klinge, sonst über der Platte */
   private nozzle(tool: ToolEntry, tip: PathPoint): PathPoint {
-    // Bohrwerkzeuge: Düse an der Spannzange, schräg von oben auf die Spitze
-    if (isDrillKind(tool.kind)) return { z: tip.z + Math.min(40, this.toolShape(tool).cuttingEdgeLength + 10), r: tip.r + (tool.diameter ?? 8) / 2 + 14 };
+    // Bohrwerkzeuge und Bohrstange: Düse an der Aufnahme, schräg von oben auf die Spitze
+    if (isDrillKind(tool.kind) || tool.kind === 'drehen-innen') return { z: tip.z + Math.min(40, this.toolShape(tool).cuttingEdgeLength + 10), r: tip.r + (tool.diameter ?? 8) / 2 + 14 };
     const block = this.toolShape(tool).block;
     const r = tip.r + (block?.[0]?.r ?? 25) - 4;
     return tool.kind === 'abstecher' ? { z: tip.z + tool.cuttingWidth / 2 + 3.4, r } : { z: tip.z + (block?.[0]?.z ?? 4) + 3, r };

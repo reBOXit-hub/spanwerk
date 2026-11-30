@@ -2,8 +2,8 @@
  * Werkzeuge (Konzept Abschnitt 8). M2 ergänzt einen einfachen Abstecher, M7 die Bohrwerkzeuge.
  * Grenzwerte (Schnitttiefe, Vorschub) sind Spielwerte.
  */
-/** bohrer = Spiralbohrer, anbohrer = NC-Anbohrer, senker = Kegelsenker */
-export type ToolKind = 'drehen-aussen' | 'abstecher' | 'bohrer' | 'anbohrer' | 'senker';
+/** bohrer = Spiralbohrer, anbohrer = NC-Anbohrer, senker = Kegelsenker, drehen-innen = Bohrstange */
+export type ToolKind = 'drehen-aussen' | 'drehen-innen' | 'abstecher' | 'bohrer' | 'anbohrer' | 'senker';
 export type DrillKind = 'bohrer' | 'anbohrer' | 'senker';
 
 export const DRILL_KINDS: readonly DrillKind[] = ['anbohrer', 'bohrer', 'senker'];
@@ -27,9 +27,9 @@ export interface ToolData {
   noseRadius: number;
   /** Schneidenbreite in mm (nur beim Abstechwerkzeug) */
   cuttingWidth: number;
-  /** Schneidenlage (3 = Außendrehmeißel, Schneide zeigt nach links unten) */
+  /** Schneidenlage (3 = Außendrehmeißel, Schneide zeigt nach links unten; 2 = Bohrstange, nach links oben) */
   cuttingEdgePosition: number;
-  /** Durchmesser in mm (nur Bohrwerkzeuge) */
+  /** Durchmesser in mm (Bohrwerkzeuge; bei der Bohrstange der Schaft-Ø) */
   diameter: number | null;
   /** größte sinnvolle Schnitttiefe ap in mm (darüber: Warnung); Bohrer: Bohrtiefe ohne Entspänen */
   maxDepth: number;
@@ -78,6 +78,43 @@ export function drillGeometry(kind: DrillKind, d: number): DrillGeometry {
   }
   const flute = din338Flute(d);
   return { pointAngle: 118, flute, overhang: flute + 8, shank: d };
+}
+
+/**
+ * Bohrstange zum Innendrehen: ein runder Schaft (Ø d), vorne eine 55°-Wendeplatte, die über den Schaft
+ * hinaussteht. Sie passt erst ab einer Mindestbohrung in das Loch; ruhig läuft sie bis etwa 3 × d Ausspannung.
+ */
+export interface BoringBarGeometry {
+  /** kleinste Bohrung, in die die Stange passt (Ø in mm) */
+  minBore: number;
+  /** Abstand der Schneidenspitze von der Schaftachse (mm) */
+  tipHeight: number;
+  /** ruhige Ausspannung (mm) */
+  stableOverhang: number;
+}
+
+export function boringBarGeometry(d: number): BoringBarGeometry {
+  const minBore = d <= 8 ? d + 2 : Math.ceil(d * 1.3);
+  return { minBore, tipHeight: minBore / 2, stableOverhang: 3 * d };
+}
+
+/** Bohrstange mit Wendeplatte (Schneidenlage 2: schneidet nach links, Material liegt über der Schneide) */
+export function boringBar(d: number, id: string, insertAngle = 55, noseRadius = 0.4): ToolData {
+  const g = boringBarGeometry(d);
+  return {
+    id,
+    label: `Bohrstange Ø ${String(d).replace('.', ',')}, WSP ${insertAngle}°, rε ${String(noseRadius).replace('.', ',')}, ab Bohrung Ø ${g.minBore}`,
+    kind: 'drehen-innen',
+    cuttingMaterial: 'HM',
+    insertAngle,
+    noseRadius,
+    cuttingWidth: 0,
+    cuttingEdgePosition: 2,
+    diameter: d,
+    maxDepth: d <= 8 ? 1 : 1.5,
+    cuttingEdgeLength: d <= 8 ? 3.5 : 5,
+    feedRange: [0.05, d <= 8 ? 0.15 : 0.2],
+  };
 }
 
 /** Name eines Bohrwerkzeugs für Listen */

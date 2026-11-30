@@ -36,8 +36,21 @@ export const ABSPANEN_HELP: Readonly<Record<string, string>> = {
   X1: 'Fertigdurchmesser (Ø). Beim Plandrehen bis zur Mitte: −2 × rε, z. B. −1,6.',
   Z1: 'Ende in Z (absolut). Hier entsteht die Schulter bzw. die Planfläche.',
   infeed: 'Zustellung D je Schnitt als RADIUSMASS. Ø 25 → Ø 20 sind 2,5 mm Radius.',
+  position: 'außen: Drehmeißel am Außen-Ø. innen: Bohrstange in einer vorgebohrten Bohrung, X0 ist dann die Bohrung.',
   UX: 'Schlichtaufmaß in X (Radiusmaß). Bleibt fürs Schlichten stehen.',
   UZ: 'Schlichtaufmaß in Z. Bleibt fürs Schlichten stehen.',
+};
+
+/** Abweichende Hilfetexte, wenn der Abspanzyklus innen arbeitet */
+export const ABSPANEN_INNEN_HELP: Readonly<Record<string, string>> = {
+  tool: 'Bohrstange (T). Sie passt erst in eine Bohrung ab ihrem Mindest-Ø und reicht so tief, wie sie ausgespannt ist.',
+  position: 'außen: Drehmeißel am Außen-Ø. innen: Bohrstange in einer vorgebohrten Bohrung, X0 ist dann die Bohrung.',
+  X0: 'Ø der vorhandenen Bohrung (z. B. vom Spiralbohrer). Hier beginnt der erste Schnitt. Ecke 3 liegt an X0/Z1.',
+  X1: 'Fertiger Innen-Ø, größer als X0. Ecke 1 ist die Kante an der Öffnung (X1/Z0), Ecke 2 die Innenecke am Absatz.',
+  Z1: 'Tiefe des Innenabsatzes (absolut). Bis hier wird auf X1 aufgedreht.',
+  infeed: 'Zustellung D je Schnitt als Radiusmaß, innen nach außen. Bohrstangen vertragen weniger als Drehmeißel.',
+  UX: 'Schlichtaufmaß in X (Radiusmaß): Innen bleibt die Bohrung um 2 × UX kleiner fürs Schlichten.',
+  direction: 'längs: Schnitte in Z in die Bohrung hinein. plan: Schnitte von der Bohrung radial nach außen.',
 };
 
 export const BOHREN_HELP: Readonly<Record<string, string>> = {

@@ -1,5 +1,5 @@
 import { defaultOverhang, OVERHANG_RANGE } from './toolOverhang';
-import { drillTool, isDrillKind, TOOLS, type ToolCatalog, type ToolData, type ToolKind } from '../data/tools';
+import { boringBar, boringBarGeometry, drillTool, isDrillKind, TOOLS, type ToolCatalog, type ToolData, type ToolKind } from '../data/tools';
 
 /**
  * Werkzeugtabelle der Maschine (Konzept 10.1 „Werkzeugliste“ und 11 „Einrichten“):
@@ -59,7 +59,16 @@ const DRILL_MOUNT_Z = 48;
  */
 export function defaultLengths(tool: Pick<ToolData, 'kind' | 'cuttingWidth'> & { diameter?: number | null; overhang?: number }): { X: number; Z: number } {
   if (isDrillKind(tool.kind)) return { X: 0, Z: DRILL_MOUNT_Z + (tool.overhang ?? defaultOverhang(tool)) };
+  // Bohrstange: axial wie ein Bohrer, die Spitze steht um die Spitzenhöhe über der Achse (X ist ein Ø-Maß)
+  if (tool.kind === 'drehen-innen') {
+    return { X: -2 * boringBarGeometry(tool.diameter ?? 8).tipHeight, Z: DRILL_MOUNT_Z + (tool.overhang ?? defaultOverhang(tool)) };
+  }
   return DEFAULT_LENGTHS[tool.kind];
+}
+
+/** Steht das Werkzeug axial im Revolver (Bohrer, Bohrstange)? Dann ändert die Ausspannung die Länge Z, sonst X. */
+export function isAxialTool(kind: ToolKind): boolean {
+  return isDrillKind(kind) || kind === 'drehen-innen';
 }
 
 export function toEntry(tool: ToolData, lengths = defaultLengths(tool), mountSeed = Math.random()): ToolEntry {
@@ -128,8 +137,10 @@ export function validateToolEntry(tool: ToolEntry): string[] {
   if (!/^[A-Z0-9_]{2,16}$/.test(tool.id)) problems.push('Der Name braucht 2–16 Zeichen: A–Z, 0–9 und _.');
   const finite = [tool.noseRadius, tool.lengthX, tool.lengthZ, tool.wearX, tool.wearZ];
   if (!finite.every(Number.isFinite)) problems.push('Alle Werte müssen gültige Zahlen sein.');
-  if (tool.lengthX < 0 || tool.lengthZ < 0 || tool.lengthX > 300 || tool.lengthZ > 300) {
-    problems.push('Länge X und Länge Z müssen zwischen 0 und 300 mm liegen.');
+  // Bohrstangen: Die Schneide steht über der Achse der Aufnahme, Länge X ist dann negativ
+  const minX = tool.kind === 'drehen-innen' ? -100 : 0;
+  if (tool.lengthX < minX || tool.lengthZ < 0 || tool.lengthX > 300 || tool.lengthZ > 300) {
+    problems.push(tool.kind === 'drehen-innen' ? 'Länge X: −100 bis 300 mm, Länge Z: 0 bis 300 mm.' : 'Länge X und Länge Z müssen zwischen 0 und 300 mm liegen.');
   }
   if (Math.abs(tool.wearX) > 1 || Math.abs(tool.wearZ) > 1) {
     problems.push('Verschleißkorrekturen über ±1 mm sind unrealistisch. Prüfe Maß und Werkzeug.');
@@ -140,6 +151,10 @@ export function validateToolEntry(tool: ToolEntry): string[] {
   if (tool.kind === 'drehen-aussen') {
     if (tool.insertAngle === null || ![35, 55, 80].includes(tool.insertAngle)) problems.push('Plattenwinkel: 35°, 55° oder 80°.');
     if (!(tool.noseRadius >= 0.2 && tool.noseRadius <= 1.6)) problems.push('Eckenradius rε: 0,2 bis 1,6 mm.');
+  } else if (tool.kind === 'drehen-innen') {
+    if (tool.insertAngle === null || ![35, 55, 80].includes(tool.insertAngle)) problems.push('Plattenwinkel: 35°, 55° oder 80°.');
+    if (!(tool.noseRadius >= 0.2 && tool.noseRadius <= 1.2)) problems.push('Eckenradius rε: 0,2 bis 1,2 mm.');
+    if (tool.diameter === null || !(tool.diameter >= 6 && tool.diameter <= 32)) problems.push('Schaft-Ø der Bohrstange: 6 bis 32 mm.');
   } else if (tool.kind === 'abstecher') {
     if (!(tool.cuttingWidth >= 1.5 && tool.cuttingWidth <= 6)) problems.push('Schneidenbreite: 1,5 bis 6 mm.');
   } else if (isDrillKind(tool.kind)) {
@@ -186,6 +201,9 @@ export function buildTool(input: {
   if (isDrillKind(input.kind)) {
     const d = input.diameter ?? 8;
     return withOverhang({ ...base, ...drillTool(input.kind, d, id) });
+  }
+  if (input.kind === 'drehen-innen') {
+    return withOverhang({ ...base, ...boringBar(input.diameter ?? 8, id, input.insertAngle ?? 55, input.noseRadius ?? 0.4) });
   }
   const angle = input.insertAngle ?? 80;
   const rho = input.noseRadius ?? 0.8;
@@ -268,7 +286,7 @@ export function normalizeToolTable(value: unknown, slotCount: number): ToolTable
   const tools: ToolEntry[] = [];
   for (const raw of value.tools) {
     if (!isRecord(raw) || typeof raw.id !== 'string') continue;
-    if (raw.kind !== 'drehen-aussen' && raw.kind !== 'abstecher' && !(typeof raw.kind === 'string' && isDrillKind(raw.kind as ToolKind))) continue;
+    if (raw.kind !== 'drehen-aussen' && raw.kind !== 'drehen-innen' && raw.kind !== 'abstecher' && !(typeof raw.kind === 'string' && isDrillKind(raw.kind as ToolKind))) continue;
     const numbers = ['noseRadius', 'cuttingWidth', 'cuttingEdgePosition', 'maxDepth', 'cuttingEdgeLength', 'lengthX', 'lengthZ', 'wearX', 'wearZ', 'wear', 'cuttingMinutes'];
     if (!numbers.every((key) => isNumber(raw[key]))) continue;
     const feed = raw.feedRange;
@@ -283,7 +301,7 @@ export function normalizeToolTable(value: unknown, slotCount: number): ToolTable
       // ältere Stände kennen die Einbaulage nicht: neu würfeln und neu vermessen lassen
       measured: raw.measured === true && isNumber(raw.mountSeed),
       mountSeed: isNumber(raw.mountSeed) ? raw.mountSeed : Math.random(),
-      overhang: drill ? defaultOverhang(drill) : isNumber(raw.overhang) ? raw.overhang : defaultOverhang({ kind, cuttingWidth: raw.cuttingWidth as number }),
+      overhang: drill ? defaultOverhang(drill) : isNumber(raw.overhang) ? raw.overhang : defaultOverhang({ kind, cuttingWidth: raw.cuttingWidth as number, diameter: isNumber(raw.diameter) ? raw.diameter : null }),
       plateNo: isNumber(raw.plateNo) ? raw.plateNo : 0,
       insertAngle: drill ? drill.insertAngle : isNumber(raw.insertAngle) ? raw.insertAngle : null,
       diameter: isNumber(raw.diameter) ? raw.diameter : null,

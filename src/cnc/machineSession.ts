@@ -2,7 +2,7 @@ import { formatDecimal } from '../core/decimal';
 import { JAW_DEPTH, type MachineData } from '../data/machines';
 import { DIFFICULTIES } from '../data/difficulty';
 import { findMaterial, type MaterialData } from '../data/materials';
-import { isDrillKind } from '../data/tools';
+import { isDrillKind, type ToolKind } from '../data/tools';
 import type { PartDefinition } from '../data/parts';
 import {
   ACTION_MINUTES,
@@ -27,7 +27,7 @@ import { buildToolShape, type ToolShape } from './toolShape';
 import type { PathPoint } from './toolpath';
 import { findTool, loadedToolIds, removeTool, slotOf, toolCatalog, unloadTool, updateTool, type ToolEntry, type ToolTable, type WorkOffsetName, type WorkOffsets } from './toolTable';
 import { lengthError, trueToolLengths } from './toolTruth';
-import { diameterDrift, effectiveDiameterOffset } from './wear';
+import { diameterDrift } from './wear';
 import {
   canPullOut,
   clampBlank,
@@ -123,6 +123,11 @@ export type SessionEvent =
   | { type: 'crash' }
   | { type: 'kontakt' }
   | { type: 'taster'; axis: Axis };
+
+/** +1: Die Schneide schneidet unter dem Rundungsmittelpunkt (außen), −1: darüber (Bohrstange) */
+export function cuttingSide(tool: { kind: ToolKind }): 1 | -1 {
+  return tool.kind === 'drehen-innen' ? -1 : 1;
+}
 
 /** Verfahrbereich des Revolvers (Maschinenkoordinaten, X als Ø); in Z lang genug, dass auch lange Bohrer an den Messtaster kommen */
 export const LIMITS = { xMin: -10, xMax: 260, zMin: 5, zMax: 330 } as const;
@@ -368,15 +373,18 @@ export class MachineSession {
   /** Schneidenmittelpunkt eines Werkzeugs, wenn der Revolver bei `pos` steht und es in Arbeitsstellung wäre */
   centerFor(tool: ToolEntry, pos: { x: number; z: number }): PathPoint {
     const truth = trueToolLengths(tool);
+    // Bohrstange: Länge X gilt für die obere Schneidenkante, der Verschleiß macht die Bohrung kleiner
+    const sign = cuttingSide(tool);
     return {
       z: pos.z - truth.Z + tool.noseRadius,
-      r: (pos.x - truth.X + diameterDrift(tool.wear)) / 2 + tool.noseRadius,
+      r: (pos.x - truth.X + sign * diameterDrift(tool.wear)) / 2 + sign * tool.noseRadius,
     };
   }
 
   private posFromCenter(tool: ToolEntry, c: PathPoint): { x: number; z: number } {
     const truth = trueToolLengths(tool);
-    return { z: c.z - tool.noseRadius + truth.Z, x: 2 * (c.r - tool.noseRadius) + truth.X - diameterDrift(tool.wear) };
+    const sign = cuttingSide(tool);
+    return { z: c.z - tool.noseRadius + truth.Z, x: 2 * (c.r - sign * tool.noseRadius) + truth.X - sign * diameterDrift(tool.wear) };
   }
 
   /** So tief wurde beim Ankratzen in Z schon geschnitten (mm) */
@@ -401,7 +409,8 @@ export class MachineSession {
     const error = lengthError(tool);
     return {
       z: error.Z + tool.wearZ + this.offsetZ,
-      r: (error.X + effectiveDiameterOffset(tool)) / 2,
+      // ΔX hebt die Schneide immer an; der Verschleiß macht außen den Ø größer, innen die Bohrung kleiner
+      r: (error.X + tool.wearX + cuttingSide(tool) * diameterDrift(tool.wear)) / 2,
     };
   }
 

@@ -21,7 +21,7 @@ import { measureSurfaces, surfacesForSetup } from '../cnc/surface';
 import { backDimensions, dimensionsForSetup, partedPart, turnAround } from '../cnc/workpiece';
 import { BAUER_DL180, JAW_DEPTH } from '../data/machines';
 import { findMaterial } from '../data/materials';
-import { ABSPANEN_HELP, BOHREN_HELP, HEADER_HELP } from '../data/texts';
+import { ABSPANEN_HELP, ABSPANEN_INNEN_HELP, BOHREN_HELP, HEADER_HELP } from '../data/texts';
 import { DRILL_KINDS, isDrillKind, type ToolCatalog, type ToolKind } from '../data/tools';
 import { findTool, loadedToolIds, toolCatalog } from '../cnc/toolTable';
 import { copySteps, insertSteps, markedRange, removeSteps } from '../cnc/programEdit';
@@ -194,6 +194,16 @@ const STEP_FIELDS: readonly FieldSpec[] = [
     ],
   },
   { key: 'speed', label: 'V', title: 'Schnittgeschw.', kind: 'number', unit: 'm/min' },
+  {
+    key: 'position',
+    label: 'Lage',
+    title: '',
+    kind: 'select',
+    options: [
+      { value: 'aussen', label: 'außen: Drehmeißel am Außen-Ø', short: 'außen' },
+      { value: 'innen', label: 'innen: Bohrstange in der Bohrung', short: 'innen' },
+    ],
+  },
   {
     key: 'machining',
     label: 'Bearbeitung',
@@ -1339,6 +1349,39 @@ export class TestbenchUI {
     );
   }
 
+  /**
+   * Lage außen/innen gewechselt: passendes Werkzeug aus dem Revolver nehmen und Startwerte, die zur
+   * neuen Lage passen (innen ist X0 die vorhandene Bohrung und X1 der größere Fertig-Ø).
+   */
+  private switchPosition(inner: boolean): void {
+    const table = this.machineSetup.toolTable;
+    const wanted = inner ? 'drehen-innen' : 'drehen-aussen';
+    const current = findTool(table, this.draft.tool ?? '');
+    if (current?.kind !== wanted) {
+      const loaded = table.slots.map((id) => (id ? findTool(table, id) : undefined)).find((t) => t?.kind === wanted);
+      const any = table.tools.find((t) => t.kind === wanted);
+      const pick = loaded ?? any;
+      if (pick) this.draft.tool = pick.id;
+    }
+    const X0 = parseDecimal(this.draft.X0 ?? '') ?? 0;
+    const X1 = parseDecimal(this.draft.X1 ?? '') ?? 0;
+    if (inner && !(X1 > X0)) {
+      // Startwerte: hinter der ersten Bohrung im Programm, sonst Ø 10
+      const drill = this.program.steps.find((st) => st.kind === 'bohren');
+      const bore = drill ? (findTool(table, drill.tool)?.diameter ?? 10) : 10;
+      this.draft.X0 = num(bore, 3);
+      this.draft.X1 = num(bore + 4, 3);
+      this.draft.Z1 = '-10';
+      this.draft.infeed = '1';
+      this.draft.speed = this.draft.speedMode === 'S' ? this.draft.speed ?? '1500' : '200';
+      this.draft.F = '0,1';
+    } else if (!inner && !(X0 > X1)) {
+      const XA = this.program.header.XA;
+      this.draft.X0 = num(XA, 3);
+      this.draft.X1 = num(Math.max(0, XA - 5), 3);
+    }
+  }
+
   /** Neuer Bohrschritt: am besten mit einem Bohrwerkzeug, das schon im Revolver steckt */
   private newBohrenCycle(): void {
     const index = Math.min(Math.max(this.selected + 1, 0), this.program.steps.length);
@@ -1416,13 +1459,14 @@ export class TestbenchUI {
     if (this.mask?.context !== 'step') return;
     const stechen = this.mask.kind === 'stechen';
     const bohren = this.mask.kind === 'bohren';
-    const allowedKinds: ToolKind[] = stechen ? ['abstecher'] : bohren ? [...DRILL_KINDS] : ['drehen-aussen'];
+    const innen = this.mask.kind === 'abspanen' && this.draft.position === 'innen';
+    const allowedKinds: ToolKind[] = stechen ? ['abstecher'] : bohren ? [...DRILL_KINDS] : innen ? ['drehen-innen'] : ['drehen-aussen'];
     this.closeToolPicker();
     this.toolPicker = new ToolPicker(this.windowHost, {
       table: this.machineSetup.toolTable,
       current: this.draft.tool ?? '',
       allowedKinds,
-      cycleName: stechen ? 'Stechen' : bohren ? 'Bohren mittig' : 'Abspanen',
+      cycleName: stechen ? 'Stechen' : bohren ? 'Bohren mittig' : innen ? 'Abspanen innen' : 'Abspanen',
       onPick: (id) => {
         this.draft.tool = id;
         // Ein Spiralbohrer bohrt immer seinen eigenen Ø: dann gilt die Tiefe
@@ -1544,6 +1588,7 @@ export class TestbenchUI {
         this.draft[`edge${index}Value`] = num(edge?.value ?? 0, 4);
       }
     }
+    if (state.context === 'step' && state.kind === 'abspanen' && !this.draft.position) this.draft.position = 'aussen';
     this.draftOriginal = { ...this.draft };
     this.renderMask(fields[0]?.key ?? null);
   }
@@ -1645,7 +1690,12 @@ export class TestbenchUI {
     for (const f of fields) {
       const label = el('label');
       const shownLabel = f.key === 'speed' ? (this.draft.speedMode === 'S' ? 'S' : 'V') : f.label;
-      const shownTitle = f.key === 'speed' ? (this.draft.speedMode === 'S' ? 'Drehzahl' : 'Schnittgeschw.') : f.title;
+      const innerTitles: Record<string, string> = { tool: 'Bohrstange', X0: 'Bohrungs-Ø', X1: 'Innen-Ø' };
+      const shownTitle = f.key === 'speed'
+        ? (this.draft.speedMode === 'S' ? 'Drehzahl' : 'Schnittgeschw.')
+        : state.context === 'step' && state.kind === 'abspanen' && this.draft.position === 'innen'
+          ? (innerTitles[f.key] ?? f.title)
+          : f.title;
       label.append(el('b', undefined, shownLabel), document.createTextNode(shownTitle ? ` ${shownTitle}` : ''));
       let input: HTMLInputElement | HTMLSelectElement | HTMLButtonElement;
       if (f.kind === 'tool') {
@@ -1665,6 +1715,7 @@ export class TestbenchUI {
           if (f.key === 'operation') {
             this.draft.B = value === 'einstechen' ? '3' : '0';
           }
+          if (f.key === 'position') this.switchPosition(value === 'innen');
           // Auswahl kann andere Felder (de)aktivieren oder Beschriftungen ändern
           this.renderMask(f.key);
         });
@@ -1699,7 +1750,7 @@ export class TestbenchUI {
     const title =
       state.context === 'kopf'
         ? 'Programmkopf'
-        : `${state.isNew ? 'Neuer Zyklus' : `Schritt N${state.index + 1}`}: ${state.kind === 'bohren' ? 'Bohren mittig' : state.kind === 'stechen' ? (this.draft.operation === 'einstechen' ? 'Einstechen' : 'Abstechen') : `Abspannen · ${this.draft.direction === 'plan' ? 'Planen' : 'Längsdrehen'}`}`;
+        : `${state.isNew ? 'Neuer Zyklus' : `Schritt N${state.index + 1}`}: ${state.kind === 'bohren' ? 'Bohren mittig' : state.kind === 'stechen' ? (this.draft.operation === 'einstechen' ? 'Einstechen' : 'Abstechen') : `Abspannen ${this.draft.position === 'innen' ? 'innen' : 'außen'} · ${this.draft.direction === 'plan' ? 'Planen' : 'Längsdrehen'}`}`;
     this.left.replaceChildren(el('div', 'dt-title', title), form, el('div', 'dt-issues'));
     this.renderStatus();
     // Wie an der Steuerung: Abbrechen und Übernehmen unten in der rechten Leiste
@@ -1816,7 +1867,9 @@ export class TestbenchUI {
                 B: 'B ist die Einstichbreite. Sie muss mindestens so groß wie die Schneidenbreite sein.',
                 operation: 'Wähle Abstechen bis zur Mitte oder einen Einstich mit Breite B.',
               } satisfies Record<string, string>)[helpKey]
-            : ABSPANEN_HELP[helpKey];
+            : this.draft.position === 'innen'
+              ? (ABSPANEN_INNEN_HELP[helpKey] ?? ABSPANEN_HELP[helpKey])
+              : ABSPANEN_HELP[helpKey];
       const edgeNumber = /^edge(\d)/.exec(key)?.[1];
       this.helpText = edgeNumber !== undefined
         ? `Ecke ${Number(edgeNumber) + 1} in der Vorschau. Klick auf „Fase“ oder „Radius“ wechselt zwischen beidem, 0 = scharfe Kante.`

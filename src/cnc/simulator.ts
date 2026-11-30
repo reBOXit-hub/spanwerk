@@ -10,6 +10,7 @@ import { overhangFactor } from './toolOverhang';
 import { roughnessRa, surfaceSpeed } from './surface';
 import { generateToolpath, type Move, type PathPoint, type Toolpath } from './toolpath';
 import { buildToolShape, circleShape, cuttingCapacity, type ToolShape } from './toolShape';
+import { boringBarGeometry } from '../data/tools';
 
 /**
  * Simulator und Prüfer (Konzept Abschnitt 20, „Der CNC-Kern“ Punkte 3 und 4):
@@ -148,7 +149,7 @@ function findFirstContact(collides: (t: number) => boolean): number {
  */
 function edgesInAir(program: Program, stepIndex: number, stock: StockProfile, tools: ToolCatalog): Issue[] {
   const step = program.steps[stepIndex];
-  if (!step || step.kind === 'bohren') return [];
+  if (!step || step.kind === 'bohren' || (step.kind === 'abspanen' && step.position === 'innen')) return [];
   const issues: Issue[] = [];
   for (const corner of edgeCorners(step, tools.get(step.tool)?.cuttingWidth ?? 0)) {
     const edge = activeTreatment(step.edges, corner.index);
@@ -561,6 +562,14 @@ function explainDepthCrash(
       explanation: `${head} Prüfe X1, X2 und die Schneidenbreite des Stechwerkzeugs.`,
     };
   }
+  if (step.position === 'innen' && step.X0 + 1e-9 < boringBarGeometry(tool.diameter ?? 8).minBore) {
+    return {
+      message: `Crash! Der Schaft der Bohrstange stößt in der Bohrung an ${where}.`,
+      explanation:
+        `${tool.id} passt erst in eine Bohrung ab Ø ${fmt(boringBarGeometry(tool.diameter ?? 8).minBore)}: Die Platte steht nur wenig über den Schaft. ` +
+        'Bohr vorher groß genug vor, und X0 ist der Ø dieser Bohrung.',
+    };
+  }
   if (step.machining === 'schlichten') {
     return {
       message: `Crash! Zu viel Material zum Schlichten ${where}.`,
@@ -575,6 +584,14 @@ function explainDepthCrash(
       explanation:
         `${head} Die Zustellung D = ${fmt(step.infeed)} mm ist mehr, als die Platte schafft. ` +
         `Empfohlen für ${tool.id}: höchstens ${fmt(tool.maxDepth)} mm.`,
+    };
+  }
+  if (step.position === 'innen') {
+    return {
+      message: `Crash! Schnitttiefe zu groß ${where}: X0 ist größer als die Bohrung.`,
+      explanation:
+        `${head} Innen verteilt der Zyklus den Weg von X0 bis X1 auf Schnitte. X0 = Ø${fmt(step.X0)} muss der Ø der vorhandenen Bohrung sein, ` +
+        'sonst nimmt der erste Schnitt viel zu viel.',
     };
   }
   if (step.direction === 'plan') {
@@ -614,6 +631,12 @@ function explainRapidCrash(program: Program, stepIndex: number, afterFeed: boole
     return front !== null && step.Z0 + h.SC < front
       ? `Der Bohrer fährt im Eilgang bis Z0 + SC = ${fmt(step.Z0 + h.SC)} heran, das Material reicht aber bis Z ${fmt(front)}. Z0 muss an der Planfläche liegen, also erst plandrehen.`
       : 'Beim Zurückfahren oder Wiedereintauchen im Eilgang lag Material im Weg. Prüfe Z0 und die Planfläche.';
+  }
+  if (step.kind === 'abspanen' && step.position === 'innen' && !afterFeed) {
+    return (
+      `Die Bohrstange fährt im Eilgang auf X0 − SC = Ø${fmt(step.X0 - 2 * h.SC)} in die Bohrung. Dort war aber noch Material: ` +
+      'Bohr zuerst vor, und X0 ist der Ø dieser Bohrung. Liegt Z0 an der Planfläche?'
+    );
   }
   if (afterFeed) {
     return (

@@ -142,7 +142,9 @@ function normalizeStep(value: unknown): ProgramStep | null {
       edges,
     } as AbspanenStep;
   }
-  return { ...value, edges } as AbspanenStep;
+  // Lage: nur „innen“ wird gespeichert, sonst gilt außen (ältere Programme kennen das Feld nicht)
+  const { position, ...rest } = value;
+  return { ...rest, edges, ...(position === 'innen' ? { position: 'innen' } : {}) } as AbspanenStep;
 }
 
 function normalizeProgram(value: unknown): Program | null {

@@ -20,11 +20,23 @@ export interface EdgeCorner {
    * inner: Innenecke am Grund, die Fase lässt Material stehen (von (z, r + a) bis (z − side·a, r)).
    */
   kind: 'outer' | 'inner';
+  /** Innenbearbeitung: Das Material liegt über der Kontur (größerer Radius), alles ist an der Z-Achse gespiegelt */
+  mirrored?: boolean;
 }
 
 /** Ecken des Zyklus in Maskenreihenfolge. cuttingWidth = Schneidenbreite des Stechwerkzeugs. */
 export function edgeCorners(step: ProgramStep, cuttingWidth = 0): EdgeCorner[] {
   if (step.kind === 'bohren') return [];
+  if (step.kind === 'abspanen' && step.position === 'innen') {
+    // innen: Kante 1 an der Bohrungsöffnung (Ø X1/Z0), Innenecke Ø X1/Z1 am Absatz, Kante 3 am Übergang zur Bohrung Ø X0/Z1
+    const R0 = step.X0 / 2;
+    const R1 = step.X1 / 2;
+    const corners: EdgeCorner[] = [];
+    if (R1 > 0) corners.push({ index: 0, z: step.Z0, r: R1, side: -1, kind: 'outer', mirrored: true });
+    if (R0 < R1) corners.push({ index: 1, z: step.Z1, r: R1, side: -1, kind: 'inner', mirrored: true });
+    if (R0 > 0 && R0 < R1) corners.push({ index: 2, z: step.Z1, r: R0, side: -1, kind: 'outer', mirrored: true });
+    return corners;
+  }
   if (step.kind === 'abspanen') {
     // Längs und Plan haben dieselben Ecken: vorne am Ø X1 (Z0), Innenecke Ø X1/Z1, Außenkante Ø X0/Z1
     const R0 = step.X0 / 2;
@@ -68,6 +80,11 @@ export interface CornerContour {
 
 /** Fertige Kontur einer Kante mit Fase/Radius der Größe a (Anfang an der waagerechten Fläche). */
 export function cornerContour(corner: EdgeCorner, size: number): CornerContour {
+  if (corner.mirrored) {
+    const flipped = cornerContour({ ...corner, r: -corner.r, mirrored: false }, size);
+    const flip = (p: { z: number; r: number }) => ({ z: p.z, r: -p.r });
+    return { start: flip(flipped.start), end: flip(flipped.end), center: flip(flipped.center) };
+  }
   const { z, r, side } = corner;
   if (corner.kind === 'outer') {
     return {

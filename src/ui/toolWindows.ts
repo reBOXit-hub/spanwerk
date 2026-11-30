@@ -16,7 +16,7 @@ import { overhangLimit } from '../cnc/toolOverhang';
 import { taylorConstants, taylorToolLife, wearState } from '../cnc/wear';
 import { formatDecimal, parseDecimal } from '../core/decimal';
 import { findMaterial } from '../data/materials';
-import { isDrillKind, type ToolKind } from '../data/tools';
+import { boringBarGeometry, isDrillKind, type ToolKind } from '../data/tools';
 import { el, EMPTY, NO_KEYS, type Softkey } from './dom';
 import { TOOL_KIND_LABEL, toolIcon, toolSummary } from './toolIcons';
 import { dropdown } from './dropdown';
@@ -247,6 +247,7 @@ export interface OffsetWindowOptions {
 
 const KIND_OPTIONS = [
   { value: 'drehen-aussen', label: 'Drehmeißel außen' },
+  { value: 'drehen-innen', label: 'Bohrstange' },
   { value: 'abstecher', label: 'Abstecher' },
   { value: 'anbohrer', label: 'Anbohrer' },
   { value: 'bohrer', label: 'Spiralbohrer' },
@@ -404,7 +405,8 @@ export class OffsetWindow {
       { key: 'kind', label: 'Typ', options: KIND_OPTIONS, readOnly: true },
       { key: 'id', label: 'Name', readOnly: true },
     ];
-    if (kind === 'drehen-aussen') {
+    if (kind === 'drehen-aussen' || kind === 'drehen-innen') {
+      if (kind === 'drehen-innen') fields.push({ key: 'diameter', label: 'Schaft-Ø', readOnly: true, unit: `mm (ab Bohrung Ø ${num(boringBarGeometry(parseDecimal(form.draft.diameter ?? '8') ?? 8).minBore)})` });
       fields.push(
         { key: 'insertAngle', label: 'Plattenwinkel', readOnly: true, unit: '°', options: ['35', '55', '80'].map((v) => ({ value: v, label: `${v}°` })) },
         { key: 'noseRadius', label: 'Eckenradius rε', readOnly: true, unit: 'mm' },
@@ -417,7 +419,7 @@ export class OffsetWindow {
         { key: 'insertAngle', label: 'Spitzenwinkel', readOnly: true, unit: '°' },
       );
     }
-    if (!isDrillKind(kind)) fields.push({ key: 'overhang', label: 'Ausspannung', unit: `mm (ruhig bis ${num(overhangLimit({ kind, cuttingWidth: parseDecimal(form.draft.cuttingWidth ?? '3') ?? 3 }))})` });
+    if (!isDrillKind(kind)) fields.push({ key: 'overhang', label: 'Ausspannung', unit: `mm (ruhig bis ${num(overhangLimit({ kind, cuttingWidth: parseDecimal(form.draft.cuttingWidth ?? '3') ?? 3, diameter: parseDecimal(form.draft.diameter ?? '8') }))})` });
     fields.push({ key: 'lengthX', label: 'Länge X', unit: 'mm' }, { key: 'lengthZ', label: 'Länge Z', unit: 'mm' });
     return fields;
   }
@@ -563,10 +565,10 @@ export class OffsetWindow {
           isDrillKind(t.kind) ? num(t.overhang) : `${num(t.overhang)}${t.overhang > overhangLimit(t) ? ' !' : ''}`,
           num(t.lengthX),
           num(t.lengthZ),
-          t.kind === 'drehen-aussen' ? num(t.noseRadius) : '—',
+          t.kind === 'drehen-aussen' || t.kind === 'drehen-innen' ? num(t.noseRadius) : '—',
           String(t.cuttingEdgePosition || '—'),
           t.insertAngle === null ? '—' : `${t.insertAngle}°`,
-          t.kind === 'abstecher' ? `B ${num(t.cuttingWidth)}` : isDrillKind(t.kind) ? `Ø ${num(t.diameter ?? 0)}` : '—',
+          t.kind === 'abstecher' ? `B ${num(t.cuttingWidth)}` : isDrillKind(t.kind) || t.kind === 'drehen-innen' ? `Ø ${num(t.diameter ?? 0)}` : '—',
         ]),
       );
     }

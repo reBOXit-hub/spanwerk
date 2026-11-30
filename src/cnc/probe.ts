@@ -52,16 +52,29 @@ export function buttonFace(button: ProbeButton): { face: number; middle: number 
  * ihr Durchmesser. Drehmeißel und Stechklingen ragen dagegen von der Schneide nach oben.
  */
 export interface ProbeReach {
-  /** halbe Breite quer zur Achse (mm) */
-  radius: number;
-  /** Länge von der Spitze bis zum Ende der Aufnahme (mm) */
+  /** so weit reicht das Werkzeug über und unter den Rundungsmittelpunkt (mm) */
+  up: number;
+  down: number;
+  /** so weit links vom Mittelpunkt beginnt es, so weit rechts endet die Aufnahme (mm) */
+  left: number;
   length: number;
 }
 
+/**
+ * Axiale Werkzeuge liegen waagrecht: Bohrer so breit wie ihr Ø um die Mitte, die Bohrstange mit ihrem
+ * Schaft unter der Schneide. Beide ragen nach rechts (+z) bis zur Aufnahme. Drehmeißel und Stechklingen
+ * ragen dagegen von der Schneide nach oben (null).
+ */
 export function probeReach(tool: ToolEntry, shape: ToolShape): ProbeReach | null {
-  if (!isDrillKind(tool.kind)) return null;
+  if (!isDrillKind(tool.kind) && tool.kind !== 'drehen-innen') return null;
   const pts = [...shape.cutting, ...shape.body, ...(shape.block ?? [])];
-  return { radius: (tool.diameter ?? 0) / 2, length: pts.reduce((m, p) => Math.max(m, p.z), 0) };
+  const length = pts.reduce((m, p) => Math.max(m, p.z), 0);
+  if (tool.kind === 'drehen-innen') {
+    const bottom = [...shape.body].reduce((m, p) => Math.min(m, p.r), 0);
+    return { up: tool.noseRadius, down: -bottom, left: tool.noseRadius, length };
+  }
+  const radius = (tool.diameter ?? 0) / 2;
+  return { up: radius, down: radius, left: 0, length };
 }
 
 /** Wie weit die Schneide von ihrer Mitte nach oben und unten reicht: Eckenradius bzw. halber Bohrer-Ø */
@@ -80,7 +93,7 @@ export function leftReach(tool: ToolEntry, shape: ToolShape): number {
 export function hitsProbe(c: PathPoint, rho: number, left: number, drill: ProbeReach | null = null): boolean {
   if (drill) {
     const box = (z0: number, z1: number, r0: number, r1: number) =>
-      c.z + drill.length > z0 + 1e-6 && c.z < z1 - 1e-6 && c.r + drill.radius > r0 + 1e-6 && c.r - drill.radius < r1 - 1e-6;
+      c.z + drill.length > z0 + 1e-6 && c.z - drill.left < z1 - 1e-6 && c.r + drill.up > r0 + 1e-6 && c.r - drill.down < r1 - 1e-6;
     return (
       box(PROBE.zMin, PROBE.zMax, PROBE.rMin, PROBE.rMax) ||
       box(PROBE_MID.z - BUTTON.half, PROBE_MID.z + BUTTON.half, PROBE.rMax, PROBE.rMax + BUTTON.height) ||

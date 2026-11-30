@@ -1,8 +1,9 @@
-import type { ToolData } from '../data/tools';
+import { isDrillKind, type ToolData } from '../data/tools';
 
 /**
  * Kleine Werkzeugsymbole (12 × 12) aus Code: Wendeschneidplatte mit echtem
- * Plattenwinkel, Abstechklinge oder Spiralbohrer. Keine Bilddateien.
+ * Plattenwinkel, Abstechklinge, Spiralbohrer, Anbohrer oder Senker mit ihrem Spitzenwinkel.
+ * Keine Bilddateien.
  */
 const NS = 'http://www.w3.org/2000/svg';
 const INSERT = '#d4a73c';
@@ -30,6 +31,37 @@ export function insertOutline(angle: number, size = 7): { x: number; y: number }
   return [tip, p2, far, p1];
 }
 
+/**
+ * Bohrwerkzeug schräg, Spitze unten links. Die Spitze hat den echten Winkel: Spiralbohrer 118° mit
+ * Spannuten, Anbohrer 90° kurz und dick, Senker 90° als breiter Kegel auf dünnem Schaft.
+ */
+function drillIcon(tool: ToolData): SVGGElement {
+  const drill = node('g', { transform: 'rotate(-45 6 6)' });
+  const half = tool.kind === 'senker' ? 3.4 : tool.kind === 'anbohrer' ? 2.2 : 1.8;
+  const tip = (half / Math.tan((((tool.insertAngle ?? 118) / 2) * Math.PI) / 180));
+  const x0 = -2;
+  const body = x0 + tip;
+  const pts = (list: [number, number][]) => list.map(([x, y]) => `${x.toFixed(2)},${y.toFixed(2)}`).join(' ');
+  if (tool.kind === 'senker') {
+    drill.append(
+      node('rect', { x: body, y: 4.8, width: 14 - body, height: 2.4, fill: HOLDER, stroke: EDGE, 'stroke-width': 0.5 }),
+      node('polygon', { points: pts([[x0, 6], [body, 6 - half], [body + 0.8, 6 - half], [body + 0.8, 6 + half], [body, 6 + half]]), fill: STEEL, stroke: EDGE, 'stroke-width': 0.6 }),
+      node('line', { x1: x0, y1: 6, x2: body, y2: 6 - half, stroke: INSERT, 'stroke-width': 0.9 }),
+    );
+    return drill;
+  }
+  const flute = tool.kind === 'anbohrer' ? body + 3 : 9.4;
+  drill.append(
+    node('rect', { x: flute, y: 6 - half - 0.1, width: 14 - flute, height: 2 * half + 0.2, rx: 0.5, fill: HOLDER, stroke: EDGE, 'stroke-width': 0.6 }),
+    node('polygon', { points: pts([[x0, 6], [body, 6 - half], [flute, 6 - half], [flute, 6 + half], [body, 6 + half]]), fill: STEEL, stroke: EDGE, 'stroke-width': 0.6 }),
+    ...(tool.kind === 'bohrer'
+      ? [0.9, 3.7, 6.5].map((x) => node('path', { d: `M${x - 0.6} ${6 + half} C${x + 0.4} ${6 + half - 1} ${x + 0.9} ${6 - half + 1} ${x + 2.1} ${6 - half} L${x + 3.1} ${6 - half} C${x + 1.9} ${6 - half + 1} ${x + 1.4} ${6 + half - 1} ${x + 0.4} ${6 + half} Z`, fill: FLUTE }))
+      : [node('rect', { x: body + 0.4, y: 6 - 0.5, width: flute - body - 0.8, height: 1, fill: FLUTE })]),
+    node('line', { x1: x0, y1: 6, x2: body, y2: 6 - half, stroke: INSERT, 'stroke-width': 1 }),
+  );
+  return drill;
+}
+
 export function toolIcon(tool: ToolData): SVGSVGElement {
   const icon = node('svg', { viewBox: '0 0 12 12', width: 12, height: 12, class: 'dt-tool-icon', 'aria-hidden': 'true' });
   if (tool.kind === 'drehen-aussen') {
@@ -44,15 +76,7 @@ export function toolIcon(tool: ToolData): SVGSVGElement {
       node('rect', { x: 4.5, y: 3, width: 2.5, height: 8.5, fill: INSERT, stroke: EDGE, 'stroke-width': 0.6 }),
     );
   } else {
-    // Spiralbohrer schräg, Spitze unten links: Schaft, Spannuten, 118°-Spitze
-    const drill = node('g', { transform: 'rotate(-45 6 6)' });
-    drill.append(
-      node('rect', { x: 9.4, y: 4.1, width: 4.6, height: 3.8, rx: 0.5, fill: HOLDER, stroke: EDGE, 'stroke-width': 0.6 }),
-      node('polygon', { points: '-2,6 -0.5,4.2 9.4,4.2 9.4,7.8 -0.5,7.8', fill: STEEL, stroke: EDGE, 'stroke-width': 0.6 }),
-      ...[0.9, 3.7, 6.5].map((x) => node('path', { d: `M${x - 0.6} 7.8 C${x + 0.4} 6.8 ${x + 0.9} 5.2 ${x + 2.1} 4.2 L${x + 3.1} 4.2 C${x + 1.9} 5.2 ${x + 1.4} 6.8 ${x + 0.4} 7.8 Z`, fill: FLUTE })),
-      node('line', { x1: -2, y1: 6, x2: -0.5, y2: 4.2, stroke: INSERT, 'stroke-width': 1 }),
-    );
-    icon.append(drill);
+    icon.append(drillIcon(tool));
   }
   return icon;
 }
@@ -62,11 +86,14 @@ export function toolSummary(tool: ToolData): string {
   const n = (value: number) => String(Math.round(value * 1000) / 1000).replace('.', ',');
   if (tool.kind === 'drehen-aussen') return `Drehmeißel außen · ${tool.insertAngle ?? '?'}° · rε ${n(tool.noseRadius)}`;
   if (tool.kind === 'abstecher') return `Abstecher · B ${n(tool.cuttingWidth)}`;
-  return `Bohrer · Ø ${n(tool.diameter ?? 0)}`;
+  if (isDrillKind(tool.kind)) return `${TOOL_KIND_LABEL[tool.kind]} · Ø ${n(tool.diameter ?? 0)} · ${tool.insertAngle ?? '?'}°`;
+  return tool.label;
 }
 
 export const TOOL_KIND_LABEL: Record<ToolData['kind'], string> = {
   'drehen-aussen': 'Drehmeißel außen',
   abstecher: 'Abstecher',
-  bohrer: 'Bohrer',
+  bohrer: 'Spiralbohrer',
+  anbohrer: 'Anbohrer',
+  senker: 'Senker',
 };

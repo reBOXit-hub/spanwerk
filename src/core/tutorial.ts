@@ -13,7 +13,7 @@ import { tutorialDone, type HeinzMood, type HelpLevel } from './tutorialState';
 
 export interface MaskView {
   context: 'kopf' | 'step';
-  kind: 'abspanen' | 'stechen' | null;
+  kind: 'abspanen' | 'stechen' | 'bohren' | null;
   index: number;
   isNew: boolean;
   /** Eingaben, wie sie gerade in der Maske stehen */
@@ -26,7 +26,7 @@ export interface MaskView {
 export interface ControlView {
   mode: 'plan' | 'mask' | 'sim' | 'manager' | 'offset' | 'machine';
   /** offene Zyklusgruppe im Arbeitsplan */
-  menu: 'main' | 'drehen';
+  menu: 'main' | 'drehen' | 'bohren';
   selected: number;
   marking: boolean;
   /** Schritte in der Zwischenablage */

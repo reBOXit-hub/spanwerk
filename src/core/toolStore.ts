@@ -1,4 +1,4 @@
-import { addTool, buildTool, DEFAULT_LENGTHS, type ToolEntry, type ToolTable } from '../cnc/toolTable';
+import { addTool, buildTool, defaultLengths, type ToolEntry, type ToolTable } from '../cnc/toolTable';
 import { PLATE_PRICE, type ToolProduct } from '../data/toolShop';
 import type { ToolData } from '../data/tools';
 
@@ -44,8 +44,9 @@ export function addProduct(table: ToolTable, product: ToolProduct): { ok: true; 
   if (!spec || product.locked) return { ok: false, message: product.locked ?? 'Das ist noch nicht lieferbar.' };
   const id = freeToolId(table, product.id);
   if (!id) return { ok: false, message: 'Davon hast du schon genug.' };
-  const lengths = DEFAULT_LENGTHS[spec.kind];
-  const tool: ToolEntry = { ...buildTool({ ...spec, id, lengthX: lengths.X, lengthZ: lengths.Z }), label: product.label };
+  const built = buildTool({ ...spec, id, lengthX: 0, lengthZ: 0 });
+  const lengths = defaultLengths(built);
+  const tool: ToolEntry = { ...built, lengthX: lengths.X, lengthZ: lengths.Z, label: product.label };
   const result = addTool(table, tool);
   return result.ok ? { ok: true, table: result.table, id } : result;
 }

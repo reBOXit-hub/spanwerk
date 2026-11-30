@@ -60,8 +60,33 @@ function normalizeEdges(value: unknown, count: number): EdgeTreatment[] | null {
   return edges;
 }
 
+const BOHREN_NUMBERS = ['edge', 'F', 'speed', 'Z0', 'Z1', 'diameter', 'infeed'] as const;
+
 function normalizeStep(value: unknown): ProgramStep | null {
   if (!isRecord(value)) return null;
+  if (value.kind === 'bohren') {
+    if (
+      typeof value.tool !== 'string' ||
+      (value.speedMode !== 'V' && value.speedMode !== 'S') ||
+      !BOHREN_NUMBERS.every((key) => typeof value[key] === 'number' && Number.isFinite(value[key]))
+    ) return null;
+    return {
+      kind: 'bohren',
+      operation: 'mittig',
+      tool: value.tool,
+      edge: value.edge as number,
+      F: value.F as number,
+      speedMode: value.speedMode,
+      speed: value.speed as number,
+      Z0: value.Z0 as number,
+      depthMode: value.depthMode === 'durchmesser' ? 'durchmesser' : 'tiefe',
+      depthRef: value.depthRef === 'schaft' ? 'schaft' : 'spitze',
+      Z1: value.Z1 as number,
+      diameter: value.diameter as number,
+      infeed: value.infeed as number,
+      peck: value.peck === 'spanbruch' ? 'spanbruch' : 'entspaenen',
+    };
+  }
   if (value.kind === 'stechen') {
     if (
       (value.operation !== 'abstechen' && value.operation !== 'einstechen') ||

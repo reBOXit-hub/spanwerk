@@ -21,8 +21,8 @@ import { buildToolShape, circleShape, cuttingCapacity, type ToolShape } from './
 export const CRASH_DEPTH = 0.001;
 
 export interface Crash {
-  /** eilgang = Eilgang ins Material, schnitttiefe = Halter/Plattenrest im Material */
-  kind: 'eilgang' | 'schnitttiefe' | 'futter' | 'halter';
+  /** eilgang = Eilgang ins Material, schnitttiefe = Halter/Plattenrest im Material, spaene = Späne im Bohrloch verklemmt */
+  kind: 'eilgang' | 'schnitttiefe' | 'futter' | 'halter' | 'spaene';
   stepIndex: number;
   moveIndex: number;
   /** Mittelpunkt der Schneidenrundung beim ersten Materialkontakt */
@@ -86,8 +86,10 @@ const fmt = (v: number, digits = 2) => formatDecimal(v, digits);
 export function effectiveRpm(move: Move, diameter: number, s1: number, machine: MachineData): number {
   const limit = Math.min(s1, machine.maxRpm);
   if (move.speedMode === 'S') return Math.min(move.speed, machine.maxRpm);
-  if (diameter <= 1e-6) return limit;
-  return Math.min(spindleSpeed(move.speed, diameter), limit);
+  // Bohrwerkzeuge in der Mitte: vc gilt am Werkzeug-Ø, die Drehzahl bleibt fest
+  const d = move.toolDiameter ?? diameter;
+  if (d <= 1e-6) return limit;
+  return Math.min(spindleSpeed(move.speed, d), limit);
 }
 
 function length(a: PathPoint, b: PathPoint): number {
@@ -146,7 +148,7 @@ function findFirstContact(collides: (t: number) => boolean): number {
  */
 function edgesInAir(program: Program, stepIndex: number, stock: StockProfile, tools: ToolCatalog): Issue[] {
   const step = program.steps[stepIndex];
-  if (!step) return [];
+  if (!step || step.kind === 'bohren') return [];
   const issues: Issue[] = [];
   for (const corner of edgeCorners(step, tools.get(step.tool)?.cuttingWidth ?? 0)) {
     const edge = activeTreatment(step.edges, corner.index);
@@ -331,6 +333,30 @@ export function simulateProgram(program: Program, options: SimulationOptions): S
       break;
     }
 
+    // Spiralbohrer ohne Innenkühlung: Zu tief am Stück gebohrt, verklemmen die Späne in den Spannuten
+    const jam = spanJam(move, move.toolId ? tools.get(move.toolId) : undefined);
+    if (jam !== null) {
+      const t = jam.t;
+      const point = lerp(move.from, move.to, t);
+      const beyond = stock.sweep(point, move.to, shape, false).removedArea > 1e-6;
+      if (beyond) {
+        stock.sweep(move.from, point, shape, true);
+        const step = program.steps[move.stepIndex];
+        crash = {
+          kind: 'spaene',
+          stepIndex: move.stepIndex,
+          moveIndex: i,
+          point,
+          message: `Crash! Späne verklemmt ${where}: der Bohrer ist abgebrochen.`,
+          explanation: explainJam(jam.tool, step?.kind === 'bohren' ? step.peck : 'entspaenen'),
+        };
+        const partial = feedMoveTime(move, h.S1, machine, t);
+        moveTimes.push(partial);
+        if (stats) stats.cuttingTime += partial;
+        break;
+      }
+    }
+
     stepHadFeed.add(move.stepIndex);
     const cutter = move.toolId ? tools.get(move.toolId) : undefined;
     const ra = cutter
@@ -353,10 +379,12 @@ export function simulateProgram(program: Program, options: SimulationOptions): S
       // Schnitttiefe ap: beim Längsdrehen die mittlere radiale Tiefe, beim Plandrehen die Breite in Z
       const alongZ = Math.abs(move.to.z - move.from.z) >= Math.abs(move.to.r - move.from.r);
       const ap = alongZ ? hit.removedArea / hit.touchedWidth : hit.touchedWidth;
-      const outerDiameter = 2 * Math.max(0, Math.max(move.from.r, move.to.r) - move.noseRadius);
+      const outerDiameter = move.toolDiameter ?? 2 * Math.max(0, Math.max(move.from.r, move.to.r) - move.noseRadius);
       const vc = cuttingSpeed(effectiveRpm(move, outerDiameter, h.S1, machine), outerDiameter);
       stats.maxAp = Math.max(stats.maxAp, ap);
-      stats.maxPower = Math.max(stats.maxPower, cuttingPower(ap, move.feed, vc, material.kc));
+      // Bohren: Pc = f · vc · D · kc / 240000, also wie Drehen mit ap = D / 4
+      const powerAp = move.toolDiameter !== undefined ? move.toolDiameter / 4 : ap;
+      stats.maxPower = Math.max(stats.maxPower, cuttingPower(powerAp, move.feed, vc, material.kc));
     }
   }
 
@@ -446,6 +474,33 @@ function addStepChecks(
   }
 }
 
+// ------------------------------------------------------------ Späne beim Bohren
+
+/**
+ * Stelle t (0 … 1) einer Bohrbewegung, an der die am Stück gebohrte Tiefe die Grenze des Spiralbohrers
+ * überschreitet (ohne Innenkühlung etwa 3 × Ø). null = alles in Ordnung.
+ */
+export function spanJam(move: Move, tool: ToolData | undefined): { t: number; tool: ToolData } | null {
+  if (!tool || tool.kind !== 'bohrer' || move.type !== 'vorschub' || move.chipsTo === undefined || move.chipsFrom === undefined) return null;
+  const limit = tool.maxDepth;
+  if (move.chipsTo <= limit + 1e-6) return null;
+  const span = move.chipsTo - move.chipsFrom;
+  const t = span <= 1e-9 ? 0 : Math.min(1, Math.max(0, (limit - move.chipsFrom) / span));
+  return { t, tool };
+}
+
+export function explainJam(tool: ToolData, peck: 'entspaenen' | 'spanbruch'): string {
+  const limit = fmt(tool.maxDepth, 0);
+  return (
+    `${tool.id} hat keine Innenkühlung: Die Späne kommen nur bis etwa ${limit} mm Tiefe (3 × Ø) von allein durch die Spannuten heraus, ` +
+    `dann verklemmen sie und der Bohrer bricht. ` +
+    (peck === 'spanbruch'
+      ? 'Spanbruch bricht die Späne nur, aus dem Loch holt sie erst das Entspänen. '
+      : '') +
+    `Stell eine Zustellung D von höchstens ${limit} mm ein und wähle Entspänen.`
+  );
+}
+
 // ------------------------------------------------------------ Crash-Erklärungen
 
 /** Wie tief hätte die Schneide an der Crashstelle schneiden müssen? (mm) */
@@ -493,6 +548,12 @@ function explainDepthCrash(
 
   if (!step || !tool) {
     return { message: `Crash! Schnitttiefe zu groß ${where}.`, explanation: head };
+  }
+  if (step.kind === 'bohren') {
+    return {
+      message: `Crash! Der Schaft von ${tool.id} sitzt im Material ${where}.`,
+      explanation: `Hinter der Schneide ist ${tool.id} dünner oder hat keine Schneiden mehr. Bohr höchstens so tief, wie Spannuten bzw. Kegel reichen (${fmt(tool.cuttingEdgeLength, 1)} mm).`,
+    };
   }
   if (step.kind === 'stechen') {
     return {
@@ -547,6 +608,12 @@ function explainRapidCrash(program: Program, stepIndex: number, afterFeed: boole
   }
   if (step.kind === 'stechen') {
     return 'Beim Zustellen des Abstechwerkzeugs lag noch Material im Weg. Prüfe X1, X2 und Z0.';
+  }
+  if (step.kind === 'bohren') {
+    const front = stock.materialFront();
+    return front !== null && step.Z0 + h.SC < front
+      ? `Der Bohrer fährt im Eilgang bis Z0 + SC = ${fmt(step.Z0 + h.SC)} heran, das Material reicht aber bis Z ${fmt(front)}. Z0 muss an der Planfläche liegen, also erst plandrehen.`
+      : 'Beim Zurückfahren oder Wiedereintauchen im Eilgang lag Material im Weg. Prüfe Z0 und die Planfläche.';
   }
   if (afterFeed) {
     return (

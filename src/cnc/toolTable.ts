@@ -1,5 +1,5 @@
 import { defaultOverhang, OVERHANG_RANGE } from './toolOverhang';
-import { TOOLS, type ToolCatalog, type ToolData, type ToolKind } from '../data/tools';
+import { drillTool, isDrillKind, TOOLS, type ToolCatalog, type ToolData, type ToolKind } from '../data/tools';
 
 /**
  * Werkzeugtabelle der Maschine (Konzept 10.1 „Werkzeugliste“ und 11 „Einrichten“):
@@ -45,13 +45,24 @@ export type WorkOffsets = Record<WorkOffsetName, { X: number; Z: number }>;
 export type ToolResult = { ok: true; table: ToolTable } | { ok: false; message: string };
 
 /** Startlängen: grobe Schätzwerte, bis das Werkzeug vermessen ist */
-export const DEFAULT_LENGTHS: Record<ToolKind, { X: number; Z: number }> = {
+export const DEFAULT_LENGTHS: Record<'drehen-aussen' | 'abstecher', { X: number; Z: number }> = {
   'drehen-aussen': { X: 60, Z: 30 },
   abstecher: { X: 70, Z: 25 },
-  bohrer: { X: 0, Z: 110 },
 };
 
-export function toEntry(tool: ToolData, lengths = DEFAULT_LENGTHS[tool.kind], mountSeed = Math.random()): ToolEntry {
+/** So weit ragt die Spannzangenaufnahme der Bohrwerkzeuge vor die Revolverfläche (mm) */
+const DRILL_MOUNT_Z = 48;
+
+/**
+ * Längen eines Werkzeugs, wie sie ungefähr im Revolver sitzen. Bohrwerkzeuge stehen axial in der
+ * Drehmitte: X = 0, Z = Aufnahme plus Ausspannung.
+ */
+export function defaultLengths(tool: Pick<ToolData, 'kind' | 'cuttingWidth'> & { diameter?: number | null; overhang?: number }): { X: number; Z: number } {
+  if (isDrillKind(tool.kind)) return { X: 0, Z: DRILL_MOUNT_Z + (tool.overhang ?? defaultOverhang(tool)) };
+  return DEFAULT_LENGTHS[tool.kind];
+}
+
+export function toEntry(tool: ToolData, lengths = defaultLengths(tool), mountSeed = Math.random()): ToolEntry {
   return { ...tool, lengthX: lengths.X, lengthZ: lengths.Z, wearX: 0, wearZ: 0, wear: 0, cuttingMinutes: 0, measured: false, plateNo: 0, mountSeed, overhang: defaultOverhang(tool) };
 }
 
@@ -123,7 +134,7 @@ export function validateToolEntry(tool: ToolEntry): string[] {
   if (Math.abs(tool.wearX) > 1 || Math.abs(tool.wearZ) > 1) {
     problems.push('Verschleißkorrekturen über ±1 mm sind unrealistisch. Prüfe Maß und Werkzeug.');
   }
-  if (tool.kind !== 'bohrer' && !(tool.overhang >= OVERHANG_RANGE.min && tool.overhang <= OVERHANG_RANGE.max)) {
+  if (!isDrillKind(tool.kind) && !(tool.overhang >= OVERHANG_RANGE.min && tool.overhang <= OVERHANG_RANGE.max)) {
     problems.push(`Ausspannung: ${OVERHANG_RANGE.min} bis ${OVERHANG_RANGE.max} mm.`);
   }
   if (tool.kind === 'drehen-aussen') {
@@ -131,7 +142,7 @@ export function validateToolEntry(tool: ToolEntry): string[] {
     if (!(tool.noseRadius >= 0.2 && tool.noseRadius <= 1.6)) problems.push('Eckenradius rε: 0,2 bis 1,6 mm.');
   } else if (tool.kind === 'abstecher') {
     if (!(tool.cuttingWidth >= 1.5 && tool.cuttingWidth <= 6)) problems.push('Schneidenbreite: 1,5 bis 6 mm.');
-  } else if (tool.kind === 'bohrer') {
+  } else if (isDrillKind(tool.kind)) {
     if (tool.diameter === null || !(tool.diameter >= 1 && tool.diameter <= 32)) problems.push('Bohrer-Ø: 1 bis 32 mm.');
   }
   return problems;
@@ -172,23 +183,9 @@ export function buildTool(input: {
       feedRange: [0.03, 0.05 * width],
     });
   }
-  if (input.kind === 'bohrer') {
+  if (isDrillKind(input.kind)) {
     const d = input.diameter ?? 8;
-    return withOverhang({
-      ...base,
-      id,
-      label: `HSS-Spiralbohrer Ø ${String(d).replace('.', ',')}`,
-      kind: 'bohrer',
-      cuttingMaterial: 'HSS',
-      insertAngle: null,
-      noseRadius: 0,
-      cuttingWidth: 0,
-      cuttingEdgePosition: 0,
-      diameter: d,
-      maxDepth: d / 2,
-      cuttingEdgeLength: d / 2,
-      feedRange: [0.05, 0.25],
-    });
+    return withOverhang({ ...base, ...drillTool(input.kind, d, id) });
   }
   const angle = input.insertAngle ?? 80;
   const rho = input.noseRadius ?? 0.8;
@@ -243,7 +240,7 @@ export function removeTool(table: ToolTable, id: string): ToolResult {
 export function setOverhang(table: ToolTable, id: string, overhang: number): ToolResult {
   const tool = findTool(table, id);
   if (!tool) return { ok: false, message: `Werkzeug „${id}“ gibt es nicht.` };
-  if (tool.kind === 'bohrer') return { ok: false, message: 'Bohrer haben eine feste Länge.' };
+  if (isDrillKind(tool.kind)) return { ok: false, message: 'Bohrwerkzeuge stecken fest in der Spannzange, ihre Ausspannung ändert man nicht.' };
   if (tool.overhang === overhang) return { ok: true, table };
   return updateTool(table, { ...tool, overhang, measured: false });
 }
@@ -271,23 +268,27 @@ export function normalizeToolTable(value: unknown, slotCount: number): ToolTable
   const tools: ToolEntry[] = [];
   for (const raw of value.tools) {
     if (!isRecord(raw) || typeof raw.id !== 'string') continue;
-    if (raw.kind !== 'drehen-aussen' && raw.kind !== 'abstecher' && raw.kind !== 'bohrer') continue;
+    if (raw.kind !== 'drehen-aussen' && raw.kind !== 'abstecher' && !(typeof raw.kind === 'string' && isDrillKind(raw.kind as ToolKind))) continue;
     const numbers = ['noseRadius', 'cuttingWidth', 'cuttingEdgePosition', 'maxDepth', 'cuttingEdgeLength', 'lengthX', 'lengthZ', 'wearX', 'wearZ', 'wear', 'cuttingMinutes'];
     if (!numbers.every((key) => isNumber(raw[key]))) continue;
     const feed = raw.feedRange;
     if (!Array.isArray(feed) || feed.length !== 2 || !feed.every(isNumber)) continue;
     if (tools.some((tool) => tool.id === raw.id)) continue;
+    const kind = raw.kind as ToolKind;
+    // Bohrwerkzeuge sind Vollwerkzeuge: Ihre Form steht fest (ältere Stände kannten den Spitzenwinkel nicht)
+    const drill = isDrillKind(kind) && isNumber(raw.diameter) ? drillTool(kind, raw.diameter, raw.id) : null;
     tools.push({
       ...(raw as unknown as ToolEntry),
+      ...(drill ? { insertAngle: drill.insertAngle, maxDepth: drill.maxDepth, cuttingEdgeLength: drill.cuttingEdgeLength, cuttingMaterial: drill.cuttingMaterial } : {}),
       // ältere Stände kennen die Einbaulage nicht: neu würfeln und neu vermessen lassen
       measured: raw.measured === true && isNumber(raw.mountSeed),
       mountSeed: isNumber(raw.mountSeed) ? raw.mountSeed : Math.random(),
-      overhang: isNumber(raw.overhang) ? raw.overhang : defaultOverhang({ kind: raw.kind, cuttingWidth: raw.cuttingWidth as number }),
+      overhang: drill ? defaultOverhang(drill) : isNumber(raw.overhang) ? raw.overhang : defaultOverhang({ kind, cuttingWidth: raw.cuttingWidth as number }),
       plateNo: isNumber(raw.plateNo) ? raw.plateNo : 0,
-      insertAngle: isNumber(raw.insertAngle) ? raw.insertAngle : null,
+      insertAngle: drill ? drill.insertAngle : isNumber(raw.insertAngle) ? raw.insertAngle : null,
       diameter: isNumber(raw.diameter) ? raw.diameter : null,
-      cuttingMaterial: raw.cuttingMaterial === 'HSS' ? 'HSS' : 'HM',
-      label: typeof raw.label === 'string' ? raw.label : raw.id,
+      cuttingMaterial: drill ? drill.cuttingMaterial : raw.cuttingMaterial === 'HSS' ? 'HSS' : 'HM',
+      label: drill ? drill.label : typeof raw.label === 'string' ? raw.label : raw.id,
       feedRange: [feed[0] as number, feed[1] as number],
     });
   }

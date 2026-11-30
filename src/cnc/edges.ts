@@ -24,6 +24,7 @@ export interface EdgeCorner {
 
 /** Ecken des Zyklus in Maskenreihenfolge. cuttingWidth = Schneidenbreite des Stechwerkzeugs. */
 export function edgeCorners(step: ProgramStep, cuttingWidth = 0): EdgeCorner[] {
+  if (step.kind === 'bohren') return [];
   if (step.kind === 'abspanen') {
     // Längs und Plan haben dieselben Ecken: vorne am Ø X1 (Z0), Innenecke Ø X1/Z1, Außenkante Ø X0/Z1
     const R0 = step.X0 / 2;

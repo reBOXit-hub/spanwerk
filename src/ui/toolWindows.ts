@@ -16,7 +16,7 @@ import { overhangLimit } from '../cnc/toolOverhang';
 import { taylorConstants, taylorToolLife, wearState } from '../cnc/wear';
 import { formatDecimal, parseDecimal } from '../core/decimal';
 import { findMaterial } from '../data/materials';
-import type { ToolKind } from '../data/tools';
+import { isDrillKind, type ToolKind } from '../data/tools';
 import { el, EMPTY, NO_KEYS, type Softkey } from './dom';
 import { TOOL_KIND_LABEL, toolIcon, toolSummary } from './toolIcons';
 import type { MachineSetup } from './toolStorage';
@@ -247,7 +247,9 @@ export interface OffsetWindowOptions {
 const KIND_OPTIONS = [
   { value: 'drehen-aussen', label: 'Drehmeißel außen' },
   { value: 'abstecher', label: 'Abstecher' },
-  { value: 'bohrer', label: 'Bohrer' },
+  { value: 'anbohrer', label: 'Anbohrer' },
+  { value: 'bohrer', label: 'Spiralbohrer' },
+  { value: 'senker', label: 'Senker' },
 ] as const;
 
 export class OffsetWindow {
@@ -409,9 +411,12 @@ export class OffsetWindow {
     } else if (kind === 'abstecher') {
       fields.push({ key: 'cuttingWidth', label: 'Schneidenbreite', readOnly: true, unit: 'mm' });
     } else {
-      fields.push({ key: 'diameter', label: 'Bohrer-Ø', readOnly: true, unit: 'mm' });
+      fields.push(
+        { key: 'diameter', label: 'Durchmesser', readOnly: true, unit: 'mm' },
+        { key: 'insertAngle', label: 'Spitzenwinkel', readOnly: true, unit: '°' },
+      );
     }
-    if (kind !== 'bohrer') fields.push({ key: 'overhang', label: 'Ausspannung', unit: `mm (ruhig bis ${num(overhangLimit({ kind, cuttingWidth: parseDecimal(form.draft.cuttingWidth ?? '3') ?? 3 }))})` });
+    if (!isDrillKind(kind)) fields.push({ key: 'overhang', label: 'Ausspannung', unit: `mm (ruhig bis ${num(overhangLimit({ kind, cuttingWidth: parseDecimal(form.draft.cuttingWidth ?? '3') ?? 3 }))})` });
     fields.push({ key: 'lengthX', label: 'Länge X', unit: 'mm' }, { key: 'lengthZ', label: 'Länge Z', unit: 'mm' });
     return fields;
   }
@@ -450,7 +455,7 @@ export class OffsetWindow {
     const old = findTool(table, form.draft.id ?? '');
     if (!old) return;
     const changed: ToolEntry = { ...old, lengthX: numberOf('lengthX')!, lengthZ: numberOf('lengthZ')! };
-    const overhang = old.kind === 'bohrer' ? old.overhang : numberOf('overhang')!;
+    const overhang = isDrillKind(old.kind) ? old.overhang : numberOf('overhang')!;
     const moved = overhang !== old.overhang;
     const clamped = moved ? setOverhang(table, old.id, overhang) : { ok: true as const, table };
     if (!clamped.ok) {
@@ -554,13 +559,13 @@ export class OffsetWindow {
           toolIcon(t),
           t.id,
           '1',
-          t.kind === 'bohrer' ? '—' : `${num(t.overhang)}${t.overhang > overhangLimit(t) ? ' !' : ''}`,
+          isDrillKind(t.kind) ? num(t.overhang) : `${num(t.overhang)}${t.overhang > overhangLimit(t) ? ' !' : ''}`,
           num(t.lengthX),
           num(t.lengthZ),
           t.kind === 'drehen-aussen' ? num(t.noseRadius) : '—',
           String(t.cuttingEdgePosition || '—'),
           t.insertAngle === null ? '—' : `${t.insertAngle}°`,
-          t.kind === 'abstecher' ? `B ${num(t.cuttingWidth)}` : t.kind === 'bohrer' ? `Ø ${num(t.diameter ?? 0)}` : '—',
+          t.kind === 'abstecher' ? `B ${num(t.cuttingWidth)}` : isDrillKind(t.kind) ? `Ø ${num(t.diameter ?? 0)}` : '—',
         ]),
       );
     }

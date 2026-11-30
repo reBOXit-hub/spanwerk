@@ -51,6 +51,9 @@ export const TOOL_CUTS: Readonly<Record<ToolKind, CutSoundId>> = {
   'drehen-aussen': 'drehen',
   abstecher: 'stechen',
   bohrer: 'bohren',
+  // Anbohrer und Senker schneiden kurz und kegelig: dasselbe Bohrgeräusch, durch die kleinere Tiefe leiser
+  anbohrer: 'bohren',
+  senker: 'bohren',
 };
 
 /** Zyklen (Art des Arbeitsschritts), die anders klingen als ihr Werkzeug sonst, z. B. später Gewinde */

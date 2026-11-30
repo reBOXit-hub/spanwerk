@@ -2,6 +2,7 @@ import { formatDecimal } from '../core/decimal';
 import { JAW_DEPTH, type MachineData } from '../data/machines';
 import { DIFFICULTIES } from '../data/difficulty';
 import { findMaterial, type MaterialData } from '../data/materials';
+import { isDrillKind } from '../data/tools';
 import type { PartDefinition } from '../data/parts';
 import {
   ACTION_MINUTES,
@@ -16,10 +17,10 @@ import { coolantRoughness, coolantWear, consume, crashDamage, createUpkeep, type
 import { CONDITION_LOW, COOLANT_LOW } from '../data/upkeep';
 import { createInspection, judgeFinished, measuredAllowance, type PartInspection } from './inspection';
 import { loadInspection, saveInspection, type SavedHalf, type SavedMachine } from './machineState';
-import { BUTTON, buttonFor, hitsProbe, leftReach, PROBE, PROBE_FEED, PROBE_RETRACT, probePosition, type ProbeAxis, type ProbeButton, type ProbePosition } from './probe';
+import { BUTTON, buttonFor, hitsProbe, leftReach, PROBE, PROBE_FEED, PROBE_RETRACT, probePosition, probeRadius, probeReach, type ProbeAxis, type ProbeButton, type ProbePosition } from './probe';
 import { describeStep, hasErrors, validateProgram, type Program } from './program';
 import { ProgramRun, cutLoad, mayTouch, type CrashKind, type CutInfo, type Overload, type SingleBlock } from './programRun';
-import { CRASH_DEPTH, simulateProgram, type SimulationResult } from './simulator';
+import { CRASH_DEPTH, explainJam, simulateProgram, type SimulationResult } from './simulator';
 import { collides, StockProfile } from './stock';
 import { giveBack, longestPiece, bestPiece, MIN_GRIP, MIN_PIECE, takeLongest, takePiece, type Bar, type MachineSupply, type SupplyPiece } from './supply';
 import { buildToolShape, type ToolShape } from './toolShape';
@@ -123,8 +124,8 @@ export type SessionEvent =
   | { type: 'kontakt' }
   | { type: 'taster'; axis: Axis };
 
-/** Verfahrbereich des Revolvers (X als Durchmesser) */
-export const LIMITS = { xMin: -10, xMax: 260, zMin: 5, zMax: 200 } as const;
+/** Verfahrbereich des Revolvers (Maschinenkoordinaten, X als Ø); in Z lang genug, dass auch lange Bohrer an den Messtaster kommen */
+export const LIMITS = { xMin: -10, xMax: 260, zMin: 5, zMax: 330 } as const;
 export const HOME = { x: 140, z: 180 } as const;
 /** So weit schaut die Stange im Ruhezustand aus den Backen (mm) */
 export const BAR_REST = 3;
@@ -746,6 +747,9 @@ export class MachineSession {
   /** Achse zum Vermessen wählen (Softkeys am ausgeklappten Taster) */
   selectProbeAxis(axis: ProbeAxis): CommandResult {
     if (!this.probeOut || !this.tool) return { ok: false, message: 'Klapp zuerst mit „Werkzeug vermessen“ den Messtaster aus.' };
+    if (axis === 'X' && isDrillKind(this.tool.kind)) {
+      return { ok: false, message: 'Bohrwerkzeuge sitzen in der Drehmitte: Länge X ist immer 0. Vermiss nur Z am Knopf rechts.' };
+    }
     this.probeAxis = axis;
     this.onAction(`achse-${axis}`);
     return { ok: true };
@@ -754,7 +758,18 @@ export class MachineSession {
   /** Achse, die als Nächstes dran ist: die gewählte, sonst die noch fehlende */
   get nextProbeAxis(): ProbeAxis | null {
     if (!this.probeOut) return null;
-    return this.probeAxis ?? (!this.probeTouched.X ? 'X' : !this.probeTouched.Z ? 'Z' : null);
+    const zOnly = this.tool ? isDrillKind(this.tool.kind) : false;
+    return this.probeAxis ?? (!this.probeTouched.X && !zOnly ? 'X' : !this.probeTouched.Z ? 'Z' : null);
+  }
+
+  /** Sind am Taster alle Längen gemessen, die das aktuelle Werkzeug braucht? */
+  get probeDone(): boolean {
+    return !!this.tool && this.probeAxesFor(this.tool).every((a) => this.probeTouched[a]);
+  }
+
+  /** Achsen, die dieses Werkzeug zum Vermessen braucht: Bohrwerkzeuge nur Z */
+  probeAxesFor(tool: ToolEntry): readonly ProbeAxis[] {
+    return isDrillKind(tool.kind) ? ['Z'] : ['X', 'Z'];
   }
 
   /** Knopf, der berührt werden muss */
@@ -767,7 +782,7 @@ export class MachineSession {
   probeCheck(axis: ProbeAxis | null = this.nextProbeAxis): ProbePosition | null {
     const tool = this.tool;
     if (!this.probeOut || !tool || !axis) return null;
-    return probePosition(buttonFor(tool, axis), this.centerFor(tool, this.pos), tool.noseRadius, leftReach(tool, this.shapeOf(tool)));
+    return probePosition(buttonFor(tool, axis), this.centerFor(tool, this.pos), probeRadius(tool), leftReach(tool, this.shapeOf(tool)));
   }
 
   /** NC-Start am Messtaster: Die Maschine fährt die Schneide selbst gegen den Knopf. */
@@ -810,9 +825,10 @@ export class MachineSession {
 
   /** true = Bewegung frei; false = der Taster steht im Weg */
   private checkProbe(tool: ToolEntry, shape: ToolShape, a: PathPoint, b: PathPoint, rapid: boolean): boolean {
-    const rho = tool.noseRadius;
+    const rho = probeRadius(tool);
     const left = leftReach(tool, shape);
-    if (!hitsProbe(b, rho, left) || hitsProbe(a, rho, left)) return true;
+    const reach = probeReach(tool, shape);
+    if (!hitsProbe(b, rho, left, reach) || hitsProbe(a, rho, left, reach)) return true;
     this.jogKey = null;
     if (rapid) {
       const euros = PROBE_DAMAGE.euros * this.damageRules.cost;
@@ -832,7 +848,7 @@ export class MachineSession {
     if (!tool) return;
     const truth = trueToolLengths(tool);
     this.probeTouched[axis] = true;
-    const both = this.probeTouched.X && this.probeTouched.Z;
+    const both = this.probeAxesFor(tool).every((a) => this.probeTouched[a]);
     const changed: ToolEntry = {
       ...tool,
       ...(axis === 'X' ? { lengthX: truth.X } : { lengthZ: truth.Z }),
@@ -850,7 +866,7 @@ export class MachineSession {
     this.events.push({ type: 'taster', axis });
     if (both) this.book(`${tool.id} vermessen`, ACTION_MINUTES.werkzeugMessen);
     this.say(
-      `Länge ${axis} von ${tool.id}: ${fmt(now, 3)} mm (vorher ${fmt(old, 3)}).` + (both ? ' Werkzeug ist vermessen.' : ` Jetzt fehlt noch ${axis === 'X' ? 'Z am Knopf rechts' : 'X am Knopf oben'}.`),
+      `Länge ${axis} von ${tool.id}: ${fmt(now, 3)} mm (vorher ${fmt(old, 3)}).` + (both ? (isDrillKind(tool.kind) ? ' Bohrer brauchen nur Z: Werkzeug ist vermessen.' : ' Werkzeug ist vermessen.') : ` Jetzt fehlt noch ${axis === 'X' ? 'Z am Knopf rechts' : 'X am Knopf oben'}.`),
       both ? 'gut' : 'info',
     );
   }
@@ -1802,7 +1818,7 @@ export class MachineSession {
 
   private raiseCrash(kind: CrashKind, point: PathPoint, stepIndex: number, toolId: string | null, force: number): void {
     const base: Record<CrashKind, DamageLevel> = {
-      eilgang: 'revolver', futter: 'futter', halter: 'halter', tiefe: 'halter', bruch: 'platte', spindel: 'platte', stillstand: 'platte', drehrichtung: 'platte', vorschub: 'platte',
+      eilgang: 'revolver', futter: 'futter', halter: 'halter', tiefe: 'halter', bruch: 'platte', spindel: 'platte', stillstand: 'platte', drehrichtung: 'platte', vorschub: 'platte', spaene: 'platte',
     };
     let index = DAMAGE_ORDER.indexOf(base[kind]);
     if (force <= GENTLE_OVERRIDE) index = Math.max(0, index - 1);
@@ -1818,6 +1834,7 @@ export class MachineSession {
       stillstand: 'Mit stehender Spindel ins Werkstück gefahren',
       drehrichtung: 'Falsche Drehrichtung, die Schneide ist gebrochen',
       vorschub: 'Zu schnell ins Werkstück gefahren',
+      spaene: 'Späne verklemmt, der Bohrer ist abgebrochen',
     };
     this.stopSpindle();
     this.cut = null;
@@ -1832,7 +1849,7 @@ export class MachineSession {
       stepIndex,
       toolId,
       point,
-      loss: !toolId ? null : level === 'platte' && findTool(this.toolTable, toolId)?.kind !== 'bohrer' ? 'platte' : 'werkzeug',
+      loss: !toolId ? null : level === 'platte' && !isDrillKind(findTool(this.toolTable, toolId)?.kind ?? 'bohrer') ? 'platte' : 'werkzeug',
     };
     this.events.push({ type: 'crash' });
   }
@@ -1860,6 +1877,11 @@ export class MachineSession {
   private explain(kind: CrashKind, toolId: string | null): string {
     const nominal = this.nominal()?.result;
     const worn = kind === 'bruch' || kind === 'spindel';
+    if (kind === 'spaene') {
+      const jammed = toolId ? findTool(this.toolTable, toolId) : undefined;
+      const step = this.job?.program.steps[this.run?.crash?.stepIndex ?? -1];
+      if (jammed) return explainJam(jammed, step?.kind === 'bohren' ? step.peck : 'entspaenen');
+    }
     if (!worn && nominal?.crash) return `${nominal.crash.explanation} Die Simulation hätte das vorher gezeigt.`;
     const tool = toolId ? findTool(this.toolTable, toolId) : undefined;
     if (tool && (kind === 'halter' || (kind === 'futter' && this.run?.crash?.block))) {

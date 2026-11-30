@@ -1,4 +1,5 @@
 import { formatDecimal } from '../core/decimal';
+import { isDrillKind } from '../data/tools';
 import type { ToolEntry } from './toolTable';
 import type { ToolShape } from './toolShape';
 import type { PathPoint } from './toolpath';
@@ -46,14 +47,47 @@ export function buttonFace(button: ProbeButton): { face: number; middle: number 
   }
 }
 
+/**
+ * Bohrwerkzeuge liegen waagrecht: Sie ragen von der Spitze nach rechts (+z) und sind so breit wie
+ * ihr Durchmesser. Drehmeißel und Stechklingen ragen dagegen von der Schneide nach oben.
+ */
+export interface ProbeReach {
+  /** halbe Breite quer zur Achse (mm) */
+  radius: number;
+  /** Länge von der Spitze bis zum Ende der Aufnahme (mm) */
+  length: number;
+}
+
+export function probeReach(tool: ToolEntry, shape: ToolShape): ProbeReach | null {
+  if (!isDrillKind(tool.kind)) return null;
+  const pts = [...shape.cutting, ...shape.body, ...(shape.block ?? [])];
+  return { radius: (tool.diameter ?? 0) / 2, length: pts.reduce((m, p) => Math.max(m, p.z), 0) };
+}
+
+/** Wie weit die Schneide von ihrer Mitte nach oben und unten reicht: Eckenradius bzw. halber Bohrer-Ø */
+export function probeRadius(tool: ToolEntry): number {
+  return isDrillKind(tool.kind) ? (tool.diameter ?? 0) / 2 : tool.noseRadius;
+}
+
 /** Abstand vom Mittelpunkt der Schneidenrundung zur linken Schneidenseite */
 export function leftReach(tool: ToolEntry, shape: ToolShape): number {
+  if (isDrillKind(tool.kind)) return 0;
   if (tool.kind !== 'abstecher') return tool.noseRadius;
   return -shape.cutting.reduce((m, p) => Math.min(m, p.z), -tool.noseRadius);
 }
 
-/** Stößt das Werkzeug an Würfel oder Knöpfe? Es ragt von seiner Spitze nach oben. */
-export function hitsProbe(c: PathPoint, rho: number, left: number): boolean {
+/** Stößt das Werkzeug an Würfel oder Knöpfe? Es ragt von seiner Spitze nach oben (Bohrer: nach rechts). */
+export function hitsProbe(c: PathPoint, rho: number, left: number, drill: ProbeReach | null = null): boolean {
+  if (drill) {
+    const box = (z0: number, z1: number, r0: number, r1: number) =>
+      c.z + drill.length > z0 + 1e-6 && c.z < z1 - 1e-6 && c.r + drill.radius > r0 + 1e-6 && c.r - drill.radius < r1 - 1e-6;
+    return (
+      box(PROBE.zMin, PROBE.zMax, PROBE.rMin, PROBE.rMax) ||
+      box(PROBE_MID.z - BUTTON.half, PROBE_MID.z + BUTTON.half, PROBE.rMax, PROBE.rMax + BUTTON.height) ||
+      box(PROBE_MID.z - BUTTON.half, PROBE_MID.z + BUTTON.half, PROBE.rMin - BUTTON.height, PROBE.rMin) ||
+      box(PROBE.zMax, PROBE.zMax + BUTTON.height, PROBE_MID.r - BUTTON.half, PROBE_MID.r + BUTTON.half)
+    );
+  }
   const tip = c.r - rho + 1e-6;
   const z0 = c.z - left + 1e-6;
   const z1 = c.z + left - 1e-6;

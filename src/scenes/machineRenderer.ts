@@ -6,7 +6,8 @@ import { BAR_REST, type MachineSession } from '../cnc/machineSession';
 import { BUTTON, buttonFace, PROBE, PROBE_MID, type ProbeButton } from '../cnc/probe';
 import { SPARK_LOAD } from '../cnc/programRun';
 import type { StockProfile } from '../cnc/stock';
-import { buildToolShape, type Pt, type ToolShape } from '../cnc/toolShape';
+import { buildToolShape, drillTipLength, type Pt, type ToolShape } from '../cnc/toolShape';
+import { isDrillKind } from '../data/tools';
 import { findTool, type ToolEntry } from '../cnc/toolTable';
 import type { PathPoint } from '../cnc/toolpath';
 import { CHIP_COLORS } from '../data/materials';
@@ -510,11 +511,25 @@ export class MachineRenderer {
       const holder = behind ? c('#3b4652') : Math.abs(theta) < 0.02 ? c('#5f6f86') : c('#6f7d92');
       const tip = session.centerFor(tool, carriage);
       const rhoTip = rc - tip.r;
-      if (tool.kind === 'bohrer') {
-        const radius = (tool.diameter ?? 8) / 2;
-        quad(face - 16, face + 2, rhoTip - radius - 5, rhoTip + radius + 5, holder);
-        quad(tip.z + 2, face - 15, rhoTip - radius, rhoTip + radius, behind ? COLOR.steelDark : COLOR.steelMid);
-        this.poly([at(tip.z, rhoTip, theta), at(tip.z + 2, rhoTip + radius, theta), at(tip.z + 2, rhoTip - radius, theta)], COLOR.steelLight);
+      if (isDrillKind(tool.kind)) {
+        // axial in der Spannzange: Aufnahme, Schaft, Schneidteil mit echtem Spitzenwinkel
+        const shape = this.toolShape(tool);
+        const map = (points: readonly Pt[]) => points.map((pt) => at(tip.z + pt.z, rhoTip - pt.r, theta));
+        if (shape.block) this.poly(map(shape.block), holder, 1, COLOR.night);
+        this.poly(map(shape.body), behind ? COLOR.steelDark : COLOR.grey, 1, COLOR.night);
+        this.poly(map(shape.cutting), behind ? COLOR.steelDark : COLOR.steelMid, 1, COLOR.night);
+        // Schneidkanten der Spitze hell, beim Spiralbohrer schräge Spannuten
+        const R = (tool.diameter ?? 8) / 2;
+        const h = drillTipLength(R * 2, tool.insertAngle ?? 118);
+        if (!behind) {
+          this.poly(map([{ z: 0, r: 0 }, { z: h, r: R }, { z: h, r: R * 0.6 }]), COLOR.steelLight);
+          if (tool.kind === 'bohrer') {
+            const step = Math.max(2.5, R * 1.6);
+            for (let z = h + 1; z + step * 0.6 < shape.cuttingEdgeLength; z += step) {
+              this.poly(map([{ z, r: -R }, { z: z + step * 0.35, r: -R }, { z: z + step * 0.6, r: R }, { z: z + step * 0.25, r: R }]), COLOR.steelDark);
+            }
+          }
+        }
         return;
       }
       const shape = this.toolShape(tool);
@@ -590,7 +605,7 @@ export class MachineRenderer {
   }
 
   private toolShape(tool: ToolEntry): ToolShape {
-    const key = `${tool.id}:${tool.insertAngle}:${tool.noseRadius}:${tool.cuttingWidth}:${tool.overhang}`;
+    const key = `${tool.id}:${tool.kind}:${tool.insertAngle}:${tool.noseRadius}:${tool.cuttingWidth}:${tool.diameter}:${tool.overhang}`;
     let shape = this.shapes.get(key);
     if (!shape) {
       shape = buildToolShape(tool);
@@ -610,6 +625,8 @@ export class MachineRenderer {
 
   /** Kühlmitteldüse am Klemmhalter: beim Abstecher neben der Klinge, sonst über der Platte */
   private nozzle(tool: ToolEntry, tip: PathPoint): PathPoint {
+    // Bohrwerkzeuge: Düse an der Spannzange, schräg von oben auf die Spitze
+    if (isDrillKind(tool.kind)) return { z: tip.z + Math.min(40, this.toolShape(tool).cuttingEdgeLength + 10), r: tip.r + (tool.diameter ?? 8) / 2 + 14 };
     const block = this.toolShape(tool).block;
     const r = tip.r + (block?.[0]?.r ?? 25) - 4;
     return tool.kind === 'abstecher' ? { z: tip.z + tool.cuttingWidth / 2 + 3.4, r } : { z: tip.z + (block?.[0]?.z ?? 4) + 3, r };

@@ -1,16 +1,16 @@
 import * as Phaser from 'phaser';
 import { PALETTE, toColorNumber } from '../art/palette';
-import { describeStep, type Program, type ProgramHeader, type ProgramStep } from '../cnc/program';
+import { describeStep, drillTipZ, type BohrenStep, type Program, type ProgramHeader, type ProgramStep } from '../cnc/program';
 import { activeTreatment, cornerContour, edgeCorners } from '../cnc/edges';
 import { cuttingSpeed, spindleSpeed } from '../cnc/formulas';
 import { cuttingDiameter, effectiveRpm, feedRateAt, rapidMoveTime, simulateProgram, type SimulationResult } from '../cnc/simulator';
 import { StockProfile } from '../cnc/stock';
 import type { Move, PathPoint } from '../cnc/toolpath';
-import { buildToolShape, type ToolShape } from '../cnc/toolShape';
+import { buildToolShape, drillTipLength, type ToolShape } from '../cnc/toolShape';
 import { formatDecimal } from '../core/decimal';
 import type { Game } from '../core/game';
 import { BAUER_DL180, JAWS } from '../data/machines';
-import { TOOL_CATALOG, type ToolCatalog } from '../data/tools';
+import { isDrillKind, TOOL_CATALOG, type ToolCatalog } from '../data/tools';
 import { saveGame } from '../ui/gameStorage';
 import { settings } from '../ui/settingsStore';
 import { openPause, paused, registerControl, tickPlay, tutorialActive, tutorialCard } from '../ui/playSession';
@@ -308,6 +308,7 @@ export class TestbenchScene extends Phaser.Scene {
     const focusStep = request.focusStep;
     const edgeStep = typeof focusStep === 'number' ? program.steps[focusStep] : undefined;
     if (edgeStep) this.drawEdgeMarkers(edgeStep, request.focusField, labels);
+    if (edgeStep?.kind === 'bohren' && !result.crash) this.drawDrillTarget(edgeStep, labels);
 
     if (result.crash) this.drawCrash(result.crash.point, result.toolpath?.moves[result.crash.moveIndex]?.noseRadius ?? 0.8);
     this.ui?.setViewLabels(labels);
@@ -414,6 +415,7 @@ export class TestbenchScene extends Phaser.Scene {
    * Zyklus, die Kante mit Eingabefokus gelb, eingegebene Fasen als Zielkontur.
    */
   private drawEdgeMarkers(step: ProgramStep, focusField: string | null, labels: ViewLabel[]): void {
+    if (step.kind === 'bohren') return;
     const tool = this.tools.get(step.tool);
     const count = step.kind === 'abspanen' ? 3 : step.operation === 'einstechen' ? 4 : 2;
     const corners = edgeCorners(step, tool?.cuttingWidth ?? 0).filter((corner) => corner.index < count);
@@ -657,6 +659,28 @@ export class TestbenchScene extends Phaser.Scene {
     this.gfx.lineStyle(1, C.alarm, 1).strokeCircle(x, y, radius);
     this.gfx.lineBetween(x - radius, y - radius, x + radius, y + radius);
     this.gfx.lineBetween(x - radius, y + radius, x + radius, y - radius);
+  }
+
+  /** Bohrschritt in der Maske: Werkzeug an der Endtiefe, dazu Spitzenlage und Ø an der Planfläche */
+  private drawDrillTarget(step: BohrenStep, labels: ViewLabel[]): void {
+    const tool = this.tools.get(step.tool);
+    if (!tool || !isDrillKind(tool.kind)) return;
+    const tip = drillTipZ(step, tool);
+    if (!Number.isFinite(tip)) return;
+    this.drawTool({ z: tip, r: 0 }, tool.id);
+    const v = this.view;
+    const d = tool.diameter ?? 0;
+    const cone = drillTipLength(d, tool.insertAngle ?? 118);
+    const depth = step.Z0 - tip;
+    const atFace = Math.min(d, (2 * depth * d) / (2 * cone));
+    const x = v.x(tip);
+    const y = v.y(-d / 2) + 4;
+    const rect = this.viewRect;
+    if (x < rect.x || x > rect.x + rect.width) return;
+    const text = depth >= cone - 1e-6
+      ? `Spitze Z ${formatDecimal(tip, 2)} · Ø ${formatDecimal(d, 1)} bis Z ${formatDecimal(tip + cone, 2)}`
+      : `Spitze Z ${formatDecimal(tip, 2)} · an der Planfläche Ø ${formatDecimal(atFace, 2)}`;
+    labels.push({ x, y: Math.min(rect.y + rect.height - 8, y), text, color: PALETTE.screenText, align: 'left' });
   }
 
   /** Drehmeißel aus der echten Werkzeugform: Halter, Wendeschneidplatte, Schneidenrundung */

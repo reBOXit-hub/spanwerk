@@ -153,6 +153,7 @@ export const CRASH_SOUNDS: Readonly<Record<CrashKind, SoundId>> = {
   halter: 'crash',
   tiefe: 'crash',
   bruch: 'platte-bricht',
+  spaene: 'platte-bricht',
   stillstand: 'platte-bricht',
   drehrichtung: 'platte-bricht',
   vorschub: 'platte-bricht',

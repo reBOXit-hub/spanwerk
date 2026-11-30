@@ -1,3 +1,4 @@
+import { dropdown } from './dropdown';
 import {
   createFolder,
   cleanProgramName,
@@ -343,18 +344,11 @@ export class ProgramManager {
     grid.append(label('Name'), name, el('span', 'dt-unit', form.type === 'programm' ? 'z. B. HB0042_S1' : ''));
     if (form.type === 'programm') {
       const select = (options: readonly (readonly [string, string])[], value: string, onChange: (v: string) => void, disabled = false) => {
-        const s = el('select', 'dt-input');
-        for (const [v, text] of options) {
-          const o = el('option', undefined, text);
-          o.value = v;
-          s.append(o);
-        }
-        s.value = value;
-        s.disabled = disabled;
-        s.addEventListener('change', () => {
-          onChange(s.value);
+        const s = dropdown(options.map(([v, label]) => ({ value: v, label })), value, (v) => {
+          onChange(v);
           this.render();
         });
+        s.disabled = disabled;
         return s;
       };
       const part = findPart(form.partId);

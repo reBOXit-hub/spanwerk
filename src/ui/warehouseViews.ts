@@ -1,3 +1,4 @@
+import { dropdown } from './dropdown';
 import { slotOf } from '../cnc/toolTable';
 import { wearState } from '../cnc/wear';
 import { formatDecimal, parseDecimal } from '../core/decimal';
@@ -54,16 +55,8 @@ export function textInput(value: string, onInput: (v: string) => void, width = 6
   return i;
 }
 
-export function selectInput(options: readonly (readonly [string, string])[], value: string, onChange: (v: string) => void): HTMLSelectElement {
-  const s = el('select', 'pc-input');
-  for (const [v, text] of options) {
-    const o = el('option', undefined, text);
-    o.value = v;
-    s.append(o);
-  }
-  s.value = value;
-  s.addEventListener('change', () => onChange(s.value));
-  return s;
+export function selectInput(options: readonly (readonly [string, string])[], value: string, onChange: (v: string) => void): HTMLButtonElement {
+  return dropdown(options.map(([v, label]) => ({ value: v, label })), value, onChange, 'pc-input');
 }
 
 const mm = (v: number) => `${formatDecimal(v, 1)} mm`;

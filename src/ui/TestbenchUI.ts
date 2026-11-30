@@ -35,6 +35,7 @@ import { actionKey, keyAction, softkeyIndex } from './keyBindings';
 import type { ControlView } from '../core/tutorial';
 import { modeIcon } from './modeIcons';
 import { toolIcon } from './toolIcons';
+import { closeDropdowns, dropdown, type DropdownOption } from './dropdown';
 import type { MachineSetup } from './toolStorage';
 import { ProgramManager } from './programManager';
 import { OffsetWindow, ToolPicker, type WindowHost } from './toolWindows';
@@ -138,7 +139,7 @@ interface FieldSpec {
   /** tool = Knopf, der die Werkzeugauswahl öffnet */
   kind: 'number' | 'select' | 'text' | 'tool';
   unit?: string;
-  options?: readonly { value: string; label: string }[];
+  options?: readonly DropdownOption[];
 }
 
 type MaskState =
@@ -188,8 +189,8 @@ const STEP_FIELDS: readonly FieldSpec[] = [
     title: '',
     kind: 'select',
     options: [
-      { value: 'V', label: 'V (konst. vc)' },
-      { value: 'S', label: 'S (Drehzahl)' },
+      { value: 'V', label: 'V: konstante Schnittgeschw. (G96)', short: 'V (konst. vc)' },
+      { value: 'S', label: 'S: feste Drehzahl (G97)', short: 'S (Drehzahl)' },
     ],
   },
   { key: 'speed', label: 'V', title: 'Schnittgeschw.', kind: 'number', unit: 'm/min' },
@@ -232,8 +233,8 @@ const STECHEN_FIELDS: readonly FieldSpec[] = [
     title: '',
     kind: 'select',
     options: [
-      { value: 'V', label: 'V (konst. vc)' },
-      { value: 'S', label: 'S (Drehzahl)' },
+      { value: 'V', label: 'V: konstante Schnittgeschw. (G96)', short: 'V (konst. vc)' },
+      { value: 'S', label: 'S: feste Drehzahl (G97)', short: 'S (Drehzahl)' },
     ],
   },
   { key: 'speed', label: 'V', title: 'Schnittgeschw.', kind: 'number', unit: 'm/min' },
@@ -263,8 +264,8 @@ const BOHREN_FIELDS: readonly FieldSpec[] = [
     title: '',
     kind: 'select',
     options: [
-      { value: 'V', label: 'V (vc am Werkzeug-Ø)' },
-      { value: 'S', label: 'S (Drehzahl)' },
+      { value: 'V', label: 'V: Schnittgeschw. am Werkzeug-Ø', short: 'V (vc)' },
+      { value: 'S', label: 'S: feste Drehzahl', short: 'S (Drehzahl)' },
     ],
   },
   { key: 'speed', label: 'V', title: 'Schnittgeschw.', kind: 'number', unit: 'm/min' },
@@ -275,8 +276,8 @@ const BOHREN_FIELDS: readonly FieldSpec[] = [
     title: '',
     kind: 'select',
     options: [
-      { value: 'tiefe', label: 'Tiefe Z1 eingeben' },
-      { value: 'durchmesser', label: 'Fasen-Ø eingeben' },
+      { value: 'tiefe', label: 'Tiefe Z1 eingeben', short: 'Tiefe Z1' },
+      { value: 'durchmesser', label: 'Fasen-Ø eingeben (Anbohrer, Senker)', short: 'Fasen-Ø' },
     ],
   },
   {
@@ -285,8 +286,8 @@ const BOHREN_FIELDS: readonly FieldSpec[] = [
     title: '',
     kind: 'select',
     options: [
-      { value: 'spitze', label: 'Spitze' },
-      { value: 'schaft', label: 'Schaft (voller Ø)' },
+      { value: 'spitze', label: 'Spitze: Z1 ist die Bohrerspitze', short: 'Spitze' },
+      { value: 'schaft', label: 'Schaft: bis Z1 voller Ø', short: 'Schaft' },
     ],
   },
   { key: 'Z1', label: 'Z1', title: 'Endtiefe', kind: 'number', unit: 'mm abs' },
@@ -298,8 +299,8 @@ const BOHREN_FIELDS: readonly FieldSpec[] = [
     title: '',
     kind: 'select',
     options: [
-      { value: 'entspaenen', label: 'Entspänen (ganz heraus)' },
-      { value: 'spanbruch', label: 'Spanbruch (kurz zurück)' },
+      { value: 'entspaenen', label: 'Entspänen: ganz heraus, Späne fallen raus', short: 'Entspänen' },
+      { value: 'spanbruch', label: 'Spanbruch: 1 mm zurück, Späne brechen', short: 'Spanbruch' },
     ],
   },
 ];
@@ -1081,6 +1082,7 @@ export class TestbenchUI {
   }
 
   private renderPlan(): void {
+    closeDropdowns();
     this.mode = 'plan';
     this.mask = null;
     this.inputs.clear();
@@ -1633,6 +1635,7 @@ export class TestbenchUI {
   }
 
   private renderMask(focusKey: string | null): void {
+    closeDropdowns();
     const state = this.mask;
     if (!state) return;
     const fields = this.currentFields();
@@ -1657,22 +1660,14 @@ export class TestbenchUI {
         button.addEventListener('click', () => this.openToolPicker());
         input = button;
       } else if (f.kind === 'select') {
-        const select = el('select', 'dt-input');
-        for (const o of f.options ?? []) {
-          const option = el('option', undefined, o.label);
-          option.value = o.value;
-          select.append(option);
-        }
-        select.value = this.draft[f.key] ?? '';
-        select.addEventListener('change', () => {
-          this.draft[f.key] = select.value;
+        input = dropdown(f.options ?? [], this.draft[f.key] ?? '', (value) => {
+          this.draft[f.key] = value;
           if (f.key === 'operation') {
-            this.draft.B = select.value === 'einstechen' ? '3' : '0';
+            this.draft.B = value === 'einstechen' ? '3' : '0';
           }
           // Auswahl kann andere Felder (de)aktivieren oder Beschriftungen ändern
           this.renderMask(f.key);
         });
-        input = select;
       } else {
         const text = el('input', 'dt-input');
         text.type = 'text';

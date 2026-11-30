@@ -350,7 +350,7 @@ Die fiktive Steuerung DIALOG-T (Arbeitsname) ist an Siemens ShopTurn angelehnt: 
 - **Programm-Manager:** Über die separate Taste erreichbar. „Neu“ legt ein Programm an (zu einer Zeichnung oder frei, einfach zum Ausprobieren). Die Zeichnung kommt aus dem **Zeichnungsverzeichnis**, einem eigenen Fenster mit Vorschau: ganz oben und farbig die auf die Maschine gebuchten Aufträge (unterbrochene bleiben dort), darunter je Kunde ein Ordner mit erledigten Zeichnungen, die Tutorials und der Zeichnungsgenerator mit den Zufallszeichnungen zum freien Üben. Zeichnungen erscheinen erst, wenn ihr Auftrag einmal auf eine Maschine gebucht war; das Verzeichnis gehört zum Spielstand. Ordner und Unterordner (bis 4 Ebenen) sortieren die Programme, etwa nach Kunden; alles lässt sich öffnen, umbenennen, kopieren, verschieben und löschen. Die Tutorials T1–T3 liegen im Ordner `Tutorials`.
 - **Werkzeugliste:** Platz, Typ, Name, Schneide D, Länge X und Z, Radius, Schneidenlage, Plattenwinkel, Verschleiß ΔX und ΔZ.
 - **Hilfebild:** Jede Eingabemaske zeigt eine Skizze, die den gerade gewählten Parameter markiert.
-- **Eingabe:** Maus und Tastatur; Dezimalpunkt und Dezimalkomma werden beide angenommen.
+- **Eingabe:** Maus und Tastatur; Dezimalpunkt und Dezimalkomma werden beide angenommen. Auswahlfelder öffnen eine große, gut lesbare Liste im Stil der Steuerung, die jeden Eintrag ganz zeigt und die aktuelle Wahl markiert (Klick oder Leertaste, ↑/↓, Enter, Esc).
 
 ### 10.2 Programmaufbau
 

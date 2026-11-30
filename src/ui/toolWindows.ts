@@ -19,6 +19,7 @@ import { findMaterial } from '../data/materials';
 import { isDrillKind, type ToolKind } from '../data/tools';
 import { el, EMPTY, NO_KEYS, type Softkey } from './dom';
 import { TOOL_KIND_LABEL, toolIcon, toolSummary } from './toolIcons';
+import { dropdown } from './dropdown';
 import type { MachineSetup } from './toolStorage';
 
 /**
@@ -260,7 +261,7 @@ export class OffsetWindow {
   private form: FormState | null = null;
   private note = '';
   private setup: MachineSetup;
-  private inputs = new Map<string, HTMLInputElement | HTMLSelectElement>();
+  private inputs = new Map<string, HTMLInputElement | HTMLButtonElement>();
 
   constructor(
     private readonly host: WindowHost,
@@ -625,21 +626,13 @@ export class OffsetWindow {
     for (const field of this.formFields()) {
       const label = el('label');
       label.append(el('b', undefined, field.label));
-      let input: HTMLInputElement | HTMLSelectElement;
+      let input: HTMLInputElement | HTMLButtonElement;
       if (field.options) {
-        const select = el('select', 'dt-input');
-        for (const option of field.options) {
-          const element = el('option', undefined, option.label);
-          element.value = option.value;
-          select.append(element);
-        }
-        select.value = form.draft[field.key] ?? '';
-        select.addEventListener('change', () => {
-          form.draft[field.key] = select.value;
+        input = dropdown(field.options, form.draft[field.key] ?? '', (value) => {
+          form.draft[field.key] = value;
           this.render();
           this.inputs.get(field.key)?.focus();
         });
-        input = select;
       } else {
         const text = el('input', 'dt-input');
         text.type = 'text';

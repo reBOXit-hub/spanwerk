@@ -39,3 +39,19 @@ export const ABSPANEN_HELP: Readonly<Record<string, string>> = {
   UX: 'Schlichtaufmaß in X (Radiusmaß). Bleibt fürs Schlichten stehen.',
   UZ: 'Schlichtaufmaß in Z. Bleibt fürs Schlichten stehen.',
 };
+
+export const BOHREN_HELP: Readonly<Record<string, string>> = {
+  tool: 'Bohrwerkzeug (T): Anbohrer 90° zum Anbohren und für kleine Fasen, Spiralbohrer 118° für die Bohrung, Senker 90° zum Anfasen.',
+  edge: 'Schneide (D). Bohrwerkzeuge haben nur die Schneide 1.',
+  F: 'Vorschub in mm pro Umdrehung. HSS-Spiralbohrer etwa 0,01 × Ø bis 0,02 × Ø, also bei Ø 10 etwa 0,1 bis 0,2.',
+  speedMode: 'V = Schnittgeschwindigkeit am Werkzeug-Ø (die Drehzahl bleibt fest), S = feste Drehzahl.',
+  V: 'Schnittgeschwindigkeit vc am Außen-Ø des Bohrers. HSS in Stahl etwa 20 bis 40 m/min, Hartmetall deutlich mehr.',
+  S: 'Feste Drehzahl in 1/min. n = vc · 1000 / (π · Ø).',
+  Z0: 'Planfläche, an der die Bohrung beginnt. Erst plandrehen, dann bohren.',
+  depthMode: 'Tiefe Z1 oder Fasen-Ø: Beim Anbohrer und Senker rechnet die Steuerung aus dem Ø die Tiefe. Ein Spiralbohrer bohrt immer seinen Ø.',
+  depthRef: 'Spitze: Z1 ist die Lage der Bohrerspitze. Schaft: Bis Z1 hat die Bohrung den vollen Ø, die Spitze fährt um die Kegelhöhe tiefer.',
+  Z1: 'Endtiefe (absolut). Im Sackloch bleibt unten der Kegel der Bohrerspitze stehen.',
+  diameter: 'Fasen-Ø an der Planfläche. Der 90°-Kegel fährt so tief, bis er diesen Ø erreicht.',
+  infeed: 'Zustellung D je Schritt. Ohne Innenkühlung kommen die Späne nur bis etwa 3 × Ø von allein heraus. 0 = in einem Zug.',
+  peck: 'Entspänen: Der Bohrer fährt ganz heraus, die Späne fallen heraus. Spanbruch: nur kurz zurück, die Späne brechen, bleiben aber im Loch.',
+};

@@ -1,6 +1,7 @@
 import { cue } from '../audio/cues';
 import {
   createDefaultAbspanen,
+  createDefaultBohren,
   createDefaultStechen,
   describeStep,
   validateProgram,
@@ -20,8 +21,8 @@ import { measureSurfaces, surfacesForSetup } from '../cnc/surface';
 import { backDimensions, dimensionsForSetup, partedPart, turnAround } from '../cnc/workpiece';
 import { BAUER_DL180, JAW_DEPTH } from '../data/machines';
 import { findMaterial } from '../data/materials';
-import { ABSPANEN_HELP, HEADER_HELP } from '../data/texts';
-import type { ToolCatalog, ToolKind } from '../data/tools';
+import { ABSPANEN_HELP, BOHREN_HELP, HEADER_HELP } from '../data/texts';
+import { DRILL_KINDS, isDrillKind, type ToolCatalog, type ToolKind } from '../data/tools';
 import { findTool, loadedToolIds, toolCatalog } from '../cnc/toolTable';
 import { copySteps, insertSteps, markedRange, removeSteps } from '../cnc/programEdit';
 import type { ManagedProgram, TestbenchState } from '../core/programStore';
@@ -252,6 +253,57 @@ const STECHEN_FIELDS: readonly FieldSpec[] = [
   { key: 'B', label: 'B', title: 'Einstichbreite', kind: 'number', unit: 'mm' },
 ];
 
+const BOHREN_FIELDS: readonly FieldSpec[] = [
+  { key: 'tool', label: 'T', title: 'Bohrwerkzeug', kind: 'tool' },
+  { key: 'edge', label: 'D', title: 'Schneide', kind: 'number' },
+  { key: 'F', label: 'F', title: 'Vorschub', kind: 'number', unit: 'mm/U' },
+  {
+    key: 'speedMode',
+    label: 'V / S',
+    title: '',
+    kind: 'select',
+    options: [
+      { value: 'V', label: 'V (vc am Werkzeug-Ø)' },
+      { value: 'S', label: 'S (Drehzahl)' },
+    ],
+  },
+  { key: 'speed', label: 'V', title: 'Schnittgeschw.', kind: 'number', unit: 'm/min' },
+  { key: 'Z0', label: 'Z0', title: 'Planfläche', kind: 'number', unit: 'mm' },
+  {
+    key: 'depthMode',
+    label: 'Tiefe',
+    title: '',
+    kind: 'select',
+    options: [
+      { value: 'tiefe', label: 'Tiefe Z1 eingeben' },
+      { value: 'durchmesser', label: 'Fasen-Ø eingeben' },
+    ],
+  },
+  {
+    key: 'depthRef',
+    label: 'Bezug',
+    title: '',
+    kind: 'select',
+    options: [
+      { value: 'spitze', label: 'Spitze' },
+      { value: 'schaft', label: 'Schaft (voller Ø)' },
+    ],
+  },
+  { key: 'Z1', label: 'Z1', title: 'Endtiefe', kind: 'number', unit: 'mm abs' },
+  { key: 'diameter', label: 'ØF', title: 'Fasen-Ø', kind: 'number', unit: 'mm Ø' },
+  { key: 'infeed', label: 'D', title: 'Zustellung', kind: 'number', unit: 'mm (0 = in einem Zug)' },
+  {
+    key: 'peck',
+    label: 'Zwischen',
+    title: '',
+    kind: 'select',
+    options: [
+      { value: 'entspaenen', label: 'Entspänen (ganz heraus)' },
+      { value: 'spanbruch', label: 'Spanbruch (kurz zurück)' },
+    ],
+  },
+];
+
 /** belegte Taste → Bedientaste unten rechts */
 const MODE_KEYS: Readonly<Partial<Record<KeyActionId, string>>> = { 'm-jog': 'JOG', 'm-auto': 'AUTO', 'm-einzelsatz': '1S', 'm-pm': 'PM', 'm-prg': 'PRG', 'm-ofs': 'OFS' };
 
@@ -323,7 +375,7 @@ export class TestbenchUI {
   private activeProgramId: string;
   private managerPrograms: ManagedProgram[];
   private folders: string[];
-  private cycleMenu: 'main' | 'drehen' = 'main';
+  private cycleMenu: 'main' | 'drehen' | 'bohren' = 'main';
   /** −1 = Programmkopf, 0…n−1 = Schritte, n = Programmende */
   private selected = -1;
   private mode: 'plan' | 'mask' | 'sim' | 'manager' | 'offset' | 'machine' = 'plan';
@@ -1082,6 +1134,8 @@ export class TestbenchUI {
       const measures =
         step.kind === 'abspanen'
           ? `X0 ${num(step.X0)} Z0 ${num(step.Z0)} → X1 ${num(step.X1)} Z1 ${num(step.Z1)}`
+          : step.kind === 'bohren'
+            ? `Z0 ${num(step.Z0)} → ${step.depthMode === 'durchmesser' ? `Fase Ø ${num(step.diameter)}` : `Z1 ${num(step.Z1)} (${step.depthRef === 'schaft' ? 'Schaft' : 'Spitze'})`}${step.infeed > 0 ? ` · D ${num(step.infeed)} ${step.peck === 'spanbruch' ? 'Spanbruch' : 'Entspänen'}` : ''}`
           : step.operation === 'abstechen'
             ? `X1 ${num(step.X1)} → X2 ${num(step.X2)} · Z0 ${num(step.Z0)}`
             : `X1 ${num(step.X1)} → X2 ${num(step.X2)} · Z0 ${num(step.Z0)} · B ${num(step.B)}`;
@@ -1119,21 +1173,35 @@ export class TestbenchUI {
       EMPTY,
       EMPTY,
     ];
+    const simulation: Softkey = { label: 'Simu-\nlation', action: () => this.startSimulation(), disabled: marking || this.program.steps.length === 0 };
+    const groupKeys: Record<typeof this.cycleMenu, Softkey[]> = {
+      main: [
+        { label: 'Drehen', action: () => this.openCycleGroup('drehen') },
+        { label: 'Kontur\ndrehen', disabled: true },
+        { label: 'Bohren', action: () => this.openCycleGroup('bohren') },
+        { label: 'Fräsen', disabled: true },
+        simulation,
+        { label: 'Diverses', disabled: true },
+      ],
+      drehen: [
+        { label: 'Abspannen', action: () => this.newAbspanenCycle(), disabled: marking },
+        { label: 'Stechen', action: () => this.newStechenCycle(), disabled: marking },
+        { label: 'Gewinde', disabled: true },
+        { label: 'Freistich', disabled: true },
+        simulation,
+        { label: 'Zurück', action: () => this.closeCycleGroup() },
+      ],
+      bohren: [
+        { label: 'Bohren\nmittig', action: () => this.newBohrenCycle(), disabled: marking },
+        { label: 'Zentrieren', disabled: true },
+        { label: 'Tiefloch-\nbohren', disabled: true },
+        { label: 'Gewinde\nmittig', disabled: true },
+        simulation,
+        { label: 'Zurück', action: () => this.closeCycleGroup() },
+      ],
+    };
     this.setSoftkeys([
-      this.cycleMenu === 'main'
-        ? { label: 'Drehen', action: () => this.openCycleGroup('drehen') }
-        : { label: 'Abspannen', action: () => this.newAbspanenCycle(), disabled: marking },
-      this.cycleMenu === 'main'
-        ? { label: 'Kontur\ndrehen', disabled: true }
-        : { label: 'Stechen', action: () => this.newStechenCycle(), disabled: marking },
-      this.cycleMenu === 'main'
-        ? { label: 'Bohren', disabled: true }
-        : { label: 'Gewinde', disabled: true },
-      this.cycleMenu === 'main'
-        ? { label: 'Fräsen', disabled: true }
-        : { label: 'Freistich', disabled: true },
-      { label: 'Simu-\nlation', action: () => this.startSimulation(), disabled: marking || this.program.steps.length === 0 },
-      this.cycleMenu === 'main' ? { label: 'Diverses', disabled: true } : { label: 'Zurück', action: () => this.closeCycleGroup() },
+      ...groupKeys[this.cycleMenu],
       { label: 'Ändern', action: () => this.editSelected(), disabled: marking || this.selected >= this.program.steps.length },
       { label: 'Schritt\nlöschen', action: () => this.deleteTargets(), disabled: marking ? !hasTargets : !onStep },
     ], vertical);
@@ -1153,7 +1221,7 @@ export class TestbenchUI {
     this.setSoftkeys(NO_KEYS);
   }
 
-  private openCycleGroup(group: 'drehen'): void {
+  private openCycleGroup(group: 'drehen' | 'bohren'): void {
     this.cycleMenu = group;
     this.renderPlan();
   }
@@ -1269,6 +1337,26 @@ export class TestbenchUI {
     );
   }
 
+  /** Neuer Bohrschritt: am besten mit einem Bohrwerkzeug, das schon im Revolver steckt */
+  private newBohrenCycle(): void {
+    const index = Math.min(Math.max(this.selected + 1, 0), this.program.steps.length);
+    const step = createDefaultBohren();
+    const table = this.machineSetup.toolTable;
+    const loaded = table.slots.map((id) => (id ? findTool(table, id) : undefined)).filter((t) => t !== undefined && isDrillKind(t.kind));
+    const drill = loaded.find((t) => t!.kind === 'bohrer') ?? loaded[0];
+    if (drill) {
+      step.tool = drill.id;
+      if (drill.kind !== 'bohrer') {
+        step.depthMode = 'durchmesser';
+        step.diameter = Math.min(drill.diameter ?? 6, 6);
+        step.infeed = 0;
+        step.speed = 80;
+        step.F = 0.08;
+      }
+    }
+    this.openMask({ context: 'step', index, isNew: true, kind: 'bohren' }, step);
+  }
+
   private editSelected(): void {
     if (this.selected < 0) {
       this.openMask({ context: 'kopf' }, null);
@@ -1325,15 +1413,18 @@ export class TestbenchUI {
   private openToolPicker(): void {
     if (this.mask?.context !== 'step') return;
     const stechen = this.mask.kind === 'stechen';
-    const allowedKinds: ToolKind[] = stechen ? ['abstecher'] : ['drehen-aussen'];
+    const bohren = this.mask.kind === 'bohren';
+    const allowedKinds: ToolKind[] = stechen ? ['abstecher'] : bohren ? [...DRILL_KINDS] : ['drehen-aussen'];
     this.closeToolPicker();
     this.toolPicker = new ToolPicker(this.windowHost, {
       table: this.machineSetup.toolTable,
       current: this.draft.tool ?? '',
       allowedKinds,
-      cycleName: stechen ? 'Stechen' : 'Abspanen',
+      cycleName: stechen ? 'Stechen' : bohren ? 'Bohren mittig' : 'Abspanen',
       onPick: (id) => {
         this.draft.tool = id;
+        // Ein Spiralbohrer bohrt immer seinen eigenen Ø: dann gilt die Tiefe
+        if (bohren && findTool(this.machineSetup.toolTable, id)?.kind === 'bohrer') this.draft.depthMode = 'tiefe';
         this.closeToolPicker();
         this.renderMask('tool');
       },
@@ -1432,12 +1523,7 @@ export class TestbenchUI {
   private openMask(state: MaskState, step: ProgramStep | null): void {
     this.mode = 'mask';
     this.mask = state;
-    const defaultStep =
-      state.context === 'step'
-        ? state.kind === 'abspanen'
-          ? createDefaultAbspanen(this.program.header)
-          : createDefaultStechen(this.program.header)
-        : null;
+    const defaultStep = state.context === 'step' ? this.defaultStepFor(state.kind) : null;
     const source: Record<string, unknown> = state.context === 'kopf'
       ? { ...this.program.header, name: this.program.name }
       : { ...(step ?? defaultStep) };
@@ -1447,8 +1533,9 @@ export class TestbenchUI {
       const value = source[f.key];
       this.draft[f.key] = typeof value === 'number' ? num(value, 4) : String(value ?? '');
     }
-    if (state.context === 'step') {
-      const edges = (step ?? defaultStep)?.edges ?? [];
+    const edged = step ?? defaultStep;
+    if (state.context === 'step' && edged && edged.kind !== 'bohren') {
+      const edges = edged.edges;
       for (let index = 0; index < this.edgeCount(); index++) {
         const edge = edges[index];
         this.draft[`edge${index}Mode`] = edge?.mode === 'radius' ? 'radius' : 'chamfer';
@@ -1459,13 +1546,21 @@ export class TestbenchUI {
     this.renderMask(fields[0]?.key ?? null);
   }
 
+  private defaultStepFor(kind: ProgramStep['kind']): ProgramStep {
+    if (kind === 'abspanen') return createDefaultAbspanen(this.program.header);
+    if (kind === 'bohren') return createDefaultBohren();
+    return createDefaultStechen(this.program.header);
+  }
+
   private currentFields(): readonly FieldSpec[] {
     if (this.mask?.context !== 'step') return HEADER_FIELDS;
+    if (this.mask.kind === 'bohren') return BOHREN_FIELDS;
     return this.mask.kind === 'stechen' ? STECHEN_FIELDS : STEP_FIELDS;
   }
 
   private edgeCount(): number {
     if (this.mask?.context !== 'step') return 0;
+    if (this.mask.kind === 'bohren') return 0;
     if (this.mask.kind === 'abspanen') return 3;
     return this.draft.operation === 'einstechen' ? 4 : 2;
   }
@@ -1474,6 +1569,15 @@ export class TestbenchUI {
     if (this.mask?.context === 'kopf') return key === 'XI' && this.draft.blank !== 'rohr';
     if (this.mask?.context === 'step' && this.mask.kind === 'stechen') {
       if (key === 'B') return this.draft.operation !== 'einstechen';
+      return false;
+    }
+    if (this.mask?.context === 'step' && this.mask.kind === 'bohren') {
+      const spiral = findTool(this.machineSetup.toolTable, this.draft.tool ?? '')?.kind === 'bohrer';
+      const byDiameter = this.draft.depthMode === 'durchmesser' && !spiral;
+      if (key === 'depthMode') return spiral;
+      if (key === 'depthRef' || key === 'Z1') return byDiameter;
+      if (key === 'diameter') return !byDiameter;
+      if (key === 'peck') return !((parseDecimal(this.draft.infeed ?? '') ?? 0) > 0);
       return false;
     }
     return (key === 'infeed' || key === 'UX' || key === 'UZ') && this.draft.machining === 'schlichten';
@@ -1485,12 +1589,7 @@ export class TestbenchUI {
     const fields = this.currentFields();
     const program: Program = { ...this.program, header: { ...this.program.header }, steps: [...this.program.steps] };
     const state = this.mask;
-    const defaultStep =
-      state?.context === 'step'
-        ? state.kind === 'abspanen'
-          ? createDefaultAbspanen(this.program.header)
-          : createDefaultStechen(this.program.header)
-        : null;
+    const defaultStep = state?.context === 'step' ? this.defaultStepFor(state.kind) : null;
     const target: Record<string, unknown> = state?.context === 'kopf'
       ? (program.header as unknown as Record<string, unknown>)
       : { ...(state && !state.isNew ? this.program.steps[state.index] : defaultStep) };
@@ -1521,7 +1620,7 @@ export class TestbenchUI {
         // 0 heißt: scharfe Kante, weder Fase noch Radius
         edges.push(value ? { mode: chosen, value } : { mode: 'none', value: 0 });
       }
-      target.edges = edges;
+      if (state.kind !== 'bohren') target.edges = edges;
       const step = target as unknown as ProgramStep;
       if (state.isNew) program.steps.splice(state.index, 0, step);
       else program.steps[state.index] = step;
@@ -1605,7 +1704,7 @@ export class TestbenchUI {
     const title =
       state.context === 'kopf'
         ? 'Programmkopf'
-        : `${state.isNew ? 'Neuer Zyklus' : `Schritt N${state.index + 1}`}: ${state.kind === 'stechen' ? (this.draft.operation === 'einstechen' ? 'Einstechen' : 'Abstechen') : `Abspannen · ${this.draft.direction === 'plan' ? 'Planen' : 'Längsdrehen'}`}`;
+        : `${state.isNew ? 'Neuer Zyklus' : `Schritt N${state.index + 1}`}: ${state.kind === 'bohren' ? 'Bohren mittig' : state.kind === 'stechen' ? (this.draft.operation === 'einstechen' ? 'Einstechen' : 'Abstechen') : `Abspannen · ${this.draft.direction === 'plan' ? 'Planen' : 'Längsdrehen'}`}`;
     this.left.replaceChildren(el('div', 'dt-title', title), form, el('div', 'dt-issues'));
     this.renderStatus();
     // Wie an der Steuerung: Abbrechen und Übernehmen unten in der rechten Leiste
@@ -1618,7 +1717,7 @@ export class TestbenchUI {
         },
       },
       state.context === 'step' ? { label: 'Werkzeug\nwählen', action: () => this.openToolPicker() } : EMPTY,
-      state.context === 'step' ? { label: 'Fase /\nRadius', action: () => this.toggleFocusedEdge() } : EMPTY,
+      state.context === 'step' && state.kind !== 'bohren' ? { label: 'Fase /\nRadius', action: () => this.toggleFocusedEdge() } : EMPTY,
       EMPTY,
       EMPTY,
       EMPTY,
@@ -1711,6 +1810,8 @@ export class TestbenchUI {
       const help =
         this.mask?.context === 'kopf'
           ? HEADER_HELP[helpKey]
+          : this.mask?.context === 'step' && this.mask.kind === 'bohren'
+            ? BOHREN_HELP[helpKey]
           : this.mask?.context === 'step' && this.mask.kind === 'stechen'
             ? ({
                 tool: 'Abstechmeißel (T). Klick oder Softkey „Werkzeug wählen“ öffnet die Liste der Werkzeuge im Revolver.',
@@ -1745,7 +1846,7 @@ export class TestbenchUI {
     if (errors.length > 0) {
       this.updatePreview();
       const field = errors[0]?.field;
-      const fieldKey = field === 'D' && state.context === 'step' ? 'infeed' : field === 'T' ? 'tool' : field;
+      const fieldKey = field === 'D' && state.context === 'step' && state.kind !== 'bohren' ? 'infeed' : field === 'D' ? 'edge' : field === 'T' ? 'tool' : field;
       if (fieldKey) this.inputs.get(fieldKey)?.focus();
       return;
     }

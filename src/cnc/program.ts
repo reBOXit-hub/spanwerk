@@ -1,7 +1,8 @@
 import { formatDecimal } from '../core/decimal';
 import { BAUER_DL180, JAW_DEPTH, type MachineData } from '../data/machines';
 import { edgeCorners } from './edges';
-import { TOOL_CATALOG, type ToolCatalog } from '../data/tools';
+import { isDrillKind, TOOL_CATALOG, type ToolCatalog, type ToolData } from '../data/tools';
+import { drillTipLength } from './toolShape';
 
 /**
  * Programm-Modell der Steuerung DIALOG-T (Konzept Abschnitt 10.2).
@@ -111,7 +112,40 @@ export interface StechenStep {
   edges: FourEdges;
 }
 
-export type ProgramStep = AbspanenStep | StechenStep;
+/** Tiefe bezogen auf die Spitze oder auf den Schaft (voller Durchmesser) */
+export type DrillDepthRef = 'spitze' | 'schaft';
+/** Anbohrer und Senker: Tiefe eingeben oder den Fasen-Ø, aus dem die Steuerung die Tiefe rechnet */
+export type DrillDepthMode = 'tiefe' | 'durchmesser';
+/** Zwischen den Zustellungen: ganz heraus (Entspänen) oder kurz zurück (Spanbruch) */
+export type DrillPeck = 'entspaenen' | 'spanbruch';
+
+/** Bohren in der Drehmitte mit Anbohrer, Spiralbohrer oder Senker (Konzept 10.3, Menü Bohren). */
+export interface BohrenStep {
+  kind: 'bohren';
+  operation: 'mittig';
+  tool: string;
+  edge: number;
+  /** Vorschub in mm/U */
+  F: number;
+  /** V = vc am Werkzeug-Ø (m/min), S = feste Drehzahl */
+  speedMode: SpeedMode;
+  speed: number;
+  /** Planfläche, an der gebohrt wird */
+  Z0: number;
+  depthMode: DrillDepthMode;
+  depthRef: DrillDepthRef;
+  /** Endtiefe (absolut), bei depthMode = tiefe */
+  Z1: number;
+  /** Fasen-Ø an der Planfläche, bei depthMode = durchmesser */
+  diameter: number;
+  /** Zustellung D je Schritt in mm; 0 = in einem Zug */
+  infeed: number;
+  peck: DrillPeck;
+}
+
+export type ProgramStep = AbspanenStep | StechenStep | BohrenStep;
+/** Schritte mit Fasen/Radien an den Ecken */
+export type EdgedStep = AbspanenStep | StechenStep;
 
 export interface Program {
   name: string;
@@ -203,6 +237,26 @@ export function createDefaultStechen(
   };
 }
 
+/** Ein neuer Bohrschritt mit Startwerten: Spiralbohrer Ø 8, 20 mm tief, 5 mm je Zustellung. */
+export function createDefaultBohren(): BohrenStep {
+  return {
+    kind: 'bohren',
+    operation: 'mittig',
+    tool: 'BOHRER_8',
+    edge: 1,
+    F: 0.12,
+    speedMode: 'V',
+    speed: 25,
+    Z0: 0,
+    depthMode: 'tiefe',
+    depthRef: 'spitze',
+    Z1: -20,
+    diameter: 6,
+    infeed: 5,
+    peck: 'entspaenen',
+  };
+}
+
 const fmt = (v: number) => formatDecimal(v);
 
 /**
@@ -255,7 +309,8 @@ export function validateProgram(
 
   program.steps.forEach((step, index) => {
     if (step.kind === 'abspanen') validateAbspanen(step, index, h, tools, issues);
-    else validateStechen(step, index, h, tools, issues);
+    else if (step.kind === 'stechen') validateStechen(step, index, h, tools, issues);
+    else validateBohren(step, index, tools, issues);
   });
 
   if (program.steps.length === 0) {
@@ -361,6 +416,76 @@ function validateStechen(s: StechenStep, index: number, h: ProgramHeader, tools:
   }
 }
 
+/** Spitzenlage eines Bohrschritts: so tief fährt die Spitze (absolutes Z) */
+export function drillTipZ(s: BohrenStep, tool: ToolData): number {
+  const angle = tool.insertAngle ?? 118;
+  const d = tool.diameter ?? 0;
+  if (s.depthMode === 'durchmesser') return s.Z0 - drillTipLength(Math.min(s.diameter, d), angle);
+  return s.depthRef === 'schaft' ? s.Z1 - drillTipLength(d, angle) : s.Z1;
+}
+
+/** Tiefe, bis zu der ein Bohrschritt den vollen Werkzeug-Ø bohrt (absolutes Z, null = nur die Spitze) */
+export function drillFullDepthZ(s: BohrenStep, tool: ToolData): number | null {
+  const z = drillTipZ(s, tool) + drillTipLength(tool.diameter ?? 0, tool.insertAngle ?? 118);
+  return z < s.Z0 ? z : null;
+}
+
+function validateBohren(s: BohrenStep, index: number, tools: ToolCatalog, issues: Issue[]): void {
+  const add = (severity: Severity, field: string | null, message: string) =>
+    issues.push({ severity, step: index, field, message });
+  const nr = `Schritt ${index + 1}`;
+  if (![s.F, s.speed, s.Z0, s.Z1, s.diameter, s.infeed].every(Number.isFinite)) {
+    add('fehler', null, `${nr}: Alle Maße und Schnittwerte müssen gültige Zahlen sein.`);
+    return;
+  }
+  const tool = tools.get(s.tool);
+  if (!tool) add('fehler', 'T', `${nr}: Werkzeug „${s.tool}“ gibt es nicht.`);
+  else if (!isDrillKind(tool.kind)) add('fehler', 'T', `${nr}: Bohren mittig braucht einen Anbohrer, Spiralbohrer oder Senker.`);
+  if (s.edge !== 1) add('fehler', 'D', `${nr}: Das Werkzeug hat nur die Schneide D1.`);
+  if (s.F <= 0) add('fehler', 'F', `${nr}: Der Vorschub F muss größer als 0 sein.`);
+  else if (tool && (s.F < tool.feedRange[0] || s.F > tool.feedRange[1])) {
+    add('warnung', 'F', `${nr}: F = ${fmt(s.F)} mm/U liegt außerhalb des Bereichs von ${tool.id} (${fmt(tool.feedRange[0])}–${fmt(tool.feedRange[1])} mm/U).`);
+  }
+  if (s.speed <= 0) add('fehler', s.speedMode, `${nr}: ${s.speedMode} muss größer als 0 sein.`);
+  if (s.infeed < 0) add('fehler', 'infeed', `${nr}: Die Zustellung D darf nicht negativ sein (0 = in einem Zug).`);
+  if (!tool || !isDrillKind(tool.kind)) return;
+
+  const d = tool.diameter ?? 0;
+  const angle = tool.insertAngle ?? 118;
+  const tip = drillTipLength(d, angle);
+  if (s.depthMode === 'durchmesser') {
+    if (tool.kind === 'bohrer') {
+      add('fehler', 'diameter', `${nr}: Ein Spiralbohrer bohrt immer seinen eigenen Ø. Gib die Tiefe Z1 ein; den Fasen-Ø gibt es nur beim Anbohrer und Senker.`);
+      return;
+    }
+    if (s.diameter <= 0) add('fehler', 'diameter', `${nr}: Der Fasen-Ø muss größer als 0 sein.`);
+    else if (s.diameter > d + 1e-9) add('fehler', 'diameter', `${nr}: ${tool.id} schafft höchstens Ø ${fmt(d)}. Für eine größere Fase brauchst du einen größeren Senker.`);
+    return;
+  }
+  if (s.Z1 >= s.Z0) {
+    add('fehler', 'Z1', `${nr}: Z1 muss kleiner als Z0 sein. Gebohrt wird nach links in Richtung Futter.`);
+    return;
+  }
+  const depth = s.Z0 - drillTipZ(s, tool);
+  if (tool.kind !== 'bohrer') {
+    if (depth > tip + 1e-9) {
+      add('warnung', 'Z1', `${nr}: ${tool.id} hat nur ${fmt(tip)} mm Kegel. Tiefer reibt der Schaft im Loch: höchstens Z ${fmt(s.Z0 - tip)} (Fase Ø ${fmt(d)}).`);
+    }
+    return;
+  }
+  if (depth > tool.cuttingEdgeLength) {
+    add('fehler', 'Z1', `${nr}: ${tool.id} hat nur ${fmt(tool.cuttingEdgeLength)} mm Spannuten, gebohrt werden sollen ${fmt(depth)} mm. Dahinter kommen die Späne nicht mehr heraus.`);
+    return;
+  }
+  const limit = tool.maxDepth;
+  const why = `Ohne Innenkühlung kommen die Späne nur bis etwa ${fmt(limit)} mm (3 × Ø) von allein heraus.`;
+  if (depth > limit + 1e-9) {
+    if (s.infeed <= 0) add('warnung', 'infeed', `${nr}: ${depth > 0 ? `${fmt(depth)} mm in einem Zug. ` : ''}${why} Stell eine Zustellung D ein und wähle Entspänen.`);
+    else if (s.peck === 'spanbruch') add('warnung', 'peck', `${nr}: Spanbruch bricht die Späne nur, aus dem Loch kommen sie erst beim Entspänen. ${why}`);
+    else if (s.infeed > limit + 1e-9) add('warnung', 'infeed', `${nr}: D = ${fmt(s.infeed)} mm ist zu viel. ${why}`);
+  }
+}
+
 function validateEdgeTreatments(edges: readonly EdgeTreatment[], count: number, index: number, issues: Issue[]): void {
   edges.slice(0, count).forEach((edge, edgeIndex) => {
     if (!Number.isFinite(edge.value) || edge.value < 0) {
@@ -387,6 +512,7 @@ export function hasErrors(issues: readonly Issue[]): boolean {
 
 /** Kurztext eines Schritts für den Arbeitsplan. */
 export function describeStep(step: ProgramStep): string {
+  if (step.kind === 'bohren') return 'Bohren mittig';
   if (step.kind === 'stechen') return step.operation === 'abstechen' ? 'Abstechen' : 'Einstechen';
   const symbol = step.machining === 'schruppen' ? '▽' : '▽▽▽';
   const dir = step.direction === 'laengs' ? 'längs' : 'plan';

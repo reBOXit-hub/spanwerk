@@ -4,7 +4,7 @@ import type { MachineData } from '../data/machines';
 import type { MaterialData } from '../data/materials';
 import { cuttingPower, cuttingSpeed } from './formulas';
 import type { Program } from './program';
-import { CRASH_DEPTH, cuttingDiameter, effectiveRpm, feedRateAt, rapidMoveTime } from './simulator';
+import { CRASH_DEPTH, cuttingDiameter, effectiveRpm, feedRateAt, rapidMoveTime, spanJam } from './simulator';
 import { collides, type StockProfile } from './stock';
 import { overhangFactor } from './toolOverhang';
 import { roughnessRa, surfaceSpeed } from './surface';
@@ -26,7 +26,7 @@ export type RunState = 'bereit' | 'laeuft' | 'halt' | 'stopp' | 'fertig' | 'cras
 /** aus = durchlaufen, satz = Halt 1 (jede Bewegung), schritt = Halt 2 (Prüfpunkt und jeder Zyklus) */
 export type SingleBlock = 'aus' | 'schritt' | 'satz';
 export type HaltKind = 'pruefpunkt' | 'schritt' | 'satz';
-export type CrashKind = 'eilgang' | 'futter' | 'halter' | 'tiefe' | 'bruch' | 'spindel' | 'stillstand' | 'drehrichtung' | 'vorschub';
+export type CrashKind = 'eilgang' | 'futter' | 'halter' | 'tiefe' | 'bruch' | 'spindel' | 'stillstand' | 'drehrichtung' | 'vorschub' | 'spaene';
 
 export interface RunCrash {
   kind: CrashKind;
@@ -451,13 +451,24 @@ export class ProgramRun {
       return true;
     }
     if (hit.removedArea <= 1e-6) return false;
+    // Spiralbohrer ohne Innenkühlung: zu tief am Stück, die Späne verklemmen
+    const jam = spanJam(move, tool);
+    if (jam) {
+      const length = Math.abs(move.to.z - move.from.z);
+      const t = length > 1e-9 ? Math.abs(wks.z - move.from.z) / length : 1;
+      if (t >= jam.t) {
+        this.fail('spaene', move, b, override);
+        return true;
+      }
+    }
     this.removed += hit.removedArea;
 
     const ap = this.averageDepth(step, hit.removedArea);
     const d = Math.max(cuttingDiameter(b, move.noseRadius), 0.5);
     const rpm = effectiveRpm(move, cuttingDiameter(wks, move.noseRadius), program.header.S1, machine);
-    const vc = cuttingSpeed(rpm, d);
-    const power = cuttingPower(ap, move.feed, vc, material.kc);
+    const vc = cuttingSpeed(rpm, move.toolDiameter ?? d);
+    // Bohren: Pc = f · vc · D · kc / 240000 (wie Drehen mit ap = D / 4)
+    const power = cuttingPower(move.toolDiameter !== undefined ? move.toolDiameter / 4 : ap, move.feed, vc, material.kc);
     const result = cutLoad(tool, material, machine, { ap, feed: move.feed, vc, power });
     this.cut = { toolId: tool.id, point: b, ap, vc, rpm, power, load: result.load, reason: result.reason, detail: result.detail };
     if (result.load > SPARK_LOAD && result.load > (this.overloads.get(move.stepIndex)?.load ?? 0)) {
@@ -538,6 +549,7 @@ export class ProgramRun {
       if (move.type !== 'vorschub') continue;
       if (hit.bodyContact > CRASH_DEPTH) return 'tiefe';
       const tool = move.toolId ? this.config.tools.get(move.toolId) : undefined;
+      if (hit.removedArea > 1e-6 && spanJam(move, tool)) return 'spaene';
       if (!tool || hit.touchedWidth <= 0) continue;
       const alongZ = Math.abs(b.z - a.z) >= Math.abs(b.r - a.r);
       const ap = alongZ ? hit.removedArea / hit.touchedWidth : hit.touchedWidth;

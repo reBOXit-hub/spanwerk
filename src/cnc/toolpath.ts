@@ -1,5 +1,5 @@
-import { TOOL_CATALOG, type ToolCatalog } from '../data/tools';
-import type { AbspanenStep, EdgeTreatment, Program, ProgramHeader, SpeedMode, StechenStep } from './program';
+import { TOOL_CATALOG, type ToolCatalog, type ToolData } from '../data/tools';
+import { drillTipZ, type AbspanenStep, type BohrenStep, type EdgeTreatment, type Program, type ProgramHeader, type SpeedMode, type StechenStep } from './program';
 import { activeTreatment, cornerContour, edgeCorners } from './edges';
 
 /**
@@ -35,6 +35,11 @@ export interface Move {
   speedMode: SpeedMode;
   /** vc in m/min oder S in 1/min, je nach speedMode */
   speed: number;
+  /** Bohrwerkzeug: Ø, an dem vc gilt (die Drehzahl hängt dann nicht vom Werkstück-Ø ab) */
+  toolDiameter?: number;
+  /** Bohren: Tiefe in mm, die seit dem letzten Entspänen am Stück gebohrt wurde (Anfang und Ende der Bewegung; vor der Planfläche negativ) */
+  chipsFrom?: number;
+  chipsTo?: number;
 }
 
 export interface ToolChange {
@@ -61,6 +66,9 @@ class PathBuilder {
   feed = 0;
   speedMode: SpeedMode = 'V';
   speed = 0;
+  toolDiameter: number | undefined = undefined;
+  /** Bohren: Planfläche und Tiefe, bis zu der die Späne zuletzt herausgeholt wurden */
+  drill: { face: number; cleared: number } | null = null;
 
   constructor(start: PathPoint) {
     this.pos = { ...start };
@@ -78,6 +86,14 @@ class PathBuilder {
       feed: type === 'vorschub' ? this.feed : 0,
       speedMode: this.speedMode,
       speed: this.speed,
+      ...(this.toolDiameter !== undefined ? { toolDiameter: this.toolDiameter } : {}),
+      ...(this.drill && type === 'vorschub'
+        ? {
+            // vor der Planfläche negativ, damit die Tiefe entlang der Bewegung gleichmäßig wächst
+            chipsFrom: this.drill.face - this.pos.z - this.drill.cleared,
+            chipsTo: this.drill.face - to.z - this.drill.cleared,
+          }
+        : {}),
     });
     this.pos = { ...to };
   }
@@ -467,6 +483,37 @@ function stechen(b: PathBuilder, h: ProgramHeader, s: StechenStep, cuttingWidth:
   cutOuter(2);
 }
 
+/** So weit zieht der Bohrer beim Spanbruch zurück, und so weit vor dem Grund endet der Eilgang nach dem Entspänen (mm) */
+export const DRILL_BREAK = 1;
+export const DRILL_REENTRY = 0.5;
+
+/**
+ * Bohren mittig: vom Sicherheitsabstand vor Z0 im Vorschub bis zur Spitzenlage. Mit Zustellung D
+ * wird in gleich großen Stücken gebohrt; dazwischen fährt der Bohrer ganz heraus (Entspänen,
+ * die Späne fallen heraus) oder nur kurz zurück (Spanbruch, die Späne brechen, bleiben aber im Loch).
+ */
+function bohren(b: PathBuilder, h: ProgramHeader, s: BohrenStep, tool: ToolData): void {
+  const start = s.Z0 + h.SC;
+  const depth = s.Z0 - drillTipZ(s, tool);
+  b.approach(start, 0);
+  if (depth <= EPS) return;
+  const stops = s.infeed > EPS && s.infeed < depth ? splitCuts(depth, s.infeed) : [depth];
+  b.drill = { face: s.Z0, cleared: 0 };
+  stops.forEach((stop, i) => {
+    b.cut(s.Z0 - stop, 0);
+    if (i === stops.length - 1) return;
+    if (s.peck === 'entspaenen') {
+      b.rapid(start, 0);
+      b.drill!.cleared = stop;
+      b.rapid(s.Z0 - stop + DRILL_REENTRY, 0);
+    } else {
+      b.rapid(s.Z0 - stop + DRILL_BREAK, 0);
+    }
+  });
+  b.drill = null;
+  b.rapid(start, 0);
+}
+
 export function generateToolpath(program: Program, tools: ToolCatalog = TOOL_CATALOG): Toolpath {
   const h = program.header;
   const b = new PathBuilder({ z: h.ZT, r: h.XT / 2 });
@@ -484,17 +531,21 @@ export function generateToolpath(program: Program, tools: ToolCatalog = TOOL_CAT
     b.feed = step.F;
     b.speedMode = step.speedMode;
     b.speed = step.speed;
+    b.toolDiameter = step.kind === 'bohren' ? (tool.diameter ?? undefined) : undefined;
 
     if (step.kind === 'abspanen') {
       if (step.direction === 'laengs') abspanenLaengs(b, h, step);
       else abspanenPlan(b, h, step);
-    } else {
+    } else if (step.kind === 'stechen') {
       stechen(b, h, step, tool.cuttingWidth);
+    } else {
+      bohren(b, h, step, tool);
     }
     retract(b, h);
   });
 
   b.stepIndex = -1;
+  b.toolDiameter = undefined;
   goToToolChangePoint(b, h);
   return { moves: b.moves, toolChanges: b.toolChanges };
 }

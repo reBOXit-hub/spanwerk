@@ -11,6 +11,7 @@ import { BAUER_DL180 } from '../src/data/machines';
 import { findPart } from '../src/data/parts';
 import { findProduct } from '../src/data/toolShop';
 import { drillGeometry, drillTool, TOOLS } from '../src/data/tools';
+import { createDefaultBohren, type BohrenStep } from '../src/cnc/program';
 
 const tan = (deg: number) => Math.tan((deg * Math.PI) / 180);
 
@@ -176,4 +177,76 @@ describe('Bohrer vermessen', () => {
     expect(tip).toBeLessThan(PROBE.zMax + 6);
     expect(tip).toBeGreaterThan(PROBE.zMax - 1e-6);
   });
+});
+
+describe('Bohren an der Maschine', () => {
+  function measureTool(s: MachineSession, id: string): void {
+    s.pos = { x: HOME.x, z: HOME.z };
+    expect(s.applyTsm(id, null, 'M3').ok).toBe(true);
+    expect(s.startToolMeasure().ok).toBe(true);
+    const tool = findTool(s.toolTable, id)!;
+    const truth = trueToolLengths(tool);
+    const axes = s.probeAxesFor(tool);
+    if (axes.includes('X')) {
+      s.pos = { x: 2 * (PROBE.rMax + 8) + truth.X, z: PROBE_MID.z - tool.noseRadius + truth.Z };
+      expect(s.selectProbeAxis('X').ok).toBe(true);
+      expect(s.startProbing().ok).toBe(true);
+      for (let i = 0; i < 2000 && s.probeRun; i++) s.update(0.05);
+    }
+    s.pos = { x: 2 * (PROBE_MID.r - tool.noseRadius) + truth.X, z: PROBE.zMax + 12 + truth.Z };
+    expect(s.selectProbeAxis('Z').ok).toBe(true);
+    expect(s.startProbing().ok).toBe(true);
+    for (let i = 0; i < 2000 && s.probeRun; i++) s.update(0.05);
+    expect(findTool(s.toolTable, id)!.measured, id).toBe(true);
+    s.endToolMeasure();
+    s.pos = { x: HOME.x, z: HOME.z };
+  }
+
+  function drillJob(drill: Partial<BohrenStep>): MachineSession {
+    const table = createDefaultToolTable(BAUER_DL180.turretSlots, () => 0.37);
+    const loaded = loadTool(table, 'BOHRER_10');
+    if (!loaded.ok) throw new Error(loaded.message);
+    const s = new MachineSession(BAUER_DL180, loaded.table, createDefaultWorkOffsets());
+    const program = createTutorialT2();
+    // nach dem Planen bohren, vor dem Abstechen
+    program.steps.splice(1, 0, { ...createDefaultBohren(), tool: 'BOHRER_10', F: 0.12, speed: 25, ...drill });
+    s.loadJob({ id: 't2', program, materialId: EXAMPLE_MATERIAL_ID, part: findPart('anschlagbolzen') });
+    expect(s.toggleDoor().ok).toBe(true);
+    expect(s.clampBlank(s.suggestedKind!, s.requiredProtrusion).ok).toBe(true);
+    expect(s.toggleDoor().ok).toBe(true);
+    for (const id of ['SCHRUPPER_80', 'SCHLICHTER_35', 'ABSTECHER_3', 'BOHRER_10']) measureTool(s, id);
+    expect(s.setZeroAuto().ok).toBe(true);
+    expect(s.setMode('AUTO').ok).toBe(true);
+    s.single = 'aus';
+    return s;
+  }
+
+  function run(s: MachineSession): string {
+    // Zeigt die Simulation einen Crash, warnt der erste Druck auf NC-Start nur
+    if (!s.ncStart().ok) s.ncStart();
+    let state = s.run?.state ?? 'kein Lauf';
+    for (let k = 0; k < 50; k++) {
+      for (let i = 0; i < 100000 && s.run?.state === 'laeuft'; i++) s.update(0.05);
+      state = s.run?.state ?? 'kein Lauf';
+      if (state !== 'halt') break;
+      s.ncStart();
+    }
+    return state;
+  }
+
+  it('bohrt mit Entspänen sauber durch das Programm', () => {
+    const s = drillJob({ Z1: -20, infeed: 8, peck: 'entspaenen' });
+    expect(run(s)).toBe('fertig');
+    expect(s.crash).toBeNull();
+  }, 30000);
+
+  it('zu tief am Stück: Die Späne verklemmen, der Bohrer ist weg', () => {
+    const s = drillJob({ Z1: -34, infeed: 0 });
+    // erster Druck auf NC-Start: Die Simulation warnt vor dem Crash
+    expect(run(s)).toBe('crash');
+    expect(s.crash?.kind).toBe('spaene');
+    expect(s.crash?.title).toContain('Späne verklemmt');
+    expect(s.crash?.explanation).toContain('Entspänen');
+    expect(s.crash?.loss).toBe('werkzeug');
+  }, 30000);
 });

@@ -69,7 +69,7 @@ export function roughnessRa(s: SurfaceInput): number {
  * bewertet wird die Fläche mit dem Wert am äußeren Durchmesser der Bewegung.
  */
 export function surfaceSpeed(move: Move, rpmAt: (diameter: number) => number): number {
-  const d = Math.max(2 * (Math.max(move.from.r, move.to.r) - move.noseRadius), 0.5);
+  const d = move.toolDiameter ?? Math.max(2 * (Math.max(move.from.r, move.to.r) - move.noseRadius), 0.5);
   return cuttingSpeed(rpmAt(d), d);
 }
 

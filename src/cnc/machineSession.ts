@@ -20,7 +20,7 @@ import { loadInspection, saveInspection, type SavedHalf, type SavedMachine } fro
 import { BUTTON, buttonFor, hitsProbe, leftReach, PROBE, PROBE_FEED, PROBE_RETRACT, probePosition, probeRadius, probeReach, type ProbeAxis, type ProbeButton, type ProbePosition } from './probe';
 import { describeStep, hasErrors, validateProgram, type Program } from './program';
 import { ProgramRun, cutLoad, mayTouch, type CrashKind, type CutInfo, type Overload, type SingleBlock } from './programRun';
-import { CRASH_DEPTH, simulateProgram, type SimulationResult } from './simulator';
+import { CRASH_DEPTH, explainJam, simulateProgram, type SimulationResult } from './simulator';
 import { collides, StockProfile } from './stock';
 import { giveBack, longestPiece, bestPiece, MIN_GRIP, MIN_PIECE, takeLongest, takePiece, type Bar, type MachineSupply, type SupplyPiece } from './supply';
 import { buildToolShape, type ToolShape } from './toolShape';
@@ -1818,7 +1818,7 @@ export class MachineSession {
 
   private raiseCrash(kind: CrashKind, point: PathPoint, stepIndex: number, toolId: string | null, force: number): void {
     const base: Record<CrashKind, DamageLevel> = {
-      eilgang: 'revolver', futter: 'futter', halter: 'halter', tiefe: 'halter', bruch: 'platte', spindel: 'platte', stillstand: 'platte', drehrichtung: 'platte', vorschub: 'platte',
+      eilgang: 'revolver', futter: 'futter', halter: 'halter', tiefe: 'halter', bruch: 'platte', spindel: 'platte', stillstand: 'platte', drehrichtung: 'platte', vorschub: 'platte', spaene: 'platte',
     };
     let index = DAMAGE_ORDER.indexOf(base[kind]);
     if (force <= GENTLE_OVERRIDE) index = Math.max(0, index - 1);
@@ -1834,6 +1834,7 @@ export class MachineSession {
       stillstand: 'Mit stehender Spindel ins Werkstück gefahren',
       drehrichtung: 'Falsche Drehrichtung, die Schneide ist gebrochen',
       vorschub: 'Zu schnell ins Werkstück gefahren',
+      spaene: 'Späne verklemmt, der Bohrer ist abgebrochen',
     };
     this.stopSpindle();
     this.cut = null;
@@ -1876,6 +1877,11 @@ export class MachineSession {
   private explain(kind: CrashKind, toolId: string | null): string {
     const nominal = this.nominal()?.result;
     const worn = kind === 'bruch' || kind === 'spindel';
+    if (kind === 'spaene') {
+      const jammed = toolId ? findTool(this.toolTable, toolId) : undefined;
+      const step = this.job?.program.steps[this.run?.crash?.stepIndex ?? -1];
+      if (jammed) return explainJam(jammed, step?.kind === 'bohren' ? step.peck : 'entspaenen');
+    }
     if (!worn && nominal?.crash) return `${nominal.crash.explanation} Die Simulation hätte das vorher gezeigt.`;
     const tool = toolId ? findTool(this.toolTable, toolId) : undefined;
     if (tool && (kind === 'halter' || (kind === 'futter' && this.run?.crash?.block))) {

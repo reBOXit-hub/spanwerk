@@ -79,6 +79,7 @@ export function checkValues(fields: readonly FieldTask[], values: Readonly<Recor
 
 /** Werte eines fertigen Schritts mit denselben Namen wie in der Maske */
 export function stepValues(step: ProgramStep): Record<string, string | number> {
+  if (step.kind === 'bohren') return { ...step };
   const { edges, ...rest } = step;
   const values: Record<string, string | number> = { ...rest };
   edges.forEach((e, i) => {

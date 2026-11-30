@@ -20,7 +20,9 @@ import { findPart } from '../data/parts';
 import { CONDITION_LOW, COOLANT_LOW } from '../data/upkeep';
 import { SHIFT_END, SHIFT_START } from '../data/shift';
 import { CAT_START, COFFEE_TEXTS, DECOR, DECOR_TILES, GARAGE, HEINZ_START, PLAYER_START, REACH, WALK_SPEED, WORKSHOP_OBJECTS, type WorkshopObject } from '../data/workshop';
+import { cue } from '../audio/cues';
 import { el } from '../ui/dom';
+import { switchRadio } from '../ui/soundscape';
 import { autosave, saveGame } from '../ui/gameStorage';
 import { keyAction } from '../ui/keyBindings';
 import { dismissTutorial, openPause, paused, registerWorkshop, resumeTutorial, tickPlay, tutorialActive, tutorialCard } from '../ui/playSession';
@@ -98,6 +100,7 @@ export class WorkshopScene extends Phaser.Scene {
   private ambient!: Phaser.GameObjects.Graphics;
   private moteSpawn = 0;
   private chips: Chip[] = [];
+  private radioImage!: Phaser.GameObjects.Image;
   private spindlePhase = 0;
   private lastFrame = performance.now();
   private overlayKey = '';
@@ -131,14 +134,14 @@ export class WorkshopScene extends Phaser.Scene {
     const parent = this.game.canvas.parentElement;
     if (!parent) throw new Error('Canvas hat kein Elternelement.');
     this.ui = new WorkshopUI(parent, this.state, { endShift: () => this.endShift(), openMenu: () => openPause() });
-    registerWorkshop({ view: () => this.ui?.view ?? { window: null, pc: null }, active: () => this.active, area: (name) => this.objectBox(name) });
+    registerWorkshop({ view: () => this.ui?.view ?? { window: null, pc: null }, active: () => this.active, area: (name) => this.objectBox(name), pos: () => this.pos });
 
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
     window.addEventListener('blur', this.onBlur);
     this.input.on('pointerdown', (p: Phaser.Input.Pointer) => this.onClick(p.worldX, p.worldY));
     this.input.on('pointermove', (p: Phaser.Input.Pointer) => {
-      this.input.setDefaultCursor(this.objectAt(p.worldX, p.worldY) ? 'pointer' : 'default');
+      this.input.setDefaultCursor(this.objectAt(p.worldX, p.worldY) || this.radioImage.getBounds().contains(p.worldX, p.worldY) ? 'pointer' : 'default');
     });
     const onSleep = () => {
       this.ui?.setActive(false);
@@ -200,7 +203,8 @@ export class WorkshopScene extends Phaser.Scene {
       const bottom = (d.tiles.y + d.tiles.height) * TILE;
       this.add.image((d.tiles.x + d.tiles.width / 2) * TILE, bottom, d.sprite).setOrigin(0.5, 1).setDepth(bottom - 0.5);
     }
-    place('ws-radio', 146, -13, 16.5);
+    this.radioImage = place('ws-radio', 146, -13, 16.5);
+    this.images.set('radio', this.radioImage);
     for (const object of WORKSHOP_OBJECTS) {
       const t = object.tiles;
       const bottom = (t.y + t.height) * TILE;
@@ -260,6 +264,7 @@ export class WorkshopScene extends Phaser.Scene {
       else if (this.cat.near(this.pos)) this.petCat();
       else if (this.heinzHere && this.heinz.near(this.pos)) this.talkToHeinz();
     } else if (action === 'pause') this.ui.setSpeed(this.state.speed === 0 ? 1 : 0);
+    else if (action === 'radio') this.turnRadio();
     else if (action === 'tempo1') this.ui.setSpeed(1);
     else if (action === 'tempo2') this.ui.setSpeed(2);
     else if (action === 'tempo4') this.ui.setSpeed(4);
@@ -288,6 +293,10 @@ export class WorkshopScene extends Phaser.Scene {
 
   private onClick(x: number, y: number): void {
     if (!this.ui || this.ui.windowOpen || paused()) return;
+    if (this.radioImage.getBounds().contains(x, y)) {
+      this.turnRadio();
+      return;
+    }
     const object = this.objectAt(x, y);
     if (!object && this.cat.near({ x, y: y + 4 }, 10) && this.cat.near(this.pos, 26)) {
       this.petCat();
@@ -378,6 +387,7 @@ export class WorkshopScene extends Phaser.Scene {
   }
 
   private talkToHeinz(): void {
+    this.state.track('heinz');
     const paused = this.state.tutorial.paused;
     const lesson = LESSONS.find((l) => l.id === paused?.lesson);
     if (lesson) {
@@ -410,8 +420,17 @@ export class WorkshopScene extends Phaser.Scene {
     return { x: (b.x - CENTER.x) * ZOOM + GAME_WIDTH / 2, y: (b.y - CENTER.y) * ZOOM + GAME_HEIGHT / 2, width: b.width * ZOOM, height: b.height * ZOOM };
   }
 
+  /** Radio: nächster Sender, mit Mausklick oder Taste */
+  private turnRadio(): void {
+    const station = switchRadio();
+    this.state.track('radio');
+    this.ui?.tell(station.id === 'aus' ? 'Radio: aus' : `Radio: ${station.label}`);
+  }
+
   private petCat(): void {
     this.cat.pet();
+    cue('miau');
+    this.state.track('katze');
     for (let i = 0; i < 4; i++) {
       this.motes.push({ kind: 'herz', x: this.cat.x - 8 + i * 5, y: this.cat.y - 14 - (i % 2) * 4, vx: (Math.random() - 0.5) * 6, vy: -10 - Math.random() * 5, age: -i * 0.15, life: 1.4 });
     }
@@ -729,7 +748,7 @@ export class WorkshopScene extends Phaser.Scene {
         this.moteSpawn -= 0.16;
         if (Math.random() < 0.35) this.motes.push({ kind: 'dampf', x: 37 + Math.random() * 3, y: -4, vx: (Math.random() - 0.5) * 2, vy: -5 - Math.random() * 3, age: 0, life: 1.6 });
         if (Math.random() < 0.5) this.motes.push({ kind: 'staub', x: 40 + day * 60 + Math.random() * 40, y: 30 + Math.random() * 50, vx: (Math.random() - 0.5) * 3, vy: -1 - Math.random() * 2, age: 0, life: 4 });
-        if (Math.random() < 0.1) this.motes.push({ kind: 'note', x: 152, y: -10, vx: (Math.random() - 0.5) * 6, vy: -9, age: 0, life: 1.8 });
+        if (settings.radio !== 'aus' && Math.random() < 0.1) this.motes.push({ kind: 'note', x: 152, y: -10, vx: (Math.random() - 0.5) * 6, vy: -9, age: 0, life: 1.8 });
         if (status.lamp === 'gruen' && Math.random() < 0.4) this.motes.push({ kind: 'dampf', x: 70 + Math.random() * 20, y: -12, vx: 1, vy: -6, age: 0, life: 1.1 });
       }
     }

@@ -419,6 +419,7 @@ export class Game {
     if (!upkeep.broken) return { ok: false, message: 'Es gibt keine Störung.' };
     return this.maintain('Störung behoben', BREAKDOWN_REPAIR.euros, BREAKDOWN_REPAIR.minutes, false, () => {
       upkeep.broken = false;
+      this.track('reparatur');
     });
   }
 
@@ -449,6 +450,7 @@ export class Game {
     this.session.setTables(result.table, this.session.workOffsets);
     this.session.onTablesChanged(this.session.toolTable, this.session.workOffsets);
     this.economy.book(this.clock.day, `Werkzeug ${result.id}`, -product.price);
+    this.track('werkzeug-gekauft');
     return { ok: true, message: `${result.id} liegt im Werkzeugwagen. An der Maschine lädst du es unter OFS in den Revolver.` };
   }
 

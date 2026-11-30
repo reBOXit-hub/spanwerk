@@ -20,6 +20,8 @@ export interface WorkshopPort {
   view(): { window: string | null; pc: PcView | null };
   active(): boolean;
   area(name: string): Box | null;
+  /** wo die Spielfigur steht (für den Ton) */
+  pos(): { x: number; y: number };
 }
 
 export interface ControlPort {
@@ -250,6 +252,12 @@ export function registerWorkshop(port: WorkshopPort | null): void {
 
 export function registerControl(port: ControlPort | null): void {
   if (session) session.control = port;
+}
+
+/** Wo man gerade ist (für den Ton); null = kein Spiel läuft */
+export function playState(): { view: UiView; paused: boolean; pos: { x: number; y: number } | null } | null {
+  if (!session) return null;
+  return { view: session.view(), paused: session.paused, pos: session.workshop?.active() ? session.workshop.pos() : null };
 }
 
 export const paused = (): boolean => session?.paused ?? false;

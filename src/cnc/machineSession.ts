@@ -1340,6 +1340,7 @@ export class MachineSession {
     this.partComplete = false;
     this.benchSide = 1;
     this.book('Teil abgesägt', ACTION_MINUTES.absaegen);
+    this.onAction('absaegen');
     return this.toBench({ stock: part.shifted(-part.zEnd), separated: true });
   }
 
@@ -1951,6 +1952,7 @@ export class MachineSession {
     const crash = this.crash;
     if (!crash) return;
     this.book(`Crash: ${DAMAGES[crash.level].label}`, crash.minutes, crash.euros);
+    this.onAction('reparatur');
     crashDamage(this.upkeep, crash.level);
     const severe = DAMAGE_ORDER.indexOf(crash.level) >= DAMAGE_ORDER.indexOf('revolver');
     const broken = severe ? this.toolTable.slots.filter((id): id is string => id !== null) : crash.toolId ? [crash.toolId] : [];

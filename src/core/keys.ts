@@ -23,6 +23,7 @@ const LIST = [
   ['tempo1', 'werkstatt', 'Zeit 1×', ['Digit1']],
   ['tempo2', 'werkstatt', 'Zeit 2×', ['Digit2']],
   ['tempo4', 'werkstatt', 'Zeit 4×', ['Digit3']],
+  ['radio', 'werkstatt', 'Radio: nächster Sender', ['KeyR']],
   ['heinz', 'werkstatt', 'Heinz’ Hinweis ein- und ausklappen', ['KeyH']],
   ['m-plusx', 'maschine', 'Achse +X (JOG)', ['ArrowUp']],
   ['m-minusx', 'maschine', 'Achse −X (JOG)', ['ArrowDown']],

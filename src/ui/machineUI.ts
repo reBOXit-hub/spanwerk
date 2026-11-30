@@ -22,6 +22,7 @@ import { formatDecimal, parseDecimal } from '../core/decimal';
 import type { OrderProgress } from '../core/game';
 import type { MachineRenderer } from '../scenes/machineRenderer';
 import type { KeyActionId } from '../core/keys';
+import { cue } from '../audio/cues';
 import { el, EMPTY, keyName, NO_KEYS, type Softkey } from './dom';
 import { keyAction } from './keyBindings';
 import type { ControlView } from '../core/tutorial';
@@ -198,6 +199,7 @@ export class MachineUI {
 
   private act(result: CommandResult): boolean {
     this.tell(result.message, result.ok ? 'info' : 'warnung');
+    if (!result.ok) cue('fehler');
     this.slowKey = '';
     this.render();
     return result.ok;
@@ -392,6 +394,7 @@ export class MachineUI {
   }
 
   private setOverride(percent: number): void {
+    if (Math.round(this.session.override * 100) !== percent) cue('regler');
     this.session.override = percent / 100;
     this.knobPointer.setAttribute('transform', `rotate(${this.knobAngle(percent)} 38 38)`);
     this.knobText.textContent = `Vorschub ${percent} %`;

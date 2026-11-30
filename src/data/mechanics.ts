@@ -19,6 +19,7 @@ const LIST = [
   ['saegen', 'Material sägen', true],
   ['werkzeugwagen', 'Werkzeugbestand', true],
   ['quests', 'Auftragskarten am Rand', false],
+  ['radio', 'Radio und Lautstärke', true],
   ['speichern', 'Speichern und Pausenmenü', true],
   ['weggehen', 'Von der Maschine weggehen', true],
   // Büro
@@ -78,6 +79,7 @@ const LIST = [
   ['nc-stopp', 'NC-Stopp', true],
   ['pruefpunkt', 'Prüfpunkt beim Einfahren', true],
   ['lineal', 'Abstand mit dem Lineal prüfen', true],
+  ['maschinengeraeusche', 'Geräusche der Maschine deuten', false],
   ['zeitraffer', 'Zeitraffer', false],
   ['ueberlast', 'Funken und Überlast', false],
   ['entnehmen', 'Teil entnehmen', true],

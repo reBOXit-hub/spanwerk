@@ -3,7 +3,10 @@ import type { Game, NewGameSetup } from '../core/game';
 import { cleanCompany, createSave, DEFAULT_COMPANY, MAX_COMPANY, type SaveData } from '../core/save';
 import { describeInfo, exportName, exportText, formatSavedAt, importText, MANUAL_SLOTS, newestFirst, saveInfo, slotLabel, type SaveInfo, type SlotEntry, type SlotId } from '../core/saveSlots';
 import { bindKey, canBind, KEY_ACTIONS, keysOf, keyToken, MAX_KEYS, unbound, type KeyActionId, type KeyArea } from '../core/keys';
-import { AUTOSAVE_CHOICES, type ParticleAmount, type Settings, type TextSpeed } from '../core/settings';
+import { cue } from '../audio/cues';
+import { AUTOSAVE_CHOICES, VOLUME_LABELS, type ParticleAmount, type Settings, type TextSpeed, type VolumeSettings } from '../core/settings';
+import type { SoundId } from '../data/sounds';
+import { STATIONS } from '../data/songs';
 import { HELP_LEVELS, type HelpLevel } from '../core/tutorialState';
 import { DIFFICULTIES, type DifficultyId } from '../data/difficulty';
 import { LESSONS } from '../data/lessons';
@@ -82,6 +85,9 @@ export const MENU_CSS = `
 .mn-key.wait { color:#fff; background:#b8321f; }
 .mn-key.none { color:#a08f78; font-weight:400; }
 .mn-keys .fix { grid-column:2 / 4; text-align:center; color:#6a5138; }
+.mn-range { width:150px; height:14px; margin:0; accent-color:${P.machineGreen}; cursor:pointer; }
+.mn-range:focus-visible { outline:2px solid ${P.warnYellow}; }
+.mn-range-value { min-width:34px; color:#6a5138; font-variant-numeric:tabular-nums; }
 .mn-tabs { display:flex; gap:4px; margin-bottom:6px; }
 .mn-steps { display:flex; gap:5px; align-items:center; }
 .mn-steps i { width:7px; height:7px; border-radius:50%; background:#d8c9a8; box-shadow:inset 0 0 0 1px #8a5a34; }
@@ -98,6 +104,9 @@ export const MENU_CSS = `
 .mn-sum { display:grid; grid-template-columns:104px 1fr; gap:5px 8px; margin-top:4px; }
 .mn-sum span { color:#6a5138; }
 `;
+
+/** Beispiel beim Verstellen; die Musik läuft ohnehin */
+const VOLUME_SAMPLES: Readonly<Partial<Record<keyof VolumeSettings, SoundId>>> = { gesamt: 'gut', maschinen: 'revolver', effekte: 'email', bedienung: 'softkey' };
 
 export type MenuPage = 'haupt' | 'pause' | 'neu' | 'laden' | 'speichern' | 'optionen' | 'tasten' | 'credits' | 'tutorial';
 
@@ -535,7 +544,7 @@ export class Menu {
       this.render();
     };
     const pick = <T>(value: T, choices: readonly (readonly [T, string])[], apply: (v: T) => void) => choices.map(([v, label]) => this.button(label, () => apply(v), v === value ? 'on' : ''));
-    const flag = (key: 'shake' | 'lightEffects' | 'lessFlashing' | 'colorBlind' | 'tips') => pick(settings[key], [[true, 'an'], [false, 'aus']], (v) => set({ [key]: v }));
+    const flag = (key: 'shake' | 'lightEffects' | 'lessFlashing' | 'colorBlind' | 'tips' | 'muted') => pick(settings[key], [[true, 'an'], [false, 'aus']], (v) => set({ [key]: v }));
     const full = document.fullscreenElement !== null;
     const toggleFull = () => {
       const change = full ? document.exitFullscreen() : document.documentElement.requestFullscreen();
@@ -548,6 +557,10 @@ export class Menu {
       this.row('Teilchen (Späne, Staub)', ...pick<ParticleAmount>(settings.particles, [['viel', 'viele'], ['wenig', 'wenige'], ['aus', 'aus']], (v) => set({ particles: v }))),
       this.row('Wackeln und Zittern', ...flag('shake')),
       this.row('Licht und Tageszeit', ...flag('lightEffects')),
+      el('div', 'mn-sub', 'Ton'),
+      ...VOLUME_LABELS.map(([key, label]) => this.volumeRow(key, label)),
+      this.row('Alles stumm', ...flag('muted')),
+      this.row('Radio', ...pick(settings.radio, STATIONS.map((s) => [s.id, s.label] as const), (v) => set({ radio: v }))),
       el('div', 'mn-sub', 'Spiel'),
       this.row('Automatisch speichern', ...pick(settings.autosaveMinutes, AUTOSAVE_CHOICES.map((n) => [n, n === 0 ? 'nur morgens' : `${n} min`] as const), (v) => set({ autosaveMinutes: v }))),
       this.row('Tipps von Heinz', ...flag('tips')),
@@ -561,8 +574,29 @@ export class Menu {
       el('div', 'mn-sub', 'Barrierefreiheit'),
       this.row('Signalleuchte mit Zeichen', ...flag('colorBlind')),
       this.row('Weniger Blinken', ...flag('lessFlashing')),
-      el('div', 'mn-note', 'Geräusche und Musik kommen in einem späteren Meilenstein, darum gibt es hier noch keine Lautstärke.'),
     ]);
+  }
+
+  /** Schieber für eine Lautstärke; beim Loslassen erklingt ein Beispiel */
+  private volumeRow(key: keyof VolumeSettings, label: string): HTMLElement {
+    const slider = el('input', 'mn-range');
+    slider.type = 'range';
+    slider.min = '0';
+    slider.max = '100';
+    slider.step = '5';
+    slider.value = String(settings.volumes[key]);
+    slider.dataset.volume = key;
+    slider.setAttribute('aria-label', `Lautstärke ${label}`);
+    const value = el('span', 'mn-range-value', `${settings.volumes[key]} %`);
+    slider.addEventListener('input', () => {
+      changeSettings({ volumes: { ...settings.volumes, [key]: Number(slider.value) } });
+      value.textContent = `${slider.value} %`;
+    });
+    slider.addEventListener('change', () => {
+      const sample = VOLUME_SAMPLES[key];
+      if (sample) cue(sample);
+    });
+    return this.row(label, slider, value);
   }
 
   private openKeys(area: KeyArea): void {
@@ -667,7 +701,7 @@ export class Menu {
       el('div', 'mn-sub', 'SPANWERK'),
       p('Eine gemütliche CNC-Werkstatt, gebaut mit Claude Code.'),
       el('div', 'mn-sub', 'Technik'),
-      p('TypeScript, Vite und Phaser 4. Alle Grafiken entstehen im Code, es gibt keine Bild- und keine Audiodateien.'),
+      p('TypeScript, Vite und Phaser 4. Alle Grafiken, Geräusche und die Musik entstehen im Code, es gibt keine Bild- und keine Audiodateien.'),
       el('div', 'mn-sub', 'Hinweis'),
       p('Die Steuerung DIALOG-T ist erfunden und von dialoggeführten Drehsteuerungen angeregt. Es gibt keine Verbindung zu einem Hersteller. Alle Firmen, Kunden und Maschinen sind erfunden.'),
       p('Schnittwerte sind Spielwerte und keine Freigabe für echte Maschinen. Das Spiel ersetzt keine Unterweisung.'),

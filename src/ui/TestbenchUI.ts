@@ -1,3 +1,4 @@
+import { cue } from '../audio/cues';
 import {
   createDefaultAbspanen,
   createDefaultStechen,
@@ -861,7 +862,9 @@ export class TestbenchUI {
 
   private pressSoftkey(index: number, vertical = false): void {
     const key = (vertical ? this.vSoftkeys : this.softkeys)[index];
-    if (key && key.action && !key.disabled) key.action();
+    if (!key || !key.action || key.disabled) return;
+    cue('softkey');
+    key.action();
   }
 
   private renderMachineKeys(): void {

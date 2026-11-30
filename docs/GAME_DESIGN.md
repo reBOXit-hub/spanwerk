@@ -698,23 +698,32 @@ Sounds und Musik erzeugt das Spiel live über die Web-Audio-Schnittstelle des Br
 
 | Ereignis | Klang und was er verrät |
 | --- | --- |
-| Spindel läuft hoch | ansteigender Motorton; die Tonhöhe folgt der Drehzahl |
+| Spindel läuft hoch | ansteigender Motorton; die Tonhöhe folgt der Drehzahl, beim Plandrehen mit konstantem vc steigt sie zur Mitte hin |
 | Schnitt | gefiltertes Rauschen; die Lautstärke folgt der Belastung, Alu klingt hell, Stahl rau, Edelstahl kreischend |
 | Rattern | brummendes Wummern als Warnsignal für eine schlechte Oberfläche |
 | Spanbruch | feines Knistern bei richtigem Spanformer |
 | Revolver schaltet | mechanisches Klack-Klack |
-| Eilgang | Surren der Servomotoren |
-| Kühlmittel | Plätschern |
+| Eilgang | Surren der Servomotoren; Tonhöhe und Lautstärke folgen der Geschwindigkeit |
+| Kühlmittel | Plätschern; ein fast leerer Tank blubbert nur noch |
+| Verschleiß | stumpfe Platten pfeifen und zischen |
+| Überlast | prasselnde Funken, der Motor brummt tiefer |
+| Maschinenzustand | vernachlässigte Lager knacken und rumpeln |
 | Futter spannt | hydraulisches Zischen |
 | Alarm und Crash | Piepen, Metallknall, kurzer Moment Stille |
 | Oberfläche | Softkey-Klick, Kasse bei Lieferung, E-Mail-Ton oder Telefon bei neuem Auftrag |
+
+**Dynamisch:** Dauergeräusche werden laufend aus den echten Werten der Maschine nachgestellt (Drehzahl, vc, Schnitttiefe, Vorschub, Schnittleistung, Verschleiß, Ausspannung, Werkstoff, Verfahrgeschwindigkeit, Füllstand, Zustand). Im Zeitraffer bleibt die Tonhöhe echt. Spindelhochlauf und -auslauf gibt es nur im Ton; Anzeige und Zeiten ändern sich nicht. Spanformer gibt es noch nicht, das Knistern hängt an Werkstoff, Vorschub und Schnitttiefe.
+
+**Erweitern:** Jedes Geräusch ist ein Dateneintrag. Neue Maschinen, Zyklen, Werkzeugarten und Werkstoffe bekommen ein Klangprofil in `src/data/soundProfiles.ts`: Schichten, deren Lautstärke, Tonhöhe und Filter über Kennlinien an den Werten aus `src/audio/soundInputs.ts` hängen. Was fehlt, klingt neutral, und ein Test meldet es. Jede Maschine hat eine eigene Stimme; in der Werkstatt hört man sie je nach Entfernung und Seite.
+
+**Klangprobe:** Mit `?klang` an der Adresse öffnet sich eine Seite mit Reglern für alle Werte, allen Einzelgeräuschen und Stücken.
 
 ### Musik
 
 - Chiptune und Lo-Fi aus einem kleinen Sequenzer im Code: Melodie, Bass und Schlagzeug aus Oszillatoren und Rauschen.
 - Stücke: Titelmusik, Werkstatt am Tag, Werkstatt in der Nacht, Programmier-Fokus (ruhig), Erfolgs-Jingle, Crash-Jingle.
-- Das Radio in der Werkstatt wechselt zwischen Sendern mit verschiedenen Musikstilen.
-- Laufen Maschinen laut, wird die Musik automatisch leiser.
+- Das Radio auf der Werkbank wechselt mit Mausklick oder R den Sender: Radio Feierabend (Lo-Fi, ab 15 Uhr das Nachtstück), Welle 8 Bit (Chiptune), Werkstatt-Blues, aus. Beim Programmieren läuft immer das ruhige Fokus-Stück, außer das Radio ist aus.
+- Laufen Maschinen laut, wird die Musik automatisch leiser; nach einem Crash ist es gut eine Sekunde still.
 - Browser erlauben Ton erst nach dem ersten Klick; das Spiel startet darum mit „Klicken zum Starten“.
 - Notlösung: Klingt ein Code-Sound nicht gut genug, lassen sich freie CC0-Sounds einbinden und in den Credits nennen.
 
@@ -757,10 +766,11 @@ Läuft beim Speichern gerade ein Programm, wird der Stand von vor NC-Start gesic
 | Bereich | Optionen |
 | --- | --- |
 | Grafik | Vollbild, Teilchen (viele, wenige, aus; Funken bei Überlast bleiben sichtbar), Wackeln und Zittern, Licht und Tageszeit |
+| Ton | Lautstärke für Gesamt, Musik, Maschinen, Werkstatt und Büro, Tasten und Menüs; alles stumm; Radiosender |
 | Spiel | Autosave-Abstand, Tipps von Heinz, Hilfe im Tutorial, Texttempo |
 | Steuerung | Tastenbelegung, getrennt für Werkstatt und Maschine, je Aktion zwei frei wählbare Tasten |
 | Barrierefreiheit | Signalleuchte mit Zeichen, weniger Blinken |
-| später | Audio (M6), Handrad-Schrittweiten, Sprache, Schriftgröße |
+| später | Handrad-Schrittweiten, Sprache, Schriftgröße |
 
 ## 19. Steuerung (Tastatur & Maus)
 
@@ -773,6 +783,7 @@ Gespielt wird mit Maus und Tastatur; die CNC-Steuerung lässt sich komplett per 
 | Mausrad | zoomen |
 | rechte Maustaste ziehen | Kamera verschieben |
 | Leertaste | Zeit anhalten oder fortsetzen |
+| R | Radio: nächster Sender |
 | 1 bis 3 (Werkstatt) | Spielgeschwindigkeit 1×, 2×, 4× |
 | B | Bau-Modus |
 | Tab | Auftragsbuch |
@@ -900,6 +911,16 @@ Wo was steht: Aufträge `src/core/orders.ts`, Zusammenspiel `src/core/game.ts`, 
 - **Rechenzeit** je Bild: Hauptmenü 0,1 ms, Werkstatt 0,1 ms, Maschine 0,2 ms (nur der Spielcode, ohne Zeichnen der Grafikkarte).
 
 **Überarbeitung nach dem ersten Durchspielen (30.11.2026):** Bild füllt das Fenster, Tastenbelegung, neues Spiel in Schritten, Marktstellung statt Ruf, Messtaster mit drei Knöpfen (`src/cnc/probe.ts`), größere Anzeige für S und F, sichtbar drehendes Werkstück, Bedientasten, Formprüfung (`src/cnc/inspection.ts`), zehn Kunden mit 40 Teilen, Lektionen 2 bis 7 überarbeitet. Beim Planen knapp über die Mitte bleibt keine lange Nadel mehr stehen; bis zur Mitte gilt kein Aufmaß UX. Fertige Programme im Tutorial müssen genau die verlangten Zyklen haben, die Reihenfolge ist nur dort vorgeschrieben, wo sie zählt (schruppen vor schlichten derselben Fläche, abstechen zuletzt).
+
+### Stand M6 (30.11.2026)
+
+**M6 ist fertig.** Was gilt, steht in Abschnitt 17 (Geräusche, Musik) und 18 (Einstellungen „Ton“).
+
+- **Kern ohne Web Audio, mit Tests (`tests/audio.test.ts`):** Klangwerte aus der Maschine `src/audio/machineModel.ts`, Kennlinien `curve.ts`, Beobachter `watchers.ts` (erkennen Tür, Futter, Revolver, Crash, Post, Geld …), Notenschrift `score.ts`, Rauschen `noise.ts`.
+- **Web Audio:** Klangerzeugung `synth.ts`, Maschinenstimme `machineVoice.ts`, Mischpult und Musik `engine.ts`, Tonmeister `director.ts`; Verbindung zum Spiel `src/ui/soundscape.ts`, Klangprobe `src/ui/soundLab.ts`. Oberflächen melden ein Geräusch mit `cue('…')` an.
+- **Daten:** Einzelgeräusche `src/data/sounds.ts`, Klangprofile `soundProfiles.ts`, Instrumente `instruments.ts`, Stücke und Radio `songs.ts`.
+- **Tutorial:** Radio in Lektion 1, Geräusche deuten in Lektion 5.
+- **Rechenzeit** je Bild 0,2 ms (95 % unter 0,5 ms). Pegel sind gemessen und abgeglichen; ob es gut klingt, entscheidet das Ohr.
 
 Nach jedem Meilenstein: selbst spielen, Feedback an Claude geben, Stand committen und auf GitHub hochladen. Passende Prompts für jeden Meilenstein stehen im Tab Claude Code – Anleitung.
 

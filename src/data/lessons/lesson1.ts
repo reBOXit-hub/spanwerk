@@ -71,6 +71,13 @@ export const LESSON_1: Lesson = {
       marks: ['sel:.ws-label'],
     },
     {
+      id: 'radio', goal: 'Schalt das Radio um', place: 'werkstatt', object: 'werkbank', teaches: ['radio'],
+      voll: 'Ohne Musik arbeitet hier keiner. Klick das Radio auf der Werkbank oben rechts an oder drück {radio}, dann kommt der nächste Sender. Wie laut alles ist, stellst du im Pausenmenü unter Optionen ein.',
+      normal: 'Das Radio auf der Werkbank wechselt mit Mausklick oder {radio} den Sender. Die Lautstärken stehen in den Optionen.',
+      marks: ['object:radio'],
+      done: (c) => c.since('radio') > 0,
+    },
+    {
       id: 'speichern', goal: 'Speichere mit Strg + S', place: 'werkstatt', teaches: ['speichern'],
       voll: 'Das Spiel sichert von selbst, jeden Morgen und alle paar Minuten. Drück jetzt einmal Strg und S, das ist der Schnellspeicher. Mit Esc kommst du ins Pausenmenü mit allen Plätzen.',
       tip: 'Halte die Taste Strg fest und drück S. Geht das bei dir nicht: Esc, dann „Speichern“ und ein Platz.',

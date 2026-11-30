@@ -28,7 +28,7 @@ Vereinfachen ja, verfälschen nie.
 - `src/core/` und `src/cnc/` sind **reines TypeScript ohne Phaser**: Zeit, Wirtschaft, Aufträge, Personal, Speichern, CNC-Kern. Dieser Code muss ohne Grafik testbar sein.
 - `src/scenes/` und `src/ui/` (Darstellung) lesen den Zustand des Kerns und schicken ihm Befehle. Spielregeln gehören nicht in Szenen.
 - `src/art/`: Sprites als Pixelraster-Text plus Palette, beim Start zu Texturen gemalt (`createPixelTexture`).
-- `src/audio/`: Sound und Musik über die Web-Audio-API (erst nach dem ersten Klick).
+- `src/audio/`: Sound und Musik über die Web-Audio-API (erst nach dem ersten Klick). Geräusche sind Daten: Neue Maschine, Werkzeugart, Zyklus oder Werkstoff bekommt ein Klangprofil in `src/data/soundProfiles.ts`, einmalige Geräusche stehen in `src/data/sounds.ts`.
 - `src/data/`: Spielinhalte als Daten (Werkstoffe, Werkzeuge, Maschinen, Zyklen, Kunden, Teile, Texte), nicht im Code verstreut.
 - Tests liegen in `tests/` als `*.test.ts`.
 

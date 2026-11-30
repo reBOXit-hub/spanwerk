@@ -161,6 +161,11 @@ export const LESSON_5: Lesson = {
       done: (c) => c.ui.control?.dialog !== 'protokoll',
     },
     {
+      id: 'gehoer', goal: 'Hör auf deine Maschine', place: 'maschine', mood: 'zeigt', teaches: ['maschinengeraeusche'],
+      voll: 'Ein guter Dreher hört, was los ist. Gleichmäßiges Rauschen und feines Knistern heißt: Der Schnitt sitzt. Wummert es, rattert das Teil, pfeift es, ist die Platte stumpf, und prasselt es, ist das Werkzeug überlastet.',
+      normal: 'Hör hin: Wummern ist Rattern, Pfeifen eine stumpfe Platte, Prasseln Überlast. Gleichmäßiges Rauschen ist gut.',
+    },
+    {
       id: 'korrektur', goal: 'Trag unter OFS → Verschleiß eine Korrektur ein', place: 'offset', teaches: ['verschleisskorrektur', 'ofs'],
       voll: 'Angenommen, Ø 20 wird 0,02 mm zu dick, weil die Platte verschleißt. Öffne OFS, Reiter „Werkzeugverschleiß“, wähl den SCHLICHTER_35 und „Ändern ΔX / ΔZ“. Trag ΔX −0,02 ein: Zu dick heißt minus, zu dünn heißt plus.',
       normal: 'OFS → Werkzeugverschleiß → SCHLICHTER_35: ΔX −0,02. Zu dick heißt minus, zu dünn plus, immer als Durchmesser.',

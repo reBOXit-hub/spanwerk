@@ -298,6 +298,7 @@ const ACTIONS: Readonly<Record<string, (b: Bot) => void>> = {
     b.game.track('pause');
     b.game.speed = 1;
   },
+  radio: (b) => b.game.track('radio'),
   speichern: (b) => b.game.track('gespeichert'),
   // Lektion 2
   hin: (b) => b.toControl(),

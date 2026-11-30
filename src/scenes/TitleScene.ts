@@ -5,6 +5,7 @@ import { PALETTE, toColorNumber } from '../art/palette';
 import { BIG_LATHE, LOGO, LOGO_SHINE } from '../art/titleSprites';
 import { GAME_HEIGHT, GAME_WIDTH } from '../core/scaling';
 import { PARTICLE_SHARE } from '../core/settings';
+import { audio } from '../audio/director';
 import { el } from '../ui/dom';
 import { Menu, MENU_CSS } from '../ui/menu';
 import { moveFocus } from '../ui/playSession';
@@ -33,6 +34,10 @@ const CSS = `
 .tm-menu { position:absolute; left:28px; top:92px; --mn-height:250px; }
 .tm-version { position:absolute; right:6px; bottom:3px; color:#b08a5e; font-size:8px; line-height:10px; text-shadow:0 1px 0 #14110f; }
 .tm-hint { position:absolute; left:28px; bottom:3px; color:#b08a5e; font-size:8px; line-height:10px; text-shadow:0 1px 0 #14110f; }
+.tm-start { position:absolute; inset:0; display:flex; align-items:flex-end; justify-content:center; padding-bottom:58px; pointer-events:auto; cursor:pointer; background:linear-gradient(180deg, #14110f99, #14110fcc); }
+.tm-start span { padding:5px 16px; color:#fff7dd; font-size:14px; line-height:18px; font-weight:600; letter-spacing:1px; background:linear-gradient(180deg, #6a4429, #3a2416); border:1px solid #1d120a; border-radius:4px; box-shadow:inset 0 1px 0 #a9744a, 0 2px 6px #000000b3; animation:tm-pulse 1.8s ease-in-out infinite; }
+.tm-start.calm span { animation:none; }
+@keyframes tm-pulse { 50% { opacity:0.55; } }
 .tm-fade { position:absolute; inset:0; background:#14110f; pointer-events:none; animation:tm-fade 700ms ease-out forwards; }
 @keyframes tm-fade { to { opacity:0; } }
 `;
@@ -94,6 +99,7 @@ export class TitleScene extends Phaser.Scene {
     this.time0 = performance.now();
     this.lastFrame = this.time0;
     this.clock = 0;
+    this.gate = null;
     this.overlayKey = '';
     this.lamps = [];
     this.clouds = [];
@@ -243,13 +249,37 @@ export class TitleScene extends Phaser.Scene {
       'haupt',
     );
     holder.append(this.menu.element);
-    this.root.append(el('div', 'tm-sub', 'DIE CNC-WERKSTATT'), holder, el('div', 'tm-hint', 'Pfeiltasten und Enter oder Maus'), el('div', 'tm-version', 'M5 · v0.5.1'), el('div', 'tm-fade'));
+    this.root.append(el('div', 'tm-sub', 'DIE CNC-WERKSTATT'), holder, el('div', 'tm-hint', 'Pfeiltasten und Enter oder Maus'), el('div', 'tm-version', 'M6 · v0.6.0'), el('div', 'tm-fade'));
+    if (!audio.unlocked) this.askToStart();
     parent.append(this.root);
     this.syncOverlay();
   }
 
+  /** Browser erlauben Ton erst nach einer Eingabe: einmal klicken oder eine Taste drücken. */
+  private askToStart(): void {
+    const start = el('div', settings.lessFlashing ? 'tm-start calm' : 'tm-start');
+    start.append(el('span', undefined, 'Klicken zum Starten'));
+    const go = (event: Event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      audio.unlock();
+      this.clock = 0;
+      this.gate = null;
+      start.remove();
+    };
+    start.addEventListener('click', go);
+    this.gate = go;
+    this.root!.append(start);
+  }
+
+  private gate: ((event: Event) => void) | null = null;
+
   private readonly onKey = (event: KeyboardEvent): void => {
     if (!this.menu) return;
+    if (this.gate) {
+      this.gate(event);
+      return;
+    }
     const typing = event.target instanceof HTMLInputElement;
     if (event.key === 'Escape') {
       if (this.menu.back()) event.preventDefault();
@@ -283,7 +313,8 @@ export class TitleScene extends Phaser.Scene {
     this.walkHeinz(dt);
     this.restCat(dt);
     this.drawFx(dt);
-    this.turnLogo(dt);
+    // der Schriftzug wird erst nach dem Start freigedreht
+    if (!this.gate) this.turnLogo(dt);
   }
 
   /** Die Kulisse folgt der Maus ein paar Pixel weit */

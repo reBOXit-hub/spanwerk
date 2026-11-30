@@ -258,17 +258,17 @@ Werkzeuge sind dein wichtigstes Kapital: Ohne passendes Werkzeug ist ein Merkmal
 | --- | --- | --- |
 | Schrupp-Drehmeißel außen | WSP 80° rhombisch, Eckenradius 0,8 mm | Plandrehen, Längsdrehen schruppen |
 | Schlicht-Drehmeißel außen | WSP 35° rhombisch, Eckenradius 0,4 mm | Schlichten, Konturen mit Freiwinkel |
-| HSS-Spiralbohrer | Ø 6, 8 und 10 mm | Bohren in der Drehmitte |
+| HSS-Spiralbohrer | Ø 6, 8 und 10 mm, Spitzenwinkel 118°, ohne Innenkühlung | Bohren in der Drehmitte |
 
 ### Sortiment im Shop
 
 | Kategorie | Beispiele | Freischaltung |
 | --- | --- | --- |
 | Drehen außen | weitere Plattenformen (55°, 80°, rund), Eckenradien 0,2–1,2 mm | Start |
-| Drehen innen | Bohrstangen zum Innendrehen | Kapitel 1 |
+| Drehen innen | Bohrstangen zum Innendrehen | Start |
 | Stechen und Abstechen | Stechdrehmeißel 3 mm, einfacher Abstich ab M2; erweiterte Abstich-/Stangenfunktionen | M2 sowie Kapitel 1 und 3 |
 | Gewinde | Gewindedrehmeißel außen und innen, Gewindebohrer | Kapitel 1 und 2 |
-| Bohren | Zentrierbohrer, HSS-Bohrer, Hartmetallbohrer mit Innenkühlung, Reibahle | Start bis Kapitel 3 |
+| Bohren | NC-Anbohrer 90°, HSS-Spiralbohrer 118° (Ø 5–12), Kegelsenker 90° (Ø 16, 20); später Hartmetallbohrer mit Innenkühlung, Reibahle | Start bis Kapitel 3 |
 | Angetriebene Werkzeuge | Schaftfräser, Bohrer axial und radial, Gravierstichel | Kapitel 4 |
 | Messmittel | siehe Abschnitt 11 | Start bis Kapitel 5 |
 | Spannmittel | harte und weiche Backen, Spannzangen, Reitstockspitze | Start bis Kapitel 3 |
@@ -279,6 +279,7 @@ Werkzeuge verkauft „Schneidwerk Kuhn“. Artikel, deren Zyklus es noch nicht g
 
 - **Schneidstoff:** HSS, Hartmetall unbeschichtet oder beschichtet, Cermet, später CBN und PKD.
 - **Plattenform und Eckenradius:** bestimmen, welche Konturen erreichbar sind und wie glatt die Oberfläche wird.
+- **Spitzenwinkel der Bohrwerkzeuge:** Spiralbohrer 118°, Anbohrer und Kegelsenker 90°. Die Spitze ist in Maschine, OFS, Shop und Werkzeugwagen zu sehen; im Sackloch bleibt der Kegel stehen, ein Anbohrer oder Senker hinterlässt eine Fase. Spiralbohrer haben Spannuten nach DIN 338 (Ø 10: 87 mm); dahinter stecken Schaft und Spannzange.
 - **Spanformer F / M / R** (Schlichten, Mittel, Schruppen): entscheidet, ob Späne brechen.
 - **Einsatzbereich:** maximale Schnitttiefe, Vorschubbereich, Einstellwinkel, Schneidenlage.
 - **Standzeit** in Schnittminuten und Zahl der nutzbaren Ecken je Platte (z. B. 2 oder 4).
@@ -448,7 +449,7 @@ Vor jedem neuen Teil richtest du die Maschine ein; ein sauber eingefahrenes und 
 3. Rohteil spannen: Tür auf, Futter anklicken und das Material mit einem Schieber bis zur gewünschten Ausspannlänge bewegen. Stangenmaterial liegt in der Spindel und schaut etwas heraus. Gesägte Stücke und Halbteile werden nur eingelegt, ohne Ausspannlänge: Sie liegen hinten am Anschlag im Spindelrohr an, der einmal auf die Länge aus dem Programm gestellt wird. Als Hilfe steht die Länge aus dem Programm dabei (Bearbeitungsmaß ZB plus Planaufmaß ZA). Faustregel ohne Reitstock: höchstens 3 × Durchmesser.
    Zur Auswahl steht nur, was für den Auftrag daliegt: Stange (lang genug für mehrere Teile), gesägtes Stück, und Halbteile erst, wenn welche aus der 1. Spannung da sind. Ein gewähltes Halbteil zeigt gleich seine wirkliche Form.
 4. Werkzeuge in den Revolver setzen und in der Werkzeugliste anlegen.
-5. Werkzeuge vermessen: mit dem ausklappenden Messtaster, einem Würfel mit drei Knöpfen (oben X außen, rechts Z, unten X für Innenwerkzeuge). Man stellt die Schneide von Hand vor den Knopf (höchstens 2 mm neben der Mitte und 15 mm entfernt), wählt die Achse und drückt NC-Start: Die Maschine fährt mit Messvorschub dagegen, misst und hebt ab. Ein kleiner Pfeil zeigt den Knopf, die Steuerung und Heinz sagen, ob die Schneide richtig steht. Von Hand lässt sich der Taster nicht berühren, im Eilgang wird er beschädigt. Nach einem Plattenwechsel oder Crash neu vermessen. Ungemessene Werkzeuge liegen zufällig um 0,2 bis 1,5 mm daneben.
+5. Werkzeuge vermessen: mit dem ausklappenden Messtaster, einem Würfel mit drei Knöpfen (oben X außen, rechts Z, unten X für Innenwerkzeuge). Man stellt die Schneide von Hand vor den Knopf (höchstens 2 mm neben der Mitte und 15 mm entfernt), wählt die Achse und drückt NC-Start: Die Maschine fährt mit Messvorschub dagegen, misst und hebt ab. Ein kleiner Pfeil zeigt den Knopf, die Steuerung und Heinz sagen, ob die Schneide richtig steht. Von Hand lässt sich der Taster nicht berühren, im Eilgang wird er beschädigt. Bohrwerkzeuge (Anbohrer, Spiralbohrer, Senker) sitzen axial in einer Spannzange in der Drehmitte: Länge X ist 0, vermessen wird nur Z am Knopf rechts; ihre Ausspannung liegt fest. Nach einem Plattenwechsel oder Crash neu vermessen. Ungemessene Werkzeuge liegen zufällig um 0,2 bis 1,5 mm daneben.
 6. Werkstück-Nullpunkt setzen: bei der Stange mit **Auto** (Backenvorderkante plus Bearbeitungsmaß ZB). Bei der zweiten Seite oder einem gesägten Stück **manuell**: Werkzeug und Drehzahl wählen, mit dem Handrad an die Planfläche kratzen und das Aufmaß eingeben (steht noch 0,5 mm, dann 0,5). In der Serie gilt der Nullpunkt weiter, weil das nächste Teil am selben Anschlag sitzt. Einmal für ein Programm gesetzt, gilt er auch später als gesetzt (wird gespeichert). Passt die Spannung vielleicht nicht mehr (anders ausgespannt, ZB geändert), kommt nur ein Hinweis, der den Start nicht aufhält. Hat ein anderes Programm dieselbe Verschiebung überschrieben, warnt NC-Start einmal; die 2. Spannung nutzt darum als Vorschlag G55.
 7. Programm wählen und simulieren.
 8. Einfahren: AUTO, Einzelsatz an, Vorschubregler herunter. Vor dem ersten Schnitt jedes Werkzeugs hält die Maschine am **Prüfpunkt**. Zum Nachmessen: NC-Stopp (hält auch die Spindel an), Tür auf, Lineal mit der Maus ans Teil halten; Soll (Steuerung) und Ist (Lineal) stehen nebeneinander; dann Tür zu und NC-Start oder Reset. 1S schaltet den Einzelsatz ein, erst dann gibt es die Tasten Halt 1 (nach jedem Satz) und Halt 2 (nach jedem Zyklus).

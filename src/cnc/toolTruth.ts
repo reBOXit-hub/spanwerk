@@ -1,6 +1,6 @@
-import type { ToolKind } from '../data/tools';
+import { isDrillKind, type ToolKind } from '../data/tools';
 import { defaultOverhang } from './toolOverhang';
-import { DEFAULT_LENGTHS, type ToolEntry } from './toolTable';
+import { defaultLengths, type ToolEntry } from './toolTable';
 
 /**
  * Wirkliche Werkzeuglängen. Die Werkzeugtabelle enthält, was die Steuerung GLAUBT;
@@ -40,14 +40,15 @@ export interface ToolLengths {
   Z: number;
 }
 
-export function trueToolLengths(tool: Pick<ToolEntry, 'id' | 'plateNo' | 'mountSeed' | 'cuttingWidth'> & { overhang?: number } & { kind: ToolKind }): ToolLengths {
-  const base = DEFAULT_LENGTHS[tool.kind];
+export function trueToolLengths(tool: Pick<ToolEntry, 'id' | 'plateNo' | 'mountSeed' | 'cuttingWidth'> & { overhang?: number; diameter?: number | null } & { kind: ToolKind }): ToolLengths {
+  const base = defaultLengths(tool);
   // Eine neue Platte sitzt bis zu ±0,05 mm anders
   const plateX = tool.plateNo > 0 ? (hash01(`${tool.id}:X:${tool.plateNo}`) - 0.5) * 0.1 : 0;
   const plateZ = tool.plateNo > 0 ? (hash01(`${tool.id}:Z:${tool.plateNo}`) - 0.5) * 0.1 : 0;
   return {
     // weiter ausgespannt = länger (X ist ein Durchmessermaß)
-    X: tool.kind === 'bohrer' ? 0 : round3(base.X + 2 * ((tool.overhang ?? defaultOverhang(tool)) - defaultOverhang(tool)) + estimateError(`${tool.id}:X:${tool.mountSeed}`) + plateX),
+    // Bohrwerkzeuge sitzen in der Drehmitte, ihre Länge X ist immer 0
+    X: isDrillKind(tool.kind) ? 0 : round3(base.X + 2 * ((tool.overhang ?? defaultOverhang(tool)) - defaultOverhang(tool)) + estimateError(`${tool.id}:X:${tool.mountSeed}`) + plateX),
     Z: round3(base.Z + estimateError(`${tool.id}:Z:${tool.mountSeed}`) + plateZ),
   };
 }

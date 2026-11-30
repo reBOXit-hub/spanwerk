@@ -101,11 +101,11 @@ export function faceMove(c: StepContext): { text: string; key: string } | null {
 /** Nächster Handgriff am Messtaster: hinfahren, Achse wählen, NC-Start */
 export function probeMove(c: StepContext): { text: string; key: string } | null {
   const s = c.game.session;
-  if (!s.probeOut || !s.tool || (s.probeTouched.X && s.probeTouched.Z)) return null;
+  if (!s.probeOut || !s.tool || s.probeDone) return null;
   if (s.probeRun) return { text: 'Die Maschine tastet an. Warte, bis sie wieder steht.', key: 'sel:.mc-tech' };
   if (s.override === 0) return { text: 'Der Vorschubregler steht auf 0 %, so bewegt sich nichts.', key: 'sel:.mc-knob' };
   // eine schon gemessene Achse noch einmal zu wählen hilft nicht weiter
-  const axis = !s.probeTouched.X ? 'X' : 'Z';
+  const axis = s.nextProbeAxis === 'Z' || s.probeTouched.X ? 'Z' : 'X';
   const check = s.probeCheck(axis);
   if (!check) return null;
   if (!check.ready) return { text: check.text, key: `panel:${check.key ?? '+X'}` };

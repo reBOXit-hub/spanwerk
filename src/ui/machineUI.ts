@@ -1,4 +1,5 @@
 import { findPart } from '../data/parts';
+import { DRILL_KINDS, isDrillKind } from '../data/tools';
 import { allowanceHint, describeForm, partProblems, measuredAllowance, plannedAllowance, suggestedCorrection, summarizeLot, type ProtocolRow } from '../cnc/inspection';
 import { SPARK_LOAD } from '../cnc/programRun';
 import {
@@ -633,7 +634,7 @@ export class MachineUI {
     if (s.mode === 'JOG') {
       if (this.panelMode === 'werkzeug') {
         if (s.probeRun) return 'Die Maschine tastet selbst an. Sie hält, sobald der Knopf schaltet.';
-        if (s.probeTouched.X && s.probeTouched.Z) return 'Vermessen! Fahr weg. „Rev. ▸“ holt gleich das nächste Werkzeug, „Fertig“ klappt den Taster ein.';
+        if (s.probeDone) return 'Vermessen! Fahr weg. „Rev. ▸“ holt gleich das nächste Werkzeug, „Fertig“ klappt den Taster ein.';
         const check = s.probeCheck();
         if (!check) return '';
         if (!s.probeAxis) return `${s.nextProbeAxis} fehlt noch, der Pfeil zeigt den Knopf. ${check.ready ? `Die Schneide steht richtig: Wähl rechts „Achse ${s.nextProbeAxis}“.` : check.text}`;
@@ -766,7 +767,7 @@ export class MachineUI {
       {
         table: this.session.toolTable,
         current: this.tsmDraft.tool,
-        allowedKinds: ['drehen-aussen', 'abstecher', 'bohrer'],
+        allowedKinds: ['drehen-aussen', 'abstecher', ...DRILL_KINDS],
         cycleName: 'T, S, M',
         note: 'Wählbar sind alle Werkzeuge im Revolver. Enter übernimmt, Esc bricht ab.',
         onPick: (id) => {
@@ -797,6 +798,7 @@ export class MachineUI {
     const s = this.session;
     const tool = s.tool;
     const row = (axis: Axis, length: number) => {
+      if (tool && !s.probeAxesFor(tool).includes(axis)) return el('div', 'mc-dim', `– Länge ${axis}   ${fixed(length)} mm (Drehmitte, wird nicht gemessen)`);
       const done = s.probeTouched[axis];
       return el('div', done ? 'mc-ok' : undefined, `${done ? '✔' : '○'} Länge ${axis}   ${fixed(length)} mm`);
     };
@@ -804,7 +806,7 @@ export class MachineUI {
       el('div', 'mc-title', 'Werkzeug vermessen'),
       ...(tool
         ? [
-            el('div', 'mc-dim', `${tool.id}${tool.kind === 'abstecher' ? ` · Breite ${num(tool.cuttingWidth)} mm` : ` · rε ${num(tool.noseRadius)} mm`}`),
+            el('div', 'mc-dim', `${tool.id}${tool.kind === 'abstecher' ? ` · Breite ${num(tool.cuttingWidth)} mm` : isDrillKind(tool.kind) ? ` · Ø ${num(tool.diameter ?? 0)} mm · Spitze ${tool.insertAngle ?? '?'}°` : ` · rε ${num(tool.noseRadius)} mm`}`),
             row('X', tool.lengthX),
             row('Z', tool.lengthZ),
             ...this.probeNodes(),
@@ -817,7 +819,7 @@ export class MachineUI {
   private probeNodes(): HTMLElement[] {
     const s = this.session;
     const axis = s.nextProbeAxis;
-    if (!axis) return [el('div', 'mc-ok', 'Beide Längen sind gemessen.')];
+    if (!axis) return [el('div', 'mc-ok', s.tool && isDrillKind(s.tool.kind) ? 'Länge Z ist gemessen, mehr braucht ein Bohrer nicht.' : 'Beide Längen sind gemessen.')];
     const button = s.probeButton === 'oben' ? 'Knopf oben' : s.probeButton === 'unten' ? 'Knopf unten (innen)' : 'Knopf rechts';
     const check = s.probeCheck();
     return [
@@ -987,7 +989,7 @@ export class MachineUI {
       vertical[6] = back;
       vertical[7] = { label: 'Über-\nnehmen\n(Enter)', action: () => this.acceptTsm() };
     } else if (this.panelMode === 'werkzeug') {
-      vertical[0] = { label: 'Achse X', active: s.probeAxis === 'X', action: () => this.act(s.selectProbeAxis('X')), disabled: s.probeRun !== null };
+      vertical[0] = { label: 'Achse X', active: s.probeAxis === 'X', action: () => this.act(s.selectProbeAxis('X')), disabled: s.probeRun !== null || (s.tool ? isDrillKind(s.tool.kind) : false) };
       vertical[1] = { label: 'Achse Z', active: s.probeAxis === 'Z', action: () => this.act(s.selectProbeAxis('Z')), disabled: s.probeRun !== null };
       vertical[7] = { label: 'Fertig', action: () => this.backToStart() };
     } else if (this.panelMode === 'werkstueck') {

@@ -1,4 +1,4 @@
-import type { ToolData } from '../data/tools';
+import { drillGeometry, isDrillKind, type DrillKind, type ToolData } from '../data/tools';
 import { defaultOverhang } from './toolOverhang';
 
 /**
@@ -53,8 +53,55 @@ export function circleShape(noseRadius: number): ToolShape {
   return { noseRadius, cutting: [], body: [], insert: [], cuttingEdgeLength: Number.POSITIVE_INFINITY };
 }
 
+/** Spannzangenfutter, in dem die Bohrwerkzeuge stecken: Länge und Radius in mm */
+export const DRILL_HOLDER = { length: 40, radius: 16 } as const;
+
+/** Höhe der Kegelspitze eines Bohrwerkzeugs: Spitze bis voller Ø (mm) */
+export function drillTipLength(diameter: number, pointAngle: number): number {
+  return diameter / 2 / Math.tan(deg(pointAngle / 2));
+}
+
+/**
+ * Bohrwerkzeug in der Drehmitte, Spitze im Ursprung, Schaft nach rechts (+z). Die Kegelspitze hat
+ * den echten Spitzenwinkel; darum bleibt im Sackloch der Kegel stehen und ein Anbohrer macht eine Fase.
+ * Das Vieleck reicht über die Drehachse (−r), damit es auch außermittig richtig abträgt.
+ */
+function drillShape(kind: DrillKind, diameter: number, pointAngle: number, overhang: number): ToolShape {
+  const g = drillGeometry(kind, diameter);
+  const R = diameter / 2;
+  const h = drillTipLength(diameter, pointAngle);
+  const flute = Math.max(h, g.flute);
+  const shank = Math.min(R, g.shank / 2) * 0.98;
+  const end = Math.max(flute + 1, overhang);
+  const cutting: Pt[] = flute - h > 1e-9
+    ? [{ z: 0, r: 0 }, { z: h, r: R }, { z: flute, r: R }, { z: flute, r: -R }, { z: h, r: -R }]
+    : [{ z: 0, r: 0 }, { z: h, r: R }, { z: h, r: -R }];
+  return {
+    noseRadius: 0,
+    cutting,
+    body: [
+      { z: flute, r: -shank },
+      { z: end, r: -shank },
+      { z: end, r: shank },
+      { z: flute, r: shank },
+    ],
+    block: [
+      { z: end, r: -DRILL_HOLDER.radius },
+      { z: end + DRILL_HOLDER.length, r: -DRILL_HOLDER.radius },
+      { z: end + DRILL_HOLDER.length, r: DRILL_HOLDER.radius },
+      { z: end, r: DRILL_HOLDER.radius },
+    ],
+    insert: cutting,
+    cuttingEdgeLength: flute,
+  };
+}
+
 export function buildToolShape(tool: ToolData & { overhang?: number }): ToolShape {
   const overhang = tool.overhang ?? defaultOverhang(tool);
+  if (isDrillKind(tool.kind)) {
+    const d = tool.diameter ?? 8;
+    return drillShape(tool.kind, d, tool.insertAngle ?? drillGeometry(tool.kind, d).pointAngle, overhang);
+  }
   if (tool.kind === 'abstecher') {
     const halfWidth = tool.cuttingWidth / 2;
     const width = Math.max(0, halfWidth - 0.1);

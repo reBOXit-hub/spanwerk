@@ -1,8 +1,17 @@
 /**
- * Werkzeuge (Konzept Abschnitt 8). M2 ergänzt einen einfachen Abstecher.
+ * Werkzeuge (Konzept Abschnitt 8). M2 ergänzt einen einfachen Abstecher, M7 die Bohrwerkzeuge.
  * Grenzwerte (Schnitttiefe, Vorschub) sind Spielwerte.
  */
-export type ToolKind = 'drehen-aussen' | 'abstecher' | 'bohrer';
+/** bohrer = Spiralbohrer, anbohrer = NC-Anbohrer, senker = Kegelsenker */
+export type ToolKind = 'drehen-aussen' | 'abstecher' | 'bohrer' | 'anbohrer' | 'senker';
+export type DrillKind = 'bohrer' | 'anbohrer' | 'senker';
+
+export const DRILL_KINDS: readonly DrillKind[] = ['anbohrer', 'bohrer', 'senker'];
+
+/** Bohrwerkzeug in der Drehmitte: Spiralbohrer, Anbohrer oder Senker */
+export function isDrillKind(kind: ToolKind): kind is DrillKind {
+  return kind === 'bohrer' || kind === 'anbohrer' || kind === 'senker';
+}
 export type CuttingMaterial = 'HM' | 'HSS';
 
 export interface ToolData {
@@ -12,7 +21,7 @@ export interface ToolData {
   label: string;
   kind: ToolKind;
   cuttingMaterial: CuttingMaterial;
-  /** Plattenwinkel in Grad (nur Drehmeißel) */
+  /** Plattenwinkel (Drehmeißel) bzw. Spitzenwinkel (Bohrwerkzeuge) in Grad */
   insertAngle: number | null;
   /** Eckenradius rε in mm (bei Bohrern 0) */
   noseRadius: number;
@@ -20,17 +29,83 @@ export interface ToolData {
   cuttingWidth: number;
   /** Schneidenlage (3 = Außendrehmeißel, Schneide zeigt nach links unten) */
   cuttingEdgePosition: number;
-  /** Bohrerdurchmesser in mm (nur Bohrer) */
+  /** Durchmesser in mm (nur Bohrwerkzeuge) */
   diameter: number | null;
-  /** größte sinnvolle Schnitttiefe ap in mm (darüber: Warnung) */
+  /** größte sinnvolle Schnitttiefe ap in mm (darüber: Warnung); Bohrer: Bohrtiefe ohne Entspänen */
   maxDepth: number;
   /**
    * nutzbare Schneidenlänge in mm (Spielwert). Schneidet das Werkzeug tiefer,
-   * fahren Plattenrest und Halter ins Material: Crash.
+   * fahren Plattenrest und Halter ins Material: Crash. Bohrer: Länge der Spannuten,
+   * Anbohrer und Senker: Länge der Kegelspitze.
    */
   cuttingEdgeLength: number;
   /** sinnvoller Vorschubbereich in mm/U */
   feedRange: readonly [number, number];
+}
+
+/**
+ * Feste Maße der Bohrwerkzeuge (Vollhartmetall bzw. HSS, keine Platte). Spiralbohrer kurz nach
+ * DIN 338 mit 118° Spitze, NC-Anbohrer und Kegelsenker mit 90°. Ausspannung = was aus der
+ * Spannzange schaut; sie liegt fest, weil man Bohrer nicht verstellt.
+ */
+export interface DrillGeometry {
+  /** Spitzenwinkel in Grad */
+  pointAngle: number;
+  /** Länge der Spannuten bzw. der Kegelspitze in mm */
+  flute: number;
+  /** Ausspannung aus der Spannzange in mm */
+  overhang: number;
+  /** Schaft-Ø in mm */
+  shank: number;
+}
+
+/** Spannutenlänge kurzer Spiralbohrer nach DIN 338 (Ø in mm → Länge in mm) */
+const DIN338_FLUTE: readonly (readonly [number, number])[] = [[3, 33], [4, 43], [5, 52], [6, 57], [8, 75], [10, 87], [12, 101], [14, 108], [16, 120], [20, 140], [32, 185]];
+
+function din338Flute(d: number): number {
+  const i = DIN338_FLUTE.findIndex(([max]) => d <= max);
+  if (i <= 0) return i === 0 ? DIN338_FLUTE[0]![1] : DIN338_FLUTE.at(-1)![1];
+  const [d0, l0] = DIN338_FLUTE[i - 1]!;
+  const [d1, l1] = DIN338_FLUTE[i]!;
+  return Math.round(l0 + ((l1 - l0) * (d - d0)) / (d1 - d0));
+}
+
+export function drillGeometry(kind: DrillKind, d: number): DrillGeometry {
+  if (kind === 'anbohrer') return { pointAngle: 90, flute: Math.round(d * 1.2), overhang: Math.round(d * 2 + 20), shank: d };
+  if (kind === 'senker') {
+    const shank = d >= 16 ? 10 : 8;
+    return { pointAngle: 90, flute: Math.round((d / 2 / Math.tan(Math.PI / 4)) * 100) / 100, overhang: Math.round(d + 25), shank };
+  }
+  const flute = din338Flute(d);
+  return { pointAngle: 118, flute, overhang: flute + 8, shank: d };
+}
+
+/** Name eines Bohrwerkzeugs für Listen */
+export function drillLabel(kind: DrillKind, d: number): string {
+  const ds = String(d).replace('.', ',');
+  if (kind === 'anbohrer') return `NC-Anbohrer Ø ${ds}, 90°`;
+  if (kind === 'senker') return `Kegelsenker Ø ${ds}, 90°`;
+  return `HSS-Spiralbohrer Ø ${ds}, 118°`;
+}
+
+/** Vollständiges Bohrwerkzeug: Anbohrer und Senker aus Hartmetall, Spiralbohrer aus HSS ohne Innenkühlung */
+export function drillTool(kind: DrillKind, d: number, id: string): ToolData {
+  const g = drillGeometry(kind, d);
+  return {
+    id,
+    label: drillLabel(kind, d),
+    kind,
+    cuttingMaterial: kind === 'bohrer' ? 'HSS' : 'HM',
+    insertAngle: g.pointAngle,
+    noseRadius: 0,
+    cuttingWidth: 0,
+    cuttingEdgePosition: 0,
+    diameter: d,
+    // ohne Innenkühlung kommen die Späne nur bis etwa 3 × Ø von allein heraus
+    maxDepth: kind === 'bohrer' ? 3 * d : g.flute,
+    cuttingEdgeLength: g.flute,
+    feedRange: kind === 'bohrer' ? [Math.round(d * 0.01 * 100) / 100, Math.round((0.05 + d * 0.015) * 100) / 100] : [0.03, 0.15],
+  };
 }
 
 export const TOOLS: readonly ToolData[] = [
@@ -76,22 +151,7 @@ export const TOOLS: readonly ToolData[] = [
     cuttingEdgeLength: 3,
     feedRange: [0.05, 0.15],
   },
-  ...[6, 8, 10].map(
-    (d): ToolData => ({
-      id: `BOHRER_${d}`,
-      label: `HSS-Spiralbohrer Ø ${d}`,
-      kind: 'bohrer',
-      cuttingMaterial: 'HSS',
-      insertAngle: null,
-      noseRadius: 0,
-      cuttingWidth: 0,
-      cuttingEdgePosition: 0,
-      diameter: d,
-      maxDepth: d / 2,
-      cuttingEdgeLength: d / 2,
-      feedRange: [0.05, 0.25],
-    }),
-  ),
+  ...[6, 8, 10].map((d) => drillTool('bohrer', d, `BOHRER_${d}`)),
 ];
 
 /** Werkzeuge nach Name, für schnelles Nachschlagen. */

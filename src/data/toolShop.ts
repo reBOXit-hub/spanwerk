@@ -1,4 +1,4 @@
-import type { ToolKind } from './tools';
+import { drillLabel, type DrillKind, type ToolKind } from './tools';
 
 /** Sortiment des Werkzeughändlers (Konzept Abschnitt 8). Preise sind Startwerte fürs Balancing. */
 export type ToolCategory = 'Drehen außen' | 'Stechen' | 'Bohren' | 'Drehen innen' | 'Gewinde' | 'Fräsen' | 'Messmittel' | 'Spannmittel';
@@ -36,6 +36,15 @@ const grooving = (id: string, width: number, price: number, use: string): ToolPr
   spec: { kind: 'abstecher', cuttingWidth: width },
 });
 
+const drill = (kind: DrillKind, d: number, id: string, price: number, use: string): ToolProduct => ({
+  id,
+  label: drillLabel(kind, d),
+  category: 'Bohren',
+  price,
+  use,
+  spec: { kind, diameter: d },
+});
+
 const locked = (id: string, label: string, category: ToolCategory, price: number, why: string): ToolProduct => ({ id, label, category, price, use: '', locked: why });
 
 const CYCLE = 'Lieferbar, sobald die Steuerung den Zyklus dafür hat.';
@@ -54,8 +63,10 @@ export const TOOL_PRODUCTS: readonly ToolProduct[] = [
   grooving('ABSTECHER_3', 3, 120, 'abstechen und Einstiche ab 3 mm'),
   grooving('STECHER_4', 4, 130, 'breite Einstiche, große Durchmesser'),
   locked('RUND_12', 'Drehmeißel mit Rundplatte Ø 12', 'Drehen außen', 120, 'Lieferbar mit dem Konturdrehen.'),
-  ...[6, 8, 10, 12].map((d) => locked(`BOHRER_${d}`, `HSS-Spiralbohrer Ø ${d}`, 'Bohren', 6 + d, CYCLE)),
-  locked('ZENTRIERBOHRER', 'Zentrierbohrer A2,5', 'Bohren', 12, CYCLE),
+  drill('anbohrer', 10, 'ANBOHRER_10', 38, 'anbohren, damit der Bohrer mittig läuft; kleine Fasen'),
+  ...[5, 6, 8, 10, 12].map((d) => drill('bohrer', d, `BOHRER_${d}`, 6 + d, d <= 6 ? 'kleine Bohrungen, vorbohren' : 'Bohrungen in der Drehmitte')),
+  drill('senker', 16, 'SENKER_16', 32, 'Fasen 90° an Bohrungen bis Ø 16, entgraten'),
+  drill('senker', 20, 'SENKER_20', 38, 'Fasen 90° an Bohrungen bis Ø 20, entgraten'),
   locked('REIBAHLE_10', 'Reibahle Ø 10 H7', 'Bohren', 45, CYCLE),
   locked('BOHRSTANGE_12', 'Bohrstange Ø 12, WSP 55°', 'Drehen innen', 140, CYCLE),
   locked('GEWINDE_A60', 'Gewindedrehmeißel außen 60°', 'Gewinde', 150, CYCLE),

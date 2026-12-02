@@ -1890,7 +1890,8 @@ export class TestbenchUI {
       return;
     }
     const target = this.maskTarget();
-    const errors = validateProgram(program).filter((i) => i.severity === 'fehler' && issueMatches(i, target));
+    // gegen die Werkzeuge dieser Maschine prüfen (auch gekaufte), wie die Vorschau
+    const errors = validateProgram(program, this.toolInfo().tools, this.session.machine).filter((i) => i.severity === 'fehler' && issueMatches(i, target));
     if (errors.length > 0) {
       this.updatePreview();
       const field = errors[0]?.field;

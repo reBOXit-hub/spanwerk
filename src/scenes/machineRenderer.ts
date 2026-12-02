@@ -3,7 +3,7 @@ import { settings } from '../ui/settingsStore';
 import * as Phaser from 'phaser';
 import { PALETTE, toColorNumber } from '../art/palette';
 import { BAR_REST, type MachineSession } from '../cnc/machineSession';
-import { BUTTON, buttonFace, PROBE, PROBE_MID, type ProbeButton } from '../cnc/probe';
+import { BUTTON, buttonFace, buttonFor, PROBE, PROBE_MID, type ProbeButton } from '../cnc/probe';
 import { SPARK_LOAD } from '../cnc/programRun';
 import type { StockProfile } from '../cnc/stock';
 import { buildToolShape, drillTipLength, type Pt, type ToolShape } from '../cnc/toolShape';
@@ -167,7 +167,7 @@ export class MachineRenderer {
     this.drawFallen(session, dt);
     this.drawChips(session, true);
     if (this.probeSlide > 0.01) this.drawProbe(session);
-    if (this.probeSlide > 0.95) this.drawProbeArrow(session);
+    if (this.probeSlide > 0.95) this.drawProbeArrow(session, labels);
     this.drawTurret(session, dt);
     this.drawParticles(session, dt);
     this.drawGuide(session, labels);
@@ -415,7 +415,7 @@ export class MachineRenderer {
     for (const z of [zMin + 2.6, zMax - 3.6]) for (const r of [rMin + 2.6, rMax - 3.6]) at(z, z + 1, r, r + 1, COLOR.night);
     const busy = session.probeRun !== null;
     at(PROBE_MID.z - 1.1, PROBE_MID.z + 1.1, mid - 1.1, mid + 1.1, COLOR.night);
-    at(PROBE_MID.z - 0.7, PROBE_MID.z + 0.7, mid - 0.7, mid + 0.7, session.probeTouched.X && session.probeTouched.Z ? COLOR.ok : busy ? COLOR.warn : COLOR.alarm);
+    at(PROBE_MID.z - 0.7, PROBE_MID.z + 0.7, mid - 0.7, mid + 0.7, session.probeDone ? COLOR.ok : busy ? COLOR.warn : COLOR.alarm);
     // drei Tastknöpfe: oben (X außen), rechts (Z), unten (X innen)
     const { half, height } = BUTTON;
     const state = (done: boolean) => (done ? COLOR.ok : COLOR.alarm);
@@ -433,35 +433,56 @@ export class MachineRenderer {
       at(PROBE_MID.z - half + 0.5, PROBE_MID.z + half - 0.5, base, end, COLOR.steel);
       at(PROBE_MID.z - half, PROBE_MID.z + half, up ? end - 0.6 : end, up ? end : end + 0.6, color);
     };
-    knob('oben', state(session.probeTouched.X));
+    // der X-Knopf, den das Werkzeug braucht, zeigt den Stand; der andere bleibt grau
+    const xButton = session.tool && session.probeAxesFor(session.tool).includes('X') ? buttonFor(session.tool, 'X') : null;
+    knob('oben', xButton === 'oben' ? state(session.probeTouched.X) : COLOR.grey);
     knob('seite', state(session.probeTouched.Z));
-    knob('unten', COLOR.grey);
+    knob('unten', xButton === 'unten' ? state(session.probeTouched.X) : COLOR.grey);
   }
 
-  /** Kleiner Pfeil auf den Knopf, der als Nächstes berührt werden muss */
-  private drawProbeArrow(session: MachineSession): void {
-    const button = session.probeButton;
-    if (!button || session.probeRun) return;
+  /**
+   * Pfeile auf die Knöpfe. Ist eine Achse gewählt, zeigt ein kräftiger Pfeil mit Hilfslinie auf ihren Knopf.
+   * Ohne Wahl sind alle noch fehlenden Achsen nur leicht markiert und mit X bzw. Z beschriftet.
+   */
+  private drawProbeArrow(session: MachineSession, labels: ViewLabel[]): void {
+    const tool = session.tool;
+    if (!tool || session.probeRun) return;
+    if (session.probeAxis) {
+      const ready = session.probeCheck()?.ready ?? false;
+      this.drawButtonArrow(buttonFor(tool, session.probeAxis), ready ? COLOR.ok : COLOR.warn, 1);
+      return;
+    }
+    for (const axis of session.probeAxesFor(tool)) {
+      if (session.probeTouched[axis]) continue;
+      const button = buttonFor(tool, axis);
+      const tip = this.drawButtonArrow(button, COLOR.white, 0.45);
+      if (tip) labels.push({ x: tip.x + (button === 'seite' ? -2 : 7), y: tip.y + (button === 'seite' ? -12 : -4), text: axis, color: PALETTE.white, align: 'center' });
+    }
+  }
+
+  /** Hilfslinie und Pfeil auf einen Knopf; gibt die Lage des Pfeils zurück */
+  private drawButtonArrow(button: ProbeButton, color: number, alpha: number): { x: number; y: number } | null {
     const { face, middle } = buttonFace(button);
     const near = Math.round(Math.sin(performance.now() / 420) * 1.5);
-    const chosen = session.probeAxis !== null;
-    const ready = session.probeCheck()?.ready ?? false;
-    const color = ready ? COLOR.ok : chosen ? COLOR.warn : COLOR.white;
     const g = this.g;
     // die Knopfmitte als gestrichelte Linie, daran richtet man die Schneide aus
     const reach = 15;
     for (let d = 1; d < reach; d += 2.4) {
-      if (button === 'seite') this.box(face + d, face + d + 1.2, middle - 0.12, middle + 0.12, color, 0.7);
-      else this.box(middle - 0.12, middle + 0.12, face + (button === 'oben' ? d : -d), face + (button === 'oben' ? d + 1.2 : -d - 1.2), color, 0.7);
+      if (button === 'seite') this.box(face + d, face + d + 1.2, middle - 0.12, middle + 0.12, color, 0.7 * alpha);
+      else this.box(middle - 0.12, middle + 0.12, face + (button === 'oben' ? d : -d), face + (button === 'oben' ? d + 1.2 : -d - 1.2), color, 0.7 * alpha);
     }
     // der Pfeil sitzt im Würfel und zeigt nach außen auf den Knopf, dort verdeckt ihn kein Werkzeug
     const [dx, dy] = button === 'seite' ? [1, 0] : [0, button === 'oben' ? -1 : 1];
+    const size = alpha < 1 ? 0.7 : 1;
     const x = (button === 'seite' ? this.x(PROBE.zMax) : this.x(middle)) - dx * (7 + near);
     const y = (button === 'seite' ? this.y(middle) : this.y(button === 'oben' ? PROBE.rMax : PROBE.rMin)) - dy * (7 + near);
-    if (!this.insideWindow(x, y)) return;
+    if (!this.insideWindow(x, y)) return null;
     for (const [c2, grow] of [[COLOR.night, 1.5], [color, 0]] as const) {
-      g.fillStyle(c2, 1).fillTriangle(x + dx * (6 + grow), y + dy * (6 + grow), x - dy * (5 + grow) - dx * grow, y - dx * (5 + grow) - dy * grow, x + dy * (5 + grow) - dx * grow, y + dx * (5 + grow) - dy * grow);
+      const a = (6 + grow) * size;
+      const w = (5 + grow) * size;
+      g.fillStyle(c2, alpha).fillTriangle(x + dx * a, y + dy * a, x - dy * w - dx * grow, y - dx * w - dy * grow, x + dy * w - dx * grow, y + dx * w - dy * grow);
     }
+    return { x, y };
   }
 
   /**
@@ -491,11 +512,14 @@ export class MachineRenderer {
     this.box(back - 4, back + 2, rc - 18, rc + 18, COLOR.grey);
 
     const stations = slots.map((id, index) => ({ id, index, theta: angle(index), depth: Math.sin(angle(index)) }));
+    const onlyActive = session.probeOut && this.near;
     const station = (st: { id: string | null; theta: number; depth: number }) => {
       const { theta } = st;
       const behind = st.depth < -0.05;
       const quad = (z0: number, z1: number, rho0: number, rho1: number, color: number) =>
         this.poly([at(z0, rho0, theta), at(z1, rho0, theta), at(z1, rho1, theta), at(z0, rho1, theta)], color, 1, COLOR.night);
+      // Beim Vermessen in der Nahansicht zählt nur das Werkzeug am Taster, die anderen verdecken die Sicht
+      if (onlyActive && st.id !== session.toolId) return;
       const tool = st.id ? findTool(session.toolTable, st.id) : undefined;
       // Aufnahme auf der Trommelfläche, sichtbar, wenn die Fläche nach vorne zeigt
       const mount = (z0: number, z1: number, half: number, color: number) =>

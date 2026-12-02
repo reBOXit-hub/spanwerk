@@ -263,6 +263,8 @@ export class OffsetWindow {
   private note = '';
   private setup: MachineSetup;
   private inputs = new Map<string, HTMLInputElement | HTMLButtonElement>();
+  /** Werkzeug, das gerade einen Revolverplatz sucht („Laden“ gedrückt) */
+  private placing: string | null = null;
 
   constructor(
     private readonly host: WindowHost,
@@ -316,6 +318,7 @@ export class OffsetWindow {
   // -------------------------------------------------- Aktionen
 
   private setTab(tab: OffsetTab): void {
+    this.placing = null;
     this.tab = tab;
     this.form = null;
     this.note = '';
@@ -325,14 +328,39 @@ export class OffsetWindow {
     this.render();
   }
 
+  /** Laden: erst den Platz wählen. Lange Werkzeuge gehören gegenüber den kurzen, dann stoßen sie nicht ans Futter. */
   private loadSelected(): void {
     const tool = this.currentRow()?.tool;
     if (!tool) return;
-    if (this.apply(loadTool(this.setup.toolTable, tool.id), '')) {
-      const slot = slotOf(this.setup.toolTable, tool.id);
-      this.note = `${tool.id} ist auf Platz ${slot} eingebaut. Vermiss es vor dem ersten Einsatz in JOG mit dem Messtaster.`;
-      this.rowKey = `P${slot}`;
+    const free = this.setup.toolTable.slots.indexOf(null);
+    if (free < 0) {
+      this.note = '✖ Der Revolver ist voll. Entlade zuerst ein Werkzeug.';
+      this.render();
+      return;
     }
+    this.placing = tool.id;
+    this.rowKey = `P${free + 1}`;
+    this.note = `Wähl mit ↑/↓ oder Klick einen freien Platz für ${tool.id} und drück „Hier laden“ (Enter). Lange Werkzeuge am besten gegenüber den kurzen.`;
+    this.render();
+  }
+
+  /** Ausgewähltes Werkzeug auf den markierten freien Platz setzen */
+  private placeHere(): void {
+    const id = this.placing;
+    const row = this.currentRow();
+    if (!id || !row || row.slot === null || row.tool) return;
+    this.placing = null;
+    if (this.apply(loadTool(this.setup.toolTable, id, row.slot), '')) {
+      this.note = `${id} ist auf Platz ${row.slot} eingebaut. Vermiss es vor dem ersten Einsatz in JOG mit dem Messtaster.`;
+      this.rowKey = `P${row.slot}`;
+    }
+    this.render();
+  }
+
+  private cancelPlacing(): void {
+    if (this.placing) this.rowKey = `M:${this.placing}`;
+    this.placing = null;
+    this.note = '';
     this.render();
   }
 
@@ -527,6 +555,7 @@ export class OffsetWindow {
     const tr = el('tr');
     if (row.key === this.rowKey) tr.classList.add('dt-selected');
     if (!row.tool) tr.classList.add('dt-tool-empty');
+    if (this.placing && row.slot !== null && !row.tool) tr.classList.add('dt-tool-target');
     for (const cell of cells) {
       const td = el('td');
       td.append(cell);
@@ -683,7 +712,19 @@ export class OffsetWindow {
     const row = this.currentRow();
     const tool = row?.tool ?? null;
     let vertical: Softkey[];
-    if (this.tab === 'liste') {
+    if (this.tab === 'liste' && this.placing) {
+      const target = row && row.slot !== null && !row.tool;
+      vertical = [
+        { label: 'Hier\nladen\n(Enter)', action: () => this.placeHere(), disabled: !target },
+        EMPTY,
+        EMPTY,
+        EMPTY,
+        EMPTY,
+        EMPTY,
+        { label: 'Ab-\nbrechen\n(Esc)', action: () => this.cancelPlacing() },
+        EMPTY,
+      ];
+    } else if (this.tab === 'liste') {
       vertical = [
         { label: 'Aus-\nspannung\nLängen', action: () => this.openForm('aendern'), disabled: !tool },
         { label: 'Laden', action: () => this.loadSelected(), disabled: !tool || row?.slot !== null },
@@ -725,6 +766,12 @@ export class OffsetWindow {
         return true;
       }
       return false;
+    }
+    if (this.placing && (event.key === 'Enter' || event.key === 'Escape')) {
+      event.preventDefault();
+      if (event.key === 'Enter') this.placeHere();
+      else this.cancelPlacing();
+      return true;
     }
     if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
       event.preventDefault();

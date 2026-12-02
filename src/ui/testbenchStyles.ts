@@ -250,6 +250,8 @@ select.dt-input { padding:0; height:11px; }
 .dt-offset-table tr { cursor:pointer; }
 .dt-offset-table tr.dt-selected td { background:${P.coolant}; color:${P.night}; }
 .dt-offset-table tr.dt-tool-empty td { color:${P.screenDim}; }
+.dt-offset-table tr.dt-tool-target td { color:${P.warnYellow}; }
+.dt-offset-table tr.dt-tool-target.dt-selected td { color:${P.night}; }
 .dt-offset-table td:nth-child(2) { width:16px; }
 .dt-tool-list td:nth-child(2), .dt-tool-list th:nth-child(2), .dt-tool-list td:nth-child(3), .dt-tool-list th:nth-child(3),
 .dt-wear-list td:nth-child(2), .dt-wear-list th:nth-child(2), .dt-wear-list td:nth-child(3), .dt-wear-list th:nth-child(3) { text-align:left; }

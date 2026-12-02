@@ -8,7 +8,7 @@ import { SPARK_LOAD } from '../cnc/programRun';
 import type { StockProfile } from '../cnc/stock';
 import { buildToolShape, drillTipLength, type Pt, type ToolShape } from '../cnc/toolShape';
 import { isDrillKind } from '../data/tools';
-import { findTool, type ToolEntry } from '../cnc/toolTable';
+import { findTool, isAxialTool, type ToolEntry } from '../cnc/toolTable';
 import type { PathPoint } from '../cnc/toolpath';
 import { CHIP_COLORS } from '../data/materials';
 import { JAWS } from '../data/machines';
@@ -17,6 +17,7 @@ import { machineStatus } from '../core/machineStatus';
 import { MACHINE_LAYOUT } from '../ui/machineStyles';
 import type { ViewLabel } from '../ui/TestbenchUI';
 import { clipLine, clipPolygon, type Rect, type XY } from '../ui/viewTransform';
+import { boreCamera, drawBoreView } from './boreView';
 
 /**
  * Blick durch das Fenster in den Arbeitsraum: Futter, Werkstück, Revolver, Messtaster,
@@ -62,7 +63,7 @@ const FAR_CENTER = { z: 92, r: 38 };
  * Revolvertrommel (mm): Radius, Breite, Lage der linken Stirnseite vor dem Bezugspunkt, Abstand der
  * unteren Kante unter dem Bezugspunkt, Schrägansicht (Versatz in z je mm Tiefe)
  */
-const DRUM = { radius: 36, width: 46, left: 24, drop: 0, oblique: 0.5 } as const;
+const DRUM = { radius: 90, width: 46, left: 24, drop: 0, oblique: 0.5 } as const;
 /** Boden der Spänewanne (r in mm) und Fallbeschleunigung des Teils in mm/s² */
 const TRAY_FLOOR = -36;
 const FALL_G = 700;
@@ -122,6 +123,8 @@ export class MachineRenderer {
   private near = false;
   private phase = 0;
   private probeSlide = 0;
+  /** Schwenk vor die Stirnseite: 0 = Seitenansicht, 1 = 45° */
+  private tilt = 0;
   private particles: Particle[] = [];
   private spawn = 0;
   private crashSeen: object | null = null;
@@ -159,16 +162,28 @@ export class MachineRenderer {
     this.probeSlide += Math.sign(slide - this.probeSlide) * Math.min(Math.abs(slide - this.probeSlide), dt * 2.5);
 
     g.fillStyle(COLOR.inside, 1).fillRect(INNER.x, INNER.y, INNER.width, INNER.height);
+    // Bohrer oder Bohrstange in der Bohrung: Die Kamera schwenkt vor die Stirnseite
+    const tiltTarget = this.wantsBoreView(session) ? 1 : 0;
+    this.tilt += Math.sign(tiltTarget - this.tilt) * Math.min(Math.abs(tiltTarget - this.tilt), dt * 1.6);
+    if (this.tilt > 0.02 && session.clamp) {
+      this.drawBoreView(session, labels);
+      this.drawFrame(session);
+      return labels;
+    }
     this.drawBack();
+    // Revolverplätze hinter der Spindelebene verschwinden hinter Futter und Werkstück
+    this.drawTurret(session, dt, 'hinten');
     this.drawChuck();
     this.drawChips(session, false);
+    // Bohrer und Bohrstange am aktiven Platz: Was in der Bohrung steckt, verdeckt das Werkstück
+    this.drawTurret(session, dt, 'achse');
     this.drawChuckInside(session, labels);
     this.drawJaws(session);
     this.drawFallen(session, dt);
     this.drawChips(session, true);
     if (this.probeSlide > 0.01) this.drawProbe(session);
     if (this.probeSlide > 0.95) this.drawProbeArrow(session, labels);
-    this.drawTurret(session, dt);
+    this.drawTurret(session, dt, 'vorne');
     this.drawParticles(session, dt);
     this.drawGuide(session, labels);
     this.drawSpin(session, labels);
@@ -183,6 +198,43 @@ export class MachineRenderer {
       if (settings.shake) this.scene.cameras.main.shake(350, 0.008);
     }
     return labels;
+  }
+
+  /**
+   * Blick in die Bohrung: in der Nahansicht, wenn Bohrer oder Bohrstange an oder in der Bohrung stehen.
+   * Nicht mit offener Tür, am Messtaster oder mit dem Lineal.
+   */
+  private wantsBoreView(session: MachineSession): boolean {
+    const tool = session.tool;
+    const tip = session.noseCenter();
+    const front = session.clamp?.stock.materialFront();
+    if (!tool || !tip || front === null || front === undefined || !isAxialTool(tool.kind)) return false;
+    if (!this.near || session.probeOut || session.door === 'offen' || this.rulerActive || session.crash) return false;
+    return tip.z < front + 4 && Math.abs(tip.r) < (session.clamp?.stock.maxRadius() ?? 0);
+  }
+
+  private drawBoreView(session: MachineSession, labels: ViewLabel[]): void {
+    const clamp = session.clamp!;
+    const angle = (Math.PI / 4) * (this.tilt * this.tilt * (3 - 2 * this.tilt));
+    const tool = session.tool;
+    const center = session.noseCenter();
+    const camera = boreCamera(clamp.stock, angle, INNER, SCALE_NEAR);
+    const painter = {
+      fill: (points: readonly { x: number; y: number }[], color: number, alpha = 1) => {
+        const clipped = clipPolygon(points, INNER);
+        if (clipped.length >= 3) this.g.fillStyle(color, alpha).fillPoints(clipped.map((q) => new Phaser.Math.Vector2(q.x, q.y)), true);
+      },
+    };
+    drawBoreView(painter, INNER, camera, {
+      stock: clamp.stock,
+      tool: tool && center ? { center, shape: this.toolShape(tool) } : null,
+      jaws: { grip: clamp.gripDiameter / 2, length: JAWS.length, height: JAWS.height },
+      angle,
+    }, {
+      body: COLOR.steelMid, bodyLight: COLOR.steelLight, face: COLOR.steel, wall: COLOR.steelDeep, step: COLOR.steelDark, bottom: COLOR.night,
+      chuck: COLOR.grey, chuckFace: COLOR.greyLight, jaw: COLOR.brass, tool: COLOR.grey, toolDark: COLOR.greyDark, insert: tool?.kind === 'drehen-innen' ? COLOR.brass : COLOR.steelMid,
+    });
+    if (this.tilt > 0.9) labels.push({ x: INNER.x + 6, y: INNER.y + 8, text: 'Blick in die Bohrung (45°)', color: PALETTE.white, align: 'left' });
   }
 
   /** Übersicht oder Nahaufnahme, weich überblendet */
@@ -490,10 +542,10 @@ export class MachineRenderer {
    * Fläche der Trommel; beim Drehen wandern die Werkzeuge nach vorne oben bzw. hinten oben weg.
    * Leicht schräg gezeichnet, damit man die Nachbarplätze sieht.
    */
-  private drawTurret(session: MachineSession, dt: number): void {
+  private drawTurret(session: MachineSession, dt: number, pass: 'hinten' | 'achse' | 'vorne'): void {
     const slots = session.toolTable.slots;
     const n = slots.length;
-    this.turnTurret(session, dt);
+    if (pass === 'hinten') this.turnTurret(session, dt);
     const carriage = session.carriage();
     const rc = carriage.x / 2 - DRUM.drop + DRUM.radius;
     const face = carriage.z - DRUM.left;
@@ -508,8 +560,10 @@ export class MachineRenderer {
     };
 
     // Schlitten, an dem der Revolver sitzt
-    this.box(back - 4, back + 300, rc - 16, rc + 200, COLOR.greyDark);
-    this.box(back - 4, back + 2, rc - 18, rc + 18, COLOR.grey);
+    if (pass === 'hinten') {
+      this.box(back - 4, back + 300, rc - 16, rc + 200, COLOR.greyDark);
+      this.box(back - 4, back + 2, rc - 18, rc + 18, COLOR.grey);
+    }
 
     const stations = slots.map((id, index) => ({ id, index, theta: angle(index), depth: Math.sin(angle(index)) }));
     const onlyActive = session.probeOut && this.near;
@@ -594,7 +648,16 @@ export class MachineRenderer {
       if (shape.noseRadius > 0 && Math.abs(theta) < 0.02) this.disc(tip, shape.noseRadius, COLOR.brass);
     };
 
-    for (const st of stations.filter((x) => x.depth < -0.02).sort((x, y) => x.depth - y.depth)) station(st);
+    // aktiver Platz mit axialem Werkzeug (Bohrer, Bohrstange): eigener Durchgang vor dem Werkstück
+    const activeAxial = stations.find((x) => Math.abs(x.theta) < 0.3 && x.id !== null && isAxialTool(findTool(session.toolTable, x.id)?.kind ?? 'drehen-aussen'));
+    if (pass === 'achse') {
+      if (activeAxial) station(activeAxial);
+      return;
+    }
+    if (pass === 'hinten') {
+      for (const st of stations.filter((x) => x.depth < -0.02 && x !== activeAxial).sort((x, y) => x.depth - y.depth)) station(st);
+      return;
+    }
 
     // Trommel: hintere Stirnseite, sichtbare Mantelflächen, vordere Stirnseite
     const corner = (z: number, k: number) => at(z, DRUM.radius, angle(0) + ((k + 0.5) * 2 * Math.PI) / n);
@@ -607,10 +670,10 @@ export class MachineRenderer {
       this.poly([corner(face, k - 1), corner(back, k - 1), corner(back, k), corner(face, k)], shade, 1, COLOR.night);
     }
     this.poly(ring(face), COLOR.greyLight, 1, COLOR.night);
-    const hub = Array.from({ length: 10 }, (_, k) => at(face, 12, (k * Math.PI) / 5));
+    const hub = Array.from({ length: 10 }, (_, k) => at(face, DRUM.radius / 3, (k * Math.PI) / 5));
     this.poly(hub, COLOR.grey);
 
-    for (const st of stations.filter((x) => x.depth >= -0.02).sort((x, y) => Math.abs(y.theta) - Math.abs(x.theta))) station(st);
+    for (const st of stations.filter((x) => x.depth >= -0.02 && x !== activeAxial).sort((x, y) => Math.abs(y.theta) - Math.abs(x.theta))) station(st);
   }
 
   /** Revolverstellung: im Programm nach Wechselfortschritt, im JOG schwenkt er zügig nach */
@@ -659,17 +722,29 @@ export class MachineRenderer {
 
   /** Kühlmitteldüse am Klemmhalter: beim Abstecher neben der Klinge, sonst über der Platte */
   private nozzle(tool: ToolEntry, tip: PathPoint): PathPoint {
-    // Bohrwerkzeuge und Bohrstange: Düse an der Aufnahme, schräg von oben auf die Spitze
-    if (isDrillKind(tool.kind) || tool.kind === 'drehen-innen') return { z: tip.z + Math.min(40, this.toolShape(tool).cuttingEdgeLength + 10), r: tip.r + (tool.diameter ?? 8) / 2 + 14 };
+    // Bohrer und Bohrstange: Düse vorne an der Aufnahme, der Strahl läuft fast parallel zum Werkzeug
+    if (isAxialTool(tool.kind)) {
+      const shape = this.toolShape(tool);
+      const end = shape.body.reduce((m, p) => Math.max(m, p.z), 0);
+      const top = (shape.block ?? shape.body).reduce((m, p) => Math.max(m, p.r), 0);
+      return { z: tip.z + end + 2, r: tip.r + top - 3 };
+    }
     const block = this.toolShape(tool).block;
     const r = tip.r + (block?.[0]?.r ?? 25) - 4;
     return tool.kind === 'abstecher' ? { z: tip.z + tool.cuttingWidth / 2 + 3.4, r } : { z: tip.z + (block?.[0]?.z ?? 4) + 3, r };
   }
 
-  /** Strahl von der Düse zur Schneide; beim Abstecher läuft er an der Klinge entlang in die Nut */
-  private drawCoolant(tool: ToolEntry, tip: PathPoint): void {
+  /** Wo Kühlmittel und Späne an die Schneide kommen: Bei Bohrer und Bohrstange ist das die Bohrungsöffnung */
+  private cutMouth(tool: ToolEntry, tip: PathPoint, front: number | null): PathPoint {
+    if (!isAxialTool(tool.kind)) return { z: tip.z + (tool.kind === 'abstecher' ? tool.cuttingWidth / 2 - 0.3 : 0.4), r: tip.r + 0.4 };
+    const edge = tool.kind === 'drehen-innen' ? tip.r + tool.noseRadius : tip.r + (tool.diameter ?? 8) / 2;
+    return { z: Math.max(tip.z, front ?? tip.z) + 0.3, r: edge };
+  }
+
+  /** Strahl von der Düse zur Schneide; beim Abstecher läuft er an der Klinge entlang in die Nut, beim Bohren in die Öffnung */
+  private drawCoolant(tool: ToolEntry, tip: PathPoint, front: number | null): void {
     const from = this.nozzle(tool, tip);
-    const to = { z: tip.z + (tool.kind === 'abstecher' ? tool.cuttingWidth / 2 - 0.3 : 0.4), r: tip.r + 0.4 };
+    const to = this.cutMouth(tool, tip, front);
     const g = this.g;
     for (let i = 0; i < 3; i++) {
       const wobble = (Math.random() - 0.5) * 0.9;
@@ -687,9 +762,12 @@ export class MachineRenderer {
     if (cut) {
       const tool = session.tool;
       const rho = tool?.noseRadius ?? 0;
-      if (running && tool) this.drawCoolant(tool, cut.point);
-      const x = this.x(cut.point.z - rho * 0.7);
-      const y = this.y(cut.point.r - rho);
+      const front = session.clamp?.stock.materialFront() ?? null;
+      if (running && tool) this.drawCoolant(tool, cut.point, front);
+      // Späne kommen bei Bohrer und Bohrstange aus der Bohrungsöffnung
+      const mouth = tool && isAxialTool(tool.kind) ? this.cutMouth(tool, cut.point, front) : null;
+      const x = mouth ? this.x(mouth.z) : this.x(cut.point.z - rho * 0.7);
+      const y = mouth ? this.y(mouth.r) : this.y(cut.point.r - rho);
       const chip = this.chipColor(session);
       const overload = cut.load > SPARK_LOAD;
       const sparkShare = overload ? Math.min(1, 0.55 + (cut.load - 1) * 3) : 0;

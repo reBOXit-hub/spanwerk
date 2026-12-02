@@ -25,7 +25,7 @@ import { collides, StockProfile } from './stock';
 import { giveBack, longestPiece, bestPiece, MIN_GRIP, MIN_PIECE, takeLongest, takePiece, type Bar, type MachineSupply, type SupplyPiece } from './supply';
 import { buildToolShape, type ToolShape } from './toolShape';
 import type { PathPoint } from './toolpath';
-import { findTool, loadedToolIds, removeTool, slotOf, toolCatalog, unloadTool, updateTool, type ToolEntry, type ToolTable, type WorkOffsetName, type WorkOffsets } from './toolTable';
+import { findTool, isAxialTool, loadedToolIds, removeTool, slotOf, toolCatalog, unloadTool, updateTool, type ToolEntry, type ToolTable, type WorkOffsetName, type WorkOffsets } from './toolTable';
 import { lengthError, trueToolLengths } from './toolTruth';
 import { diameterDrift } from './wear';
 import {
@@ -1830,6 +1830,9 @@ export class MachineSession {
       eilgang: 'revolver', futter: 'futter', halter: 'halter', tiefe: 'halter', bruch: 'platte', spindel: 'platte', stillstand: 'platte', drehrichtung: 'platte', vorschub: 'platte', spaene: 'platte',
     };
     let index = DAMAGE_ORDER.indexOf(base[kind]);
+    // Bohrer und Bohrstangen sind schlank: Im Eilgang bricht das Werkzeug, bevor der Revolver nachgibt
+    const crashTool = toolId ? findTool(this.toolTable, toolId) : undefined;
+    if (crashTool && isAxialTool(crashTool.kind)) index = Math.min(index, DAMAGE_ORDER.indexOf('halter'));
     if (force <= GENTLE_OVERRIDE) index = Math.max(0, index - 1);
     const level = DAMAGE_ORDER[index]!;
     const damage = DAMAGES[level];
@@ -1985,7 +1988,9 @@ export class MachineSession {
     this.book(`Crash: ${DAMAGES[crash.level].label}`, crash.minutes, crash.euros);
     this.onAction('reparatur');
     crashDamage(this.upkeep, crash.level);
-    const severe = DAMAGE_ORDER.indexOf(crash.level) >= DAMAGE_ORDER.indexOf('revolver');
+    // Nur wenn Futter und Revolver beschädigt sind, sitzen alle Werkzeuge anders. Sonst richtet die Reparatur
+    // den Revolver wieder aus, und nur das Werkzeug, das gecrasht ist, muss neu vermessen werden.
+    const severe = crash.level === 'futter';
     const broken = severe ? this.toolTable.slots.filter((id): id is string => id !== null) : crash.toolId ? [crash.toolId] : [];
     for (const id of broken) {
       const tool = findTool(this.toolTable, id);
@@ -2010,6 +2015,7 @@ export class MachineSession {
     this.lastFree = { ...this.pos };
     this.door = 'offen';
     const lost = crash.loss === 'werkzeug' ? `${crash.toolId} ist zerstört: Kauf am Büro-PC ein neues.` : crash.loss === 'platte' ? `Setz in ${crash.toolId} unter OFS eine neue Platte ein und vermiss es.` : '';
-    this.say(`${severe ? 'Repariert. Alle Werkzeuge müssen neu vermessen werden.' : 'Aufgeräumt, das Rohteil ist Ausschuss.'} ${lost}`, 'warnung');
+    const remeasure = !severe && crash.toolId && crash.loss !== 'werkzeug' ? ` Nur ${crash.toolId} muss neu vermessen werden.` : '';
+    this.say(`${severe ? 'Repariert. Alle Werkzeuge müssen neu vermessen werden.' : crash.level === 'revolver' ? 'Der Revolver ist repariert und wieder ausgerichtet, das Rohteil ist Ausschuss.' : 'Aufgeräumt, das Rohteil ist Ausschuss.'}${remeasure} ${lost}`, 'warnung');
   }
 }

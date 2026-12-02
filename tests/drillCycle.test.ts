@@ -139,6 +139,14 @@ describe('Bohren mittig: Simulation', () => {
     }
   });
 
+  it('warnt, wenn die Startebene nicht sicher vor dem ungeplanten Rohteil liegt', () => {
+    // Rohteil steht 1 mm vor (ZA = 1), Z0 = 0 und SC = 1: Der Bohrer taucht genau an der Stirn ein
+    const tight = simulate(program({ tool: 'BOHRER_10', Z1: -15, infeed: 0 }));
+    expect(tight.issues.some((i) => i.severity === 'warnung' && i.field === 'Z0' && i.step === 0)).toBe(true);
+    const roomy = simulate({ ...program({ tool: 'BOHRER_10', Z1: -15, infeed: 0 }), header: { ...createDefaultHeader(), SC: 2 } });
+    expect(roomy.issues.some((i) => i.field === 'Z0' && i.step === 0)).toBe(false);
+  });
+
   it('Anbohrer und Senker brauchen kein Entspänen', () => {
     const spot = simulate(program({ tool: 'ANBOHRER_10', depthMode: 'durchmesser', diameter: 8, infeed: 0, speed: 80, F: 0.08 }));
     expect(spot.crash).toBeNull();

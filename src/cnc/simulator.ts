@@ -170,6 +170,30 @@ function edgesInAir(program: Program, stepIndex: number, stock: StockProfile, to
   return issues;
 }
 
+/** So viel Luft soll vor der Startebene Z0 + SC bleiben: Von Hand gespannt steht das Rohteil ein paar Zehntel anders (mm). */
+export const START_CLEARANCE = 1;
+
+/**
+ * Bohren und Innendrehen tauchen im Eilgang bis Z0 + SC in Z ein. Steht dort noch ungeplantes Rohteil
+ * (Aufmaß ZA) oder nur knapp davor, reicht eine kleine Abweichung beim Spannen für einen Eilgang ins Material.
+ */
+function startPlaneClearance(program: Program, stepIndex: number, stock: StockProfile): Issue[] {
+  const step = program.steps[stepIndex];
+  if (!step || !(step.kind === 'bohren' || (step.kind === 'abspanen' && step.position === 'innen'))) return [];
+  const front = stock.materialFront();
+  if (front === null) return [];
+  const start = step.Z0 + program.header.SC;
+  const gap = start - front;
+  if (gap >= START_CLEARANCE - 1e-9) return [];
+  return [{
+    severity: 'warnung',
+    step: stepIndex,
+    field: 'Z0',
+    message: `Schritt ${stepIndex + 1}: Die Startebene Z0 + SC = ${fmt(start)} liegt ${gap > 0 ? `nur ${fmt(gap)} mm vor` : 'nicht vor'} dem Material (es steht bis Z ${fmt(front)} vor). ` +
+      'Gespannt steht das Rohteil oft ein paar Zehntel anders: Plan zuerst die Stirnseite, oder nimm SC bzw. Z0 größer.',
+  }];
+}
+
 const NO_TOOL = circleShape(0);
 
 export function simulateProgram(program: Program, options: SimulationOptions): SimulationResult {
@@ -257,6 +281,7 @@ export function simulateProgram(program: Program, options: SimulationOptions): S
     if (move.stepIndex >= 0 && move.stepIndex !== checkedStep) {
       checkedStep = move.stepIndex;
       issues.push(...edgesInAir(program, checkedStep, stock, tools));
+      issues.push(...startPlaneClearance(program, checkedStep, stock));
     }
     const shape = shapeFor(move.toolId);
     const where = move.stepIndex >= 0 ? `in Schritt ${move.stepIndex + 1}` : 'beim Rückweg zum Werkzeugwechselpunkt';

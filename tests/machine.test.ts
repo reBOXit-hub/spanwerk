@@ -405,6 +405,24 @@ describe('Programm einfahren', () => {
     expect(s.ledgerTotal.euros).toBeGreaterThan(100);
   }, 30000);
 
+  it('nach einem Revolver-Crash muss nur das gecrashte Werkzeug neu vermessen werden', () => {
+    const job = jobT2();
+    job.program.steps[1]!.Z0 = -4;
+    const s = session(job);
+    setUp(s);
+    ok(s.setMode('AUTO'));
+    s.single = 'aus';
+    s.ncStart();
+    ok(s.ncStart());
+    expect(runOn(s)).toBe('crash');
+    expect(s.crash?.level).toBe('revolver');
+    const crashed = s.crash!.toolId!;
+    s.repair();
+    // das gecrashte Werkzeug ist zerstört, die anderen bleiben vermessen
+    expect(findTool(s.toolTable, crashed)?.measured ?? false).toBe(false);
+    for (const id of TOOLS.filter((t) => t !== crashed)) expect(findTool(s.toolTable, id)!.measured, id).toBe(true);
+  }, 30000);
+
   it('crasht mit falscher Werkzeuglänge, der Prüfpunkt zeigt es vorher', () => {
     const s = session();
     for (const id of TOOLS) measure(s, id);

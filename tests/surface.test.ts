@@ -110,7 +110,7 @@ describe('Bauteile bauen', () => {
     expect(hasBackSteps(spec)).toBe(true);
     expect(hasBackSteps({ ...spec, sections: spec.sections.slice(0, 2) })).toBe(false);
     expect(part.dimensions.map((d) => d.id)).toEqual(['d1', 'd2', 'l1', 'groove-position', 'groove-width', 'groove-diameter', 'chamfer-front', 'd3', 'l3', 'chamfer-back', 'length']);
-    expect(part.setup1Dimensions!.find((d) => d.id === 'length')).toMatchObject({ nominal: 40.5, finishedNominal: 40 });
+    expect(part.setup1Dimensions!.find((d) => d.id === 'length')).toMatchObject({ nominal: 40.2, finishedNominal: 40 });
     expect(part.surfaces!.map((s) => s.id)).toEqual(['ra-front', 'ra1', 'ra2', 'ra3', 'ra-back']);
     expect(part.setup1Surfaces!.map((s) => s.id)).toEqual(['ra-front', 'ra1', 'ra2']);
     expect(fitTolerance('h9', 20)).toBe(0.052);
@@ -215,14 +215,14 @@ function program(part: PartDefinition, setup: 1 | 2): { program: Program; stock:
     steps.push(step({ ...fine, X0: XA, X1: c.d, Z1: reach(c.to), edges, Z0: c.chamfer ? 0 : 0.5 }));
   }
   if (groove && (setup === 1) === (groove.z! >= (collar < nominal.length - 1 ? endOfCollar() : -total))) {
-    steps.push({ kind: 'stechen', operation: 'einstechen', tool: groove.nominal >= 3 ? 'ABSTECHER_3' : 'STECHER_2', edge: 1, F: 0.06, speedMode: 'V', speed: vc * 0.7, X1: XA, X2: part.dimensions.find((d) => d.id === 'groove-diameter')!.nominal, Z0: setup === 1 ? groove.zFrom! : -total - groove.zTo!, B: groove.nominal, edges: noEdges(4) as StechenStep['edges'] });
+    steps.push({ kind: 'stechen', operation: 'einstechen', tool: groove.nominal >= 3 ? 'ABSTECHER_3' : 'STECHER_2', edge: 1, F: 0.06, speedMode: 'V', speed: vc * 0.7, X1: XA, X2: part.dimensions.find((d) => d.id === 'groove-diameter')!.nominal, Z0: setup === 1 ? groove.zFrom! : -total - groove.zTo!, B: groove.nominal, XR: 0, SR: 0, edges: noEdges(4) as StechenStep['edges'] });
   }
   function endOfCollar(): number {
     return lengths.get(`l${collar + 2}`)!.zFrom!;
   }
   if (setup === 1) {
     const edges = noEdges(4) as StechenStep['edges'];
-    steps.push({ kind: 'stechen', operation: 'abstechen', tool: 'ABSTECHER_3', edge: 1, F: 0.06, speedMode: 'V', speed: vc * 0.7, X1: XA, X2: 0, Z0: -total - behind, B: 0, edges });
+    steps.push({ kind: 'stechen', operation: 'abstechen', tool: 'ABSTECHER_3', edge: 1, F: 0.06, speedMode: 'V', speed: vc * 0.7, X1: XA, X2: 0, Z0: -total - behind, B: 0, XR: 3, SR: 500, edges });
   }
   return {
     program: { name: 'AUTO', header: { ...createDefaultHeader(), XA, ZA: setup === 1 ? 1 : 0.5, ZI: -total - 20, ZB: setup === 1 ? -total - 9 : -total + 5, XRA: XA + 6, XT: XA + 60 }, steps },

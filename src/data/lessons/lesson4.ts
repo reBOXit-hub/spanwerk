@@ -10,7 +10,7 @@ export const LESSON_4: Lesson = {
   summary: 'Zeichnung, Programmkopf, Abspanen, Abstechen, Simulation',
   learned: [
     'X0 und Z0 sind der Start, X1 und Z1 das Ziel. X ist immer ein Durchmesser.',
-    'Erst schruppen mit Aufmaß, dann schlichten auf Maß, zuletzt abstechen.',
+    'Erst die Planfläche, dann der Mantel: jeweils schruppen mit Aufmaß, dann schlichten auf Maß. Abgestochen wird zuletzt.',
     'Vor jedem Einrichten wird simuliert. Was dort rot ist, wird an der Maschine teuer.',
   ],
   samples: ['t2-anschlagbolzen'],
@@ -67,7 +67,8 @@ export const LESSON_4: Lesson = {
     }),
     {
       id: 'ablauf', goal: 'So läuft jedes Drehteil ab', place: 'programm', mood: 'zeigt', teaches: ['schruppen-schlichten', 'technologie', 'aufmass'],
-      voll: 'Erst schruppen: viel weg mit großem Vorschub, aber etwas Aufmaß stehen lassen. Dann schlichten: ein dünner Schnitt mit kleinem Vorschub auf Fertigmaß. Zum Schluss stechen wir das Teil ab.',
+      voll: 'Zuerst kommt immer die Planfläche, erst danach der Mantel: Steht das Teil etwas zu weit heraus, nimmt das Planen den Überstand weg, bevor längs gedreht wird. Jede Fläche wird erst geschruppt, mit Aufmaß und großem Vorschub, dann mit einem dünnen Schnitt auf Maß geschlichtet. Zum Schluss stechen wir das Teil ab.',
+      normal: 'Erst die Planfläche schruppen und schlichten, dann den Mantel, zuletzt abstechen.',
     },
     cycleStep(BOLT, 0, {
       voll: 'Drück „Drehen“, dann „Abspannen“. Stell die Richtung auf „plan“ und trag die Werte aus der Tabelle ein: X0/Z0 ist der Start, X1/Z1 das Ziel. Das Hilfebild zeigt, was du gerade eingibst.',
@@ -76,14 +77,14 @@ export const LESSON_4: Lesson = {
       teaches: ['planen', 'schruppen-schlichten', 'aufmass', 'technologie', 'pruefung'],
     }),
     cycleStep(BOLT, 1, {
-      voll: 'Noch einmal „Drehen“ und „Abspannen“, diesmal Richtung „längs“. X0 ist die Stange mit Ø 25, X1 das Fertigmaß Ø 20, denn X ist immer ein Durchmesser. Z1 geht 4 mm weiter als der Bolzen, damit der Abstecher Platz hat.',
-      normal: 'Jetzt den Mantel längs schruppen, von Ø 25 auf Ø 20. Dreh etwas länger als 30 mm, der Abstecher braucht Platz.',
-      teaches: ['laengsdrehen', 'durchmesser', 'aufmass'],
-    }),
-    cycleStep(BOLT, 2, {
-      voll: 'Jetzt das Schlichten: SCHLICHTER_35, „▽▽▽ Schlichten“, Richtung „plan“. Trag zuerst Z0 und Z1 ein, dann X1; sonst meldet die Prüfung kurz eine viel zu große Schnitttiefe. Das ist nicht schlimm, sie verschwindet, sobald alle Werte stimmen.',
+      voll: 'Jetzt die Planfläche schlichten: wieder „Drehen“, „Abspannen“, aber SCHLICHTER_35 und „▽▽▽ Schlichten“, Richtung „plan“. Trag zuerst Z0 und Z1 ein, dann X1; sonst meldet die Prüfung kurz eine viel zu große Schnitttiefe. Die Meldung verschwindet, sobald alle Werte stimmen.',
       normal: 'Die Planfläche schlichten: anderes Werkzeug, kleiner Vorschub, Ziel ist genau Z0.',
       teaches: ['planen', 'schruppen-schlichten', 'technologie'],
+    }),
+    cycleStep(BOLT, 2, {
+      voll: 'Die Stirnseite ist fertig, jetzt kommt der Mantel: „Drehen“, „Abspannen“, Richtung „längs“, wieder mit dem Schrupper. X0 ist die Stange mit Ø 25, X1 das Fertigmaß Ø 20, denn X ist immer ein Durchmesser. Z1 geht 4 mm weiter als der Bolzen, damit der Abstecher Platz hat.',
+      normal: 'Jetzt den Mantel längs schruppen, von Ø 25 auf Ø 20. Dreh etwas länger als 30 mm, der Abstecher braucht Platz.',
+      teaches: ['laengsdrehen', 'durchmesser', 'aufmass'],
     }),
     cycleStep(BOLT, 3, {
       voll: 'Und den Mantel schlichten: SCHLICHTER_35, Richtung „längs“, auf Ø 20. Vorschub 0,1 gibt eine glatte Fläche; doppelter Vorschub wäre viermal so rau.',
@@ -91,8 +92,8 @@ export const LESSON_4: Lesson = {
       teaches: ['laengsdrehen', 'schruppen-schlichten', 'technologie'],
     }),
     cycleStep(BOLT, 4, {
-      voll: 'Zum Schluss trennen wir den Bolzen ab: „Drehen“, dann „Stechen“. Drei Startwerte passen nicht: Z0 ist die Rückseite, also −30, der Vorschub ist mit 0,08 ruhiger, und die Drehzahl geht auf 900 herunter. Den kleinen Butzen in der Mitte darf dieser Bolzen behalten.',
-      normal: 'Mit „Stechen → Abstechen“ das Teil bei seiner Rückseite trennen, Vorschub und Drehzahl kleiner als vorgegeben. In der Mitte bleibt ein kleiner Butzen, hier darf er stehen bleiben.',
+      voll: 'Zum Schluss trennen wir den Bolzen ab: „Drehen“, dann „Abstich“, Z0 ist die Rückseite, also −30. Mit konstanter vc würde die Spindel zur Mitte hin immer schneller, darum fällt sie ab XR = Ø 3 auf SR = 500 1/min. So fliegt das Teil am Ende nicht herum.',
+      normal: 'Mit „Drehen → Abstich“ das Teil bei seiner Rückseite trennen. XR und SR bremsen die Spindel kurz vor der Mitte.',
       teaches: ['abstechen', 'butzen'],
     }),
     {

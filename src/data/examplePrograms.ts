@@ -1,4 +1,4 @@
-import type { AbspanenStep, EdgeTreatment, Program, StechenStep } from '../cnc/program';
+import type { AbspanenStep, EdgeTreatment, Program, ProgramStep, StechenStep } from '../cnc/program';
 
 type AbspanenProgram = Omit<Program, 'steps'> & { steps: AbspanenStep[] };
 
@@ -109,22 +109,32 @@ export function createAnschlagbolzen(): AbspanenProgram {
 
 export const EXAMPLE_MATERIAL_ID = '11SMnPb30';
 
+/** Planzyklen vor die Längszyklen, sonst bleibt die Reihenfolge (stabil) */
+export function planFirst(steps: readonly ProgramStep[]): ProgramStep[] {
+  const rank = (s: ProgramStep) => (s.kind === 'abspanen' ? (s.direction === 'plan' ? 0 : 1) : 2);
+  return [...steps].map((s, i) => ({ s, i })).sort((a, b) => rank(a.s) - rank(b.s) || a.i - b.i).map((x) => x.s);
+}
+
 export function createTutorialT2(): Program {
   const program: Program = createAnschlagbolzen();
   program.name = 'T2_ANSCHLAGBOLZEN';
   program.header = { ...program.header, ZI: -50, ZB: -36 };
+  // erst die Planfläche fertig (schruppen, schlichten), dann längs
+  program.steps = planFirst(program.steps);
   program.steps.push({
     kind: 'stechen',
     operation: 'abstechen',
     tool: 'ABSTECHER_3',
     edge: 1,
     F: 0.08,
-    speedMode: 'S',
-    speed: 900,
+    speedMode: 'V',
+    speed: 150,
     X1: 25,
     X2: 0,
     Z0: -30,
     B: 0,
+    XR: 3,
+    SR: 500,
     edges: noEdges(4) as [EdgeTreatment, EdgeTreatment, EdgeTreatment, EdgeTreatment],
   } satisfies StechenStep);
   return program;
@@ -172,13 +182,15 @@ export function createTutorialT3Setup1(): Program {
       tool: 'ABSTECHER_3',
       edge: 1,
       F: 0.08,
-      speedMode: 'S',
-      speed: 900,
+      speedMode: 'V',
+      speed: 150,
       X1: 25,
       X2: 0,
-      // 0,5 mm Aufmaß zum Planen der zweiten Seite
-      Z0: -40.5,
+      // 0,2 mm Aufmaß zum Planen der zweiten Seite
+      Z0: -40.2,
       B: 0,
+      XR: 3,
+      SR: 500,
       edges: noEdges(4) as [EdgeTreatment, EdgeTreatment, EdgeTreatment, EdgeTreatment],
     },
   ];
@@ -188,7 +200,7 @@ export function createTutorialT3Setup1(): Program {
 export function createTutorialT3Setup2(): Program {
   const program: Program = createAnschlagbolzen();
   program.name = 'T3_DISTANZBOLZEN_S2';
-  program.header = { ...program.header, workOffset: 'G55', XA: 20, ZA: 0.5, ZI: -40, ZB: -25, XRA: 25, ZRA: 5 };
+  program.header = { ...program.header, workOffset: 'G54', XA: 20, ZA: 0.2, ZI: -40, ZB: -10, XRA: 25, ZRA: 5 };
   program.steps = [
     {
       kind: 'abspanen',
@@ -200,7 +212,7 @@ export function createTutorialT3Setup2(): Program {
       machining: 'schlichten',
       direction: 'plan',
       X0: 20,
-      Z0: 0.5,
+      Z0: 0.2,
       X1: -0.8,
       Z1: 0,
       infeed: 0,

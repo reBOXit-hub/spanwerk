@@ -11,6 +11,7 @@ import {
   type Program,
   type ProgramHeader,
   type ProgramStep,
+  type StechenStep,
 } from '../cnc/program';
 import type { SimulationResult } from '../cnc/simulator';
 import { formatDecimal, parseDecimal } from '../core/decimal';
@@ -233,7 +234,8 @@ const STEP_FIELDS: readonly FieldSpec[] = [
   { key: 'UZ', label: 'UZ', title: 'Aufmaß Z', kind: 'number', unit: 'mm' },
 ];
 
-const STECHEN_FIELDS: readonly FieldSpec[] = [
+/** Gemeinsamer Anfang von Einstich und Abstich; die Art (operation) steht fest und ist kein Feld der Maske */
+const STECHEN_START: readonly FieldSpec[] = [
   { key: 'tool', label: 'T', title: 'Abstechmeißel', kind: 'tool' },
   { key: 'edge', label: 'D', title: 'Schneide', kind: 'number' },
   { key: 'F', label: 'F', title: 'Vorschub', kind: 'number', unit: 'mm/U' },
@@ -248,20 +250,20 @@ const STECHEN_FIELDS: readonly FieldSpec[] = [
     ],
   },
   { key: 'speed', label: 'V', title: 'Schnittgeschw.', kind: 'number', unit: 'm/min' },
-  {
-    key: 'operation',
-    label: 'Stechen',
-    title: '',
-    kind: 'select',
-    options: [
-      { value: 'abstechen', label: 'Abstechen' },
-      { value: 'einstechen', label: 'Einstechen' },
-    ],
-  },
   { key: 'X1', label: 'X1', title: 'Außen-Ø', kind: 'number', unit: 'mm Ø' },
   { key: 'X2', label: 'X2', title: 'Ziel-Ø', kind: 'number', unit: 'mm Ø' },
   { key: 'Z0', label: 'Z0', title: 'Kante', kind: 'number', unit: 'mm' },
+];
+
+const EINSTICH_FIELDS: readonly FieldSpec[] = [
+  ...STECHEN_START,
   { key: 'B', label: 'B', title: 'Einstichbreite', kind: 'number', unit: 'mm' },
+];
+
+const ABSTICH_FIELDS: readonly FieldSpec[] = [
+  ...STECHEN_START,
+  { key: 'XR', label: 'XR', title: 'Ø Drehzahlreduz.', kind: 'number', unit: 'mm Ø' },
+  { key: 'SR', label: 'SR', title: 'reduz. Drehzahl', kind: 'number', unit: '1/min' },
 ];
 
 const BOHREN_FIELDS: readonly FieldSpec[] = [
@@ -911,7 +913,10 @@ export class TestbenchUI {
       const button = el('button', 'dt-softkey');
       button.type = 'button';
       if (!key || !key.label) {
+        // unbelegte Taste: Sie ist da, hat aber gerade keine Aufgabe
         button.classList.add('dt-empty');
+        button.disabled = true;
+        button.tabIndex = -1;
         return button;
       }
       button.append(el('span', 'dt-key', `${vertical ? '⇧' : ''}${actionKey(`m-soft${i + 1}` as KeyActionId)}`), document.createTextNode(key.label));
@@ -1149,7 +1154,7 @@ export class TestbenchUI {
           : step.kind === 'bohren'
             ? `Z0 ${num(step.Z0)} → ${step.depthMode === 'durchmesser' ? `Fase Ø ${num(step.diameter)}` : `Z1 ${num(step.Z1)} (${step.depthRef === 'schaft' ? 'Schaft' : 'Spitze'})`}${step.infeed > 0 ? ` · D ${num(step.infeed)} ${step.peck === 'spanbruch' ? 'Spanbruch' : 'Entspänen'}` : ''}`
           : step.operation === 'abstechen'
-            ? `X1 ${num(step.X1)} → X2 ${num(step.X2)} · Z0 ${num(step.Z0)}`
+            ? `X1 ${num(step.X1)} → X2 ${num(step.X2)} · Z0 ${num(step.Z0)}${step.XR > 0 ? ` · XR ${num(step.XR)} SR ${num(step.SR)}` : ''}`
             : `X1 ${num(step.X1)} → X2 ${num(step.X2)} · Z0 ${num(step.Z0)} · B ${num(step.B)}`;
       addRow(i, `N${i + 1}`, describeStep(step),
         `${step.tool} F${num(step.F)} ${speed} · ${measures}`,
@@ -1197,9 +1202,9 @@ export class TestbenchUI {
       ],
       drehen: [
         { label: 'Abspannen', action: () => this.newAbspanenCycle(), disabled: marking },
-        { label: 'Stechen', action: () => this.newStechenCycle(), disabled: marking },
+        { label: 'Einstich', action: () => this.newStechenCycle('einstechen'), disabled: marking },
+        { label: 'Abstich', action: () => this.newStechenCycle('abstechen'), disabled: marking },
         { label: 'Gewinde', disabled: true },
-        { label: 'Freistich', disabled: true },
         simulation,
         { label: 'Zurück', action: () => this.closeCycleGroup() },
       ],
@@ -1230,7 +1235,7 @@ export class TestbenchUI {
     this.renderHint();
     this.renderStatus();
     this.renderMiniClipboard();
-    this.setSoftkeys(NO_KEYS);
+    this.setSoftkeys([{ label: 'Programm-\nManager', action: () => this.openProgramManager() }]);
   }
 
   private openCycleGroup(group: 'drehen' | 'bohren'): void {
@@ -1341,11 +1346,11 @@ export class TestbenchUI {
     this.openMask({ context: 'step', index, isNew: true, kind: 'abspanen' }, step);
   }
 
-  private newStechenCycle(): void {
+  private newStechenCycle(operation: StechenStep['operation']): void {
     const index = Math.min(Math.max(this.selected + 1, 0), this.program.steps.length);
     this.openMask(
       { context: 'step', index, isNew: true, kind: 'stechen' },
-      createDefaultStechen(this.program.header),
+      createDefaultStechen(this.program.header, operation),
     );
   }
 
@@ -1466,7 +1471,7 @@ export class TestbenchUI {
       table: this.machineSetup.toolTable,
       current: this.draft.tool ?? '',
       allowedKinds,
-      cycleName: stechen ? 'Stechen' : bohren ? 'Bohren mittig' : innen ? 'Abspanen innen' : 'Abspanen',
+      cycleName: stechen ? (this.draft.operation === 'einstechen' ? 'Einstich' : 'Abstich') : bohren ? 'Bohren mittig' : innen ? 'Abspanen innen' : 'Abspanen',
       onPick: (id) => {
         this.draft.tool = id;
         // Ein Spiralbohrer bohrt immer seinen eigenen Ø: dann gilt die Tiefe
@@ -1573,8 +1578,10 @@ export class TestbenchUI {
     const source: Record<string, unknown> = state.context === 'kopf'
       ? { ...this.program.header, name: this.program.name }
       : { ...(step ?? defaultStep) };
-    const fields = state.context === 'kopf' ? HEADER_FIELDS : this.currentFields();
     this.draft = {};
+    // Einstich oder Abstich steht mit dem Zyklus fest; die Maske hängt davon ab
+    if (source.kind === 'stechen') this.draft.operation = String(source.operation);
+    const fields = state.context === 'kopf' ? HEADER_FIELDS : this.currentFields();
     for (const f of fields) {
       const value = source[f.key];
       this.draft[f.key] = typeof value === 'number' ? num(value, 4) : String(value ?? '');
@@ -1596,13 +1603,14 @@ export class TestbenchUI {
   private defaultStepFor(kind: ProgramStep['kind']): ProgramStep {
     if (kind === 'abspanen') return createDefaultAbspanen(this.program.header);
     if (kind === 'bohren') return createDefaultBohren();
-    return createDefaultStechen(this.program.header);
+    return createDefaultStechen(this.program.header, this.draft.operation === 'einstechen' ? 'einstechen' : 'abstechen');
   }
 
   private currentFields(): readonly FieldSpec[] {
     if (this.mask?.context !== 'step') return HEADER_FIELDS;
     if (this.mask.kind === 'bohren') return BOHREN_FIELDS;
-    return this.mask.kind === 'stechen' ? STECHEN_FIELDS : STEP_FIELDS;
+    if (this.mask.kind === 'stechen') return this.draft.operation === 'einstechen' ? EINSTICH_FIELDS : ABSTICH_FIELDS;
+    return STEP_FIELDS;
   }
 
   private edgeCount(): number {
@@ -1614,10 +1622,7 @@ export class TestbenchUI {
 
   private isDisabled(key: string): boolean {
     if (this.mask?.context === 'kopf') return key === 'XI' && this.draft.blank !== 'rohr';
-    if (this.mask?.context === 'step' && this.mask.kind === 'stechen') {
-      if (key === 'B') return this.draft.operation !== 'einstechen';
-      return false;
-    }
+    if (this.mask?.context === 'step' && this.mask.kind === 'stechen') return false;
     if (this.mask?.context === 'step' && this.mask.kind === 'bohren') {
       const spiral = findTool(this.machineSetup.toolTable, this.draft.tool ?? '')?.kind === 'bohrer';
       const byDiameter = this.draft.depthMode === 'durchmesser' && !spiral;
@@ -1712,9 +1717,6 @@ export class TestbenchUI {
       } else if (f.kind === 'select') {
         input = dropdown(f.options ?? [], this.draft[f.key] ?? '', (value) => {
           this.draft[f.key] = value;
-          if (f.key === 'operation') {
-            this.draft.B = value === 'einstechen' ? '3' : '0';
-          }
           if (f.key === 'position') this.switchPosition(value === 'innen');
           // Auswahl kann andere Felder (de)aktivieren oder Beschriftungen ändern
           this.renderMask(f.key);
@@ -1863,9 +1865,12 @@ export class TestbenchUI {
                 tool: 'Abstechmeißel (T). Klick oder Softkey „Werkzeug wählen“ öffnet die Liste der Werkzeuge im Revolver.',
                 X1: 'X1 ist der Außendurchmesser (Ø), an dem der Meißel beginnt. Die Fasen gehen von hier aus, also den fertigen Ø des Teils eingeben.',
                 X2: 'X2 ist der Zieldurchmesser. Beim Abstechen bis zur Mitte ist X2 = 0.',
-                Z0: 'Z0 legt die vordere Kante des Abstichs oder Einstichs fest.',
+                Z0: this.draft.operation === 'einstechen'
+                  ? 'Z0 ist die vordere (rechte) Kante des Einstichs; nach links kommt die Breite B dazu.'
+                  : 'Z0 ist die fertige Teilseite. Die Schneide sticht links davon, also auf der Stangenseite.',
                 B: 'B ist die Einstichbreite. Sie muss mindestens so groß wie die Schneidenbreite sein.',
-                operation: 'Wähle Abstechen bis zur Mitte oder einen Einstich mit Breite B.',
+                XR: 'Ab diesem Ø dreht die Spindel nur noch mit SR. Mit konstanter vc würde sie zur Mitte hin immer schneller; 0 = keine Reduzierung.',
+                SR: 'Reduzierte Drehzahl in 1/min unterhalb von XR. Langsam genug, damit das Teil beim Abfallen nicht herumgeschleudert wird.',
               } satisfies Record<string, string>)[helpKey]
             : this.draft.position === 'innen'
               ? (ABSPANEN_INNEN_HELP[helpKey] ?? ABSPANEN_HELP[helpKey])

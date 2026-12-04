@@ -1,6 +1,10 @@
 import type { FieldTask, ProgramTask, StepTask } from '../../core/programTasks';
 
-/** Programmieraufgaben der Lektionen: Anschlagbolzen, Distanzbolzen und die Zaunpfosten-Kappe. */
+/**
+ * Programmieraufgaben der Lektionen: Anschlagbolzen, Distanzbolzen und die Zaunpfosten-Kappe.
+ * Reihenfolge im Tutorial: erst die Planfläche fertig (schruppen, schlichten), dann der Mantel. Steht
+ * das Teil etwas zu weit heraus, nimmt das Planen den Überstand weg, bevor längs gedreht wird.
+ */
 
 const tool = (id: string, why: string): FieldTask => ({ key: 'tool', label: 'T (Werkzeug)', value: id, why });
 const f = (key: string, label: string, value: number, why: string, min = value, max = value): FieldTask => ({ key, label, value, min, max, why });
@@ -91,11 +95,13 @@ function partOff(X1: number, Z0: number, why: string): StepTask {
     fields: [
       tool('ABSTECHER_3', 'der Abstecher hat eine 3 mm breite Schneide'),
       f('F', 'F (Vorschub)', 0.08, 'Abstechen geht langsam, 0,05 bis 0,1 mm je Umdrehung', 0.04, 0.1),
-      { key: 'speedMode', label: 'V / S', value: 'S', why: 'beim Abstechen nimmt man eine feste Drehzahl', names: { V: 'V (konst. vc)', S: 'S (Drehzahl)' } },
-      f('speed', 'S (Drehzahl)', 900, 'mit 900 1/min läuft die schmale Klinge ruhig', 600, 1000),
+      { ...CONST_V, why: 'mit V bleibt die Schnittgeschwindigkeit gleich, solange der Ø kleiner wird' },
+      f('speed', 'V (Schnittgeschwindigkeit)', 150, 'die schmale Klinge verträgt weniger als beim Drehen, etwa 140 bis 210 m/min', 140, 210),
       f('X1', 'X1 (Außen-Ø)', X1, 'von hier taucht der Abstecher ein, nicht kleiner als das Material', X1 - 8, X1 + 2),
       f('X2', 'X2 (Ziel-Ø)', 0, 'bis zur Mitte, dann fällt das Teil ab', -1, 0),
       f('Z0', 'Z0 (Kante)', Z0, why),
+      f('XR', 'XR (Ø Reduzierung)', 3, 'ab diesem Ø dreht die Spindel langsamer, sonst würde sie zur Mitte hin hochdrehen', 2, 6),
+      f('SR', 'SR (reduz. Drehzahl)', 500, 'mit 500 1/min fliegt das Teil zum Schluss nicht weg', 300, 800),
     ],
   };
 }
@@ -110,8 +116,8 @@ export const BOLT: ProgramTask = {
   ],
   steps: [
     faceRough(25, 1),
-    turnRough(25, 20, -34, '30 mm Bolzen, 3 mm für den Abstecher und 1 mm Luft'),
     faceFine(25, 1),
+    turnRough(25, 20, -34, '30 mm Bolzen, 3 mm für den Abstecher und 1 mm Luft'),
     turnFine(25, 20, -34, '30 mm Bolzen, 3 mm für den Abstecher und 1 mm Luft'),
     partOff(25, -30, 'der Bolzen ist 30 mm lang, hier ist seine Rückseite'),
   ],
@@ -127,21 +133,21 @@ export const SPACER_1: ProgramTask = {
   ],
   steps: [
     faceRough(25, 1),
-    turnRough(25, 20, -45, '40,5 mm Teil, 3 mm für den Abstecher und etwas Luft'),
     faceFine(25, 1),
-    turnFine(25, 20, -45, '40,5 mm Teil, 3 mm für den Abstecher und etwas Luft', 1),
-    partOff(25, -40.5, '40 mm laut Zeichnung und 0,5 mm Aufmaß für die zweite Seite'),
+    turnRough(25, 20, -45, '40,2 mm Teil, 3 mm für den Abstecher und etwas Luft'),
+    turnFine(25, 20, -45, '40,2 mm Teil, 3 mm für den Abstecher und etwas Luft', 1),
+    partOff(25, -40.2, '40 mm laut Zeichnung und 0,2 mm Aufmaß für die zweite Seite'),
   ],
 };
 
-/** Rückseite: 0,5 mm planen, die Fase an der Außenkante macht derselbe Zyklus */
+/** Rückseite: 0,2 mm planen, die Fase an der Außenkante macht derselbe Zyklus */
 function backSide(partId: string, X: number, ZB: number, zbWhy: string, chamfer: number): ProgramTask {
   return {
     partId,
     header: [
-      { key: 'workOffset', label: 'Nullpunkt', value: 'G55', why: 'die zweite Spannung bekommt einen eigenen Nullpunkt, damit der erste erhalten bleibt' },
+      { key: 'workOffset', label: 'Nullpunkt', value: 'G54', why: 'wir nehmen immer G54 und setzen den Nullpunkt nach dem Umspannen neu' },
       f('XA', 'XA (Außen-Ø)', X, 'so dick ist das Teil jetzt'),
-      f('ZA', 'ZA (Rohteilbeginn)', 0.5, '0,5 mm Aufmaß sind noch abzuplanen', 0.3, 1),
+      f('ZA', 'ZA (Rohteilbeginn)', 0.2, '0,2 mm Aufmaß sind noch abzuplanen', 0.1, 0.5),
       f('ZB', 'ZB (Bearbeitungsmaß)', ZB, zbWhy, ZB - 3, ZB + 3),
     ],
     steps: [
@@ -153,7 +159,7 @@ function backSide(partId: string, X: number, ZB: number, zbWhy: string, chamfer:
           CONST_V,
           f('speed', 'V (Schnittgeschwindigkeit)', 220, 'für diesen Stahl passen etwa 180 bis 280 m/min', 150, 290),
           f('X0', 'X0 (Start-Ø)', X, `genau der Durchmesser des Teils: An dieser Kante sitzt die Fase`),
-          f('Z0', 'Z0 (Start Z)', 0.5, 'so viel Aufmaß steht noch', 0.2, 2),
+          f('Z0', 'Z0 (Start Z)', 0.2, 'so viel Aufmaß steht noch', 0.1, 1),
           f('Z1', 'Z1 (Ende Z)', 0, 'Z0 ist die fertige Rückseite'),
           f('X1', 'X1 (Fertig-Ø)', -0.8, 'bis knapp über die Mitte, dann ist auch der Butzen weg', -2, -0.4),
           { key: 'edge2Mode', label: 'Kante 3', value: 'chamfer', why: 'die Zeichnung zeigt eine Fase und keinen Radius', names: { chamfer: 'Fase', radius: 'Radius' } },
@@ -164,7 +170,7 @@ function backSide(partId: string, X: number, ZB: number, zbWhy: string, chamfer:
   };
 }
 
-export const SPACER_2: ProgramTask = backSide('distanzbolzen', 20, -25, 'das Teil ist 40 mm lang, rund 25 mm schauen heraus und 15 mm stecken in den Backen', 1);
+export const SPACER_2: ProgramTask = backSide('distanzbolzen', 20, -10, '10 mm schauen heraus, das reicht zum Planen und für die Fase, und der Rest sitzt fest in den Backen', 1);
 
 /** Zaunpfosten-Kappe HB-0008: Ø 28 × 18 aus S235JR Ø 30, Fasen an beiden Enden */
 export const CAP_1: ProgramTask = {
@@ -176,11 +182,11 @@ export const CAP_1: ProgramTask = {
   ],
   steps: [
     faceRough(30, 1),
-    turnRough(30, 28, -23, '18,5 mm Teil, 3 mm für den Abstecher und etwas Luft'),
     faceFine(30, 1),
-    turnFine(30, 28, -23, '18,5 mm Teil, 3 mm für den Abstecher und etwas Luft', 1),
-    partOff(30, -18.5, '18 mm laut Zeichnung und 0,5 mm Aufmaß für die zweite Seite'),
+    turnRough(30, 28, -23, '18,2 mm Teil, 3 mm für den Abstecher und etwas Luft'),
+    turnFine(30, 28, -23, '18,2 mm Teil, 3 mm für den Abstecher und etwas Luft', 1),
+    partOff(30, -18.2, '18 mm laut Zeichnung und 0,2 mm Aufmaß für die zweite Seite'),
   ],
 };
 
-export const CAP_2: ProgramTask = backSide('hb-0008', 28, -9, 'das Teil ist nur 18,5 mm lang, rund 9 mm schauen heraus und der Rest steckt in den Backen', 1);
+export const CAP_2: ProgramTask = backSide('hb-0008', 28, -9, 'das Teil ist nur 18,2 mm lang, rund 9 mm schauen heraus und der Rest steckt in den Backen', 1);

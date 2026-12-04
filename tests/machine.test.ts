@@ -372,7 +372,7 @@ describe('Programm einfahren', () => {
     expect(s.fallen).not.toBeNull();
     expect(s.clamp!.remainder).toBe(true);
     expect(s.clamp!.stock.materialFront()!).toBeLessThan(5);
-    expect(checks).toBe(3);
+    expect(checks).toBe(5);
     expect(s.crash).toBeNull();
 
     ok(s.toggleDoor());
@@ -389,7 +389,7 @@ describe('Programm einfahren', () => {
   it('lässt ein fehlerhaftes Programm crashen und nennt den Schritt', () => {
     const job = jobT2();
     // Z0 liegt 4 mm im Material: Beim Längsdrehen stellt das Werkzeug dort im Eilgang zu
-    job.program.steps[1]!.Z0 = -4;
+    job.program.steps[2]!.Z0 = -4;
     const s = session(job);
     setUp(s);
     ok(s.setMode('AUTO'));
@@ -398,7 +398,7 @@ describe('Programm einfahren', () => {
     ok(s.ncStart());
     expect(runOn(s)).toBe('crash');
     expect(s.crash?.kind).toBe('eilgang');
-    expect(s.crash?.title).toContain('N2');
+    expect(s.crash?.title).toContain('N3');
     expect(s.crash?.explanation).toContain('Simulation');
     s.repair();
     expect(s.clamp).toBeNull();
@@ -407,7 +407,7 @@ describe('Programm einfahren', () => {
 
   it('nach einem Revolver-Crash muss nur das gecrashte Werkzeug neu vermessen werden', () => {
     const job = jobT2();
-    job.program.steps[1]!.Z0 = -4;
+    job.program.steps[2]!.Z0 = -4;
     const s = session(job);
     setUp(s);
     ok(s.setMode('AUTO'));
@@ -528,10 +528,10 @@ describe('Programm einfahren', () => {
     ok(s.toggleDoor());
     ok(s.takePart());
     expect(s.inspection!.trulyBad).toEqual([]);
-    // Zwischenmaß: 0,5 mm Aufmaß für Seite 2 steht im Protokoll
+    // Zwischenmaß: 0,2 mm Aufmaß für Seite 2 steht im Protokoll
     const lengthRow = measureFeature(s.inspection!, part, 'length')!;
-    expect(plannedAllowance(lengthRow)).toBe(0.5);
-    expect(measuredAllowance(s.inspection!)).toBeCloseTo(0.5, 1);
+    expect(plannedAllowance(lengthRow)).toBe(0.2);
+    expect(measuredAllowance(s.inspection!)).toBeCloseTo(0.2, 1);
     expect(s.inspection!.next.finished).toBe(false);
     s.decide('spannung1');
     expect(s.halfPartCount('distanzbolzen')).toBe(1);
@@ -542,13 +542,13 @@ describe('Programm einfahren', () => {
     expect(s.clamp).toBeNull();
     clampBlankByHand(s);
     expect(s.clamp!.kind).toBe('halbfertig');
-    expect(s.clamp!.knownAllowance).toBeCloseTo(0.5, 1);
+    expect(s.clamp!.knownAllowance).toBeCloseTo(0.2, 1);
     expect(s.setZeroAuto().ok).toBe(false);
     ok(s.applyTsm('SCHLICHTER_35', 1500, 'M3'));
     const truth = trueToolLengths(s.tool!);
     s.pos = { x: 10 + truth.X, z: s.clamp!.stock.materialFront()! + 0.3 + truth.Z };
     for (let i = 0; i < 100 && !s.contact; i++) s.handwheel('Z', -1, 0.01);
-    ok(s.setZeroManual(0.5));
+    ok(s.setZeroManual(0.2));
     // wegfahren, bevor das Programm startet
     for (let i = 0; i < 20; i++) s.handwheel('Z', 1, 1);
     ok(s.setMode('AUTO'));
@@ -763,10 +763,10 @@ describe('Aufspannungen frei wählen', () => {
     expect(dimensionsForSetup(part, 1, 2).map((d) => d.id)).not.toContain('chamfer-back');
     const simple = findPart('anschlagbolzen')!;
     const raw = dimensionsForSetup(simple, 1, 2).find((d) => d.id === 'length')!;
-    expect(raw).toMatchObject({ nominal: 30.5, finishedNominal: 30 });
+    expect(raw).toMatchObject({ nominal: 30.2, finishedNominal: 30 });
     // Butzen, dann die Planfläche mit Aufmaß
-    expect(setup2Outline(simple)[0]).toEqual({ z: 1.1, diameter: 1.5 });
-    expect(setup2Outline(simple)[2]).toEqual({ z: 0.5, diameter: 20 });
+    expect(setup2Outline(simple)[0]).toEqual({ z: 0.8, diameter: 1.5 });
+    expect(setup2Outline(simple)[2]).toEqual({ z: 0.2, diameter: 20 });
   });
 });
 
@@ -864,8 +864,8 @@ describe('Einlegen gegen den Anschlag', () => {
     expect(exact.bad).toBe(false);
     expect(exact.hint).toContain('Kein Aufmaß mehr');
     expect(exact.hint).toContain('höchstens 0,2 mm');
-    expect(check(18.2).hint).toContain('Nur 0,2 mm Aufmaß');
-    expect(check(18.5).hint).toBeNull();
+    expect(check(18.05).hint).toContain('Nur 0,05 mm Aufmaß');
+    expect(check(18.2).hint).toBeNull();
     // auch fertig zu kurz: das ist wirklich Untermaß
     const short = check(17.6);
     expect(short.row.status).toBe('untermaß');

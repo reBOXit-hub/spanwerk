@@ -23,7 +23,7 @@ const firstRan = (c: StepContext) => (onPart(c, PART) && session(c).clamp?.kind 
 /** Das Programm der zweiten Seite ist durchgelaufen */
 const secondRan = (c: StepContext) => (session(c).clamp?.kind === 'halbfertig' && session(c).clamp!.finished) || benchSide(c) === 2 || finished(c);
 const secondBegun = (c: StepContext) => secondRan(c) || (session(c).clamp?.kind === 'halbfertig' && run(c) !== null && run(c)!.state !== 'bereit');
-const zeroSet = (c: StepContext) => session(c).zeroState === 'ok' && onPart(c, PART) && session(c).job?.program.header.workOffset === 'G55' && session(c).zero?.clampId === session(c).clamp?.id;
+const zeroSet = (c: StepContext) => session(c).zeroState === 'ok' && onPart(c, PART) && session(c).job?.program.header.workOffset === 'G54' && session(c).zero?.clampId === session(c).clamp?.id;
 
 /** Gerade ist kein Teil in Arbeit, auf dem Messplatz oder zum Umspannen da */
 const nothingLeft = (c: StepContext) => {
@@ -56,8 +56,8 @@ export const LESSON_6: Lesson = {
   summary: 'Fasen, Programme kopieren, umspannen, ankratzen',
   learned: [
     'Nach dem Abstechen bleibt hinten ein Butzen. Darum braucht fast jedes Teil eine zweite Spannung.',
-    'Lass beim Abstechen 0,5 mm Aufmaß stehen. Auf der zweiten Seite planst du es ab und drehst im selben Zyklus die Fase.',
-    'Die zweite Spannung bekommt ein eigenes Programm und einen eigenen Nullpunkt (G55), durch Ankratzen.',
+    'Lass beim Abstechen 0,2 mm Aufmaß stehen. Auf der zweiten Seite planst du es ab und drehst im selben Zyklus die Fase.',
+    'Die zweite Spannung bekommt ein eigenes Programm. Nullpunkt bleibt G54, er wird nach dem Umspannen durch Ankratzen neu gesetzt.',
   ],
   samples: ['t3-distanzbolzen-s1', 't3-distanzbolzen-s2'],
   prepare: ensureSource,
@@ -105,9 +105,9 @@ export const LESSON_6: Lesson = {
     },
     {
       id: 'anpassen', goal: 'Pass das Programm an die neue Zeichnung an', place: 'programm', teaches: ['fase', 'zwei-spannungen', 'abstechen'],
-      voll: 'Drei Dinge ändern sich: Beide Längs-Zyklen gehen bis Z1 −45, das Abstechen liegt bei Z0 −40,5, und beim Schlichten längs kommt bei Kante 1 eine Fase von 1 mm dazu. Doppelklick auf eine Zeile öffnet sie. Die 0,5 mm extra sind das Aufmaß für die zweite Seite.',
-      normal: 'Pass die Längen an (40 mm plus 0,5 mm Aufmaß für die zweite Seite) und gib dem Längsschlichten bei Kante 1 eine Fase von 1 mm.',
-      tip: 'Beide Längs-Zyklen: Z1 −45. Schlichten längs: Kante 1 Fase 1. Abstechen: Z0 −40,5.',
+      voll: 'Drei Dinge ändern sich: Beide Längs-Zyklen gehen bis Z1 −45, das Abstechen liegt bei Z0 −40,2, und beim Schlichten längs kommt bei Kante 1 eine Fase von 1 mm dazu. Doppelklick auf eine Zeile öffnet sie. Die 0,2 mm extra sind das Aufmaß für die zweite Seite.',
+      normal: 'Pass die Längen an (40 mm plus 0,2 mm Aufmaß für die zweite Seite) und gib dem Längsschlichten bei Kante 1 eine Fase von 1 mm.',
+      tip: 'Beide Längs-Zyklen: Z1 −45. Schlichten längs: Kante 1 Fase 1. Abstechen: Z0 −40,2.',
       values: () => programValues(SPACER_1),
       advice: (c, exact) => programAdvice(c, SPACER_1, exact),
       marks: (c) => programMarks(c, SPACER_1),
@@ -187,8 +187,8 @@ export const LESSON_6: Lesson = {
     },
     headerStep(SPACER_2, 'kopf2', {
       goal: 'Programmkopf für Seite 2 ausfüllen',
-      voll: 'Doppelklick auf „Programmkopf“. Nullpunkt G55, damit G54 erhalten bleibt; XA 20, denn so dick ist das Teil jetzt; ZA 0,5 ist das Aufmaß. ZB −25: So weit schaut das Teil heraus, der Rest steckt in den Backen.',
-      normal: 'Im Programmkopf: G55, XA 20, ZA 0,5 (Aufmaß) und ZB −25, damit noch genug Teil in den Backen steckt.',
+      voll: 'Doppelklick auf „Programmkopf“. Der Nullpunkt bleibt G54, wir setzen ihn nach dem Umspannen einfach neu. XA 20, so dick ist das Teil jetzt; ZA 0,2 ist das Aufmaß; ZB −10: 10 mm schauen heraus, der Rest sitzt fest in den Backen.',
+      normal: 'Im Programmkopf: G54, XA 20, ZA 0,2 (Aufmaß) und ZB −10. Mehr muss nicht herausschauen, so sitzt das Teil fester.',
       teaches: ['programmkopf', 'nullpunkt-manuell'],
       requires: ['neu2'],
       past: (c) => c.game.library.managerPrograms.some((f) => f.partId === PART && programDone(f.program, SPACER_2)) || finished(c),
@@ -197,7 +197,7 @@ export const LESSON_6: Lesson = {
       goal: 'Ein Zyklus: Rückseite planen, mit Fase',
       voll: 'Hier reicht ein einziger Zyklus, der Durchmesser ist ja schon fertig. Drück „Drehen“ und „Abspannen“, nimm den SCHLICHTER_35, „▽▽▽ Schlichten“ und Richtung „plan“. X0 ist genau 20, und bei Kante 3 kommt die Fase von 1 mm dazu: Das ist die Außenkante, so plant und fast er in einem Zug.',
       normal: 'Mit dem Schlichter die Rückseite auf Z0 planen; X0 ist genau Ø 20, und Kante 3 bekommt die Fase von 1 mm.',
-      tip: 'X0 20, Z0 0,5, Z1 0, X1 −0,8, Kante 3 Fase 1. Der Durchmesser wird nicht noch einmal geschlichtet.',
+      tip: 'X0 20, Z0 0,2, Z1 0, X1 −0,8, Kante 3 Fase 1. Der Durchmesser wird nicht noch einmal geschlichtet.',
       teaches: ['planen', 'fase'],
       second: true,
       requires: ['neu2'],
@@ -272,7 +272,7 @@ export const LESSON_6: Lesson = {
       },
       arrow: (c) => (c.ui.control?.wheelAxis === 'Z' ? wheelArrow('Z', -1, 'Handrad −Z') : null),
       done: (c) => session(c).contact !== null || zeroSet(c) || secondBegun(c),
-      requires: ['umspannen'],
+      requires: ['umspannen', 'tsm2'],
       fallback: lostHalf,
     },
     {

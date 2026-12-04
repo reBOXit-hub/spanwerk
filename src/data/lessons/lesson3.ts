@@ -56,6 +56,8 @@ export const LESSON_3: Lesson = {
       marks: (c) => (session(c).door === 'offen' ? ['panel:Tür'] : session(c).spindle.on ? ['panel:Reset'] : inTheWay(c) ? ['panel:+X'] : ['soft:Werkzeug vermessen']),
       advice: (c) => (session(c).door === 'offen' ? 'Mach zuerst die Tür zu.' : session(c).spindle.on ? 'Schalt die Spindel mit Reset aus.' : inTheWay(c) ? 'Das Werkzeug steht dem Taster im Weg: Fahr mit +X weit nach oben.' : null),
       done: (c) => (session(c).probeOut && inJog(c)) || measured(c, TOOLS[0]),
+      // wer zwischendurch weggeht, klappt den Taster ein: dann zuerst wieder ausklappen
+      holds: (c) => session(c).probeOut || measured(c, TOOLS[0]),
     },
     {
       id: 'knoepfe', goal: 'Die drei Knöpfe', place: 'jog', mood: 'zeigt', teaches: ['werkzeug-vermessen'],
@@ -68,6 +70,7 @@ export const LESSON_3: Lesson = {
       marks: (c) => (session(c).toolId !== TOOLS[0] ? ['panel:Rev. ▸'] : probeMarks(c)),
       advice: (c) => (session(c).toolId !== TOOLS[0] && !measured(c, TOOLS[0]) ? `Wir fangen mit ${TOOLS[0]} an. Schwenk mit „Rev.“ dorthin.` : (probeMove(c)?.text ?? null)),
       done: (c) => touched(c, 'X', TOOLS[0]) || (session(c).probeOut && session(c).toolId === TOOLS[0] && ready(c, 'X')),
+      requires: ['taster'],
     },
     {
       id: 'x-antasten', goal: 'Wähl Achse X und drück NC-Start', place: 'jog', teaches: ['werkzeug-vermessen'],
@@ -75,6 +78,7 @@ export const LESSON_3: Lesson = {
       marks: (c) => (session(c).toolId !== TOOLS[0] ? ['panel:Rev. ▸'] : probeMarks(c)),
       advice: (c) => probeMove(c)?.text ?? null,
       done: (c) => touched(c, 'X', TOOLS[0]),
+      requires: ['taster', 'x-stellen'],
     },
     {
       id: 'z-stellen', goal: 'Stell den Schrupper rechts neben den Würfel', place: 'jog', teaches: ['werkzeug-vermessen'],
@@ -82,6 +86,7 @@ export const LESSON_3: Lesson = {
       marks: probeMarks,
       advice: (c) => probeMove(c)?.text ?? null,
       done: (c) => measured(c, TOOLS[0]) || (session(c).probeOut && !session(c).probeRun && session(c).probeTouched.X && ready(c, 'Z')),
+      requires: ['taster', 'x-antasten'],
     },
     {
       id: 'z-antasten', goal: 'Wähl Achse Z und drück NC-Start', place: 'jog', teaches: ['werkzeug-vermessen'],
@@ -89,6 +94,7 @@ export const LESSON_3: Lesson = {
       marks: probeMarks,
       advice: (c) => probeMove(c)?.text ?? null,
       done: (c) => measured(c, TOOLS[0]),
+      requires: ['taster', 'x-antasten', 'z-stellen'],
     },
     measureTool(TOOLS[1], 'Der Schlichter ist dran: Fahr mit +X und +Z frei und drück „Rev. ▸“, das schwenkt den Revolver weiter. Dann X und Z messen wie eben: vor den Knopf stellen, Achse wählen, NC-Start.'),
     measureTool(TOOLS[2], 'Und noch der Abstecher, er hat eine 3 mm breite Schneide. Frei fahren, „Rev. ▸“, dann X und Z messen.'),

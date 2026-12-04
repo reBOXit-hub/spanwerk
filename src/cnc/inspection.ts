@@ -286,7 +286,7 @@ export function featureAt(inspection: PartInspection, z: number, r: number): str
   return best;
 }
 
-/** Aufmaß laut Zwischenmaß, z. B. 40,5 − 40 = 0,5 mm (null bei Fertigmaßen) */
+/** Aufmaß laut Zwischenmaß, z. B. 40,2 − 40 = 0,2 mm (null bei Fertigmaßen) */
 export function plannedAllowance(row: ProtocolRow): number | null {
   const finished = row.dimension.finishedNominal;
   return finished === undefined ? null : Math.round((row.dimension.nominal - finished) * 100) / 100;
@@ -300,7 +300,7 @@ export function measuredAllowance(inspection: PartInspection): number | null {
 }
 
 /** Ab so viel Aufmaß (mm) lässt sich die Rückseite bequem planen */
-const COMFORTABLE_ALLOWANCE = 0.3;
+const COMFORTABLE_ALLOWANCE = 0.1;
 
 /** Kurz, aber noch zu retten: kein Fehler, nur ein Hinweis für die 2. Spannung */
 export function allowanceHint(row: ProtocolRow): string | null {

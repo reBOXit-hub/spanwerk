@@ -95,7 +95,7 @@ export const TUTORIAL_PARTS: readonly PartDefinition[] = [
       { z: -40, diameter: 18 },
     ],
     setup2StockOutline: [
-      { z: 0.5, diameter: 20 },
+      { z: 0.2, diameter: 20 },
       { z: -39, diameter: 20 },
       { z: -40, diameter: 18 },
     ],
@@ -107,10 +107,10 @@ export const TUTORIAL_PARTS: readonly PartDefinition[] = [
     ],
     setup1Dimensions: [
       { id: 'diameter', label: 'Ø 20', kind: 'diameter', nominal: 20, lowerDeviation: -0.2, upperDeviation: 0.2, z: -20, recommendedInstrument: 'Messschieber' },
-      { id: 'length', label: '40,5 (Zwischenmaß)', kind: 'length', nominal: 40.5, lowerDeviation: -0.8, upperDeviation: 2.5, zFrom: 0, zTo: -40.5, finishedNominal: 40, recommendedInstrument: 'Messschieber' },
+      { id: 'length', label: '40,2 (Zwischenmaß)', kind: 'length', nominal: 40.2, lowerDeviation: -0.5, upperDeviation: 2.5, zFrom: 0, zTo: -40.2, finishedNominal: 40, recommendedInstrument: 'Messschieber' },
       { id: 'chamfer-front', label: '1 × 45°', kind: 'chamfer', nominal: 1, lowerDeviation: -0.2, upperDeviation: 0.2, z: -0.5, recommendedInstrument: 'Messschieber' },
     ],
-    tutorialHint: 'Die Zeichnung zeigt beide Fasen. Nach dem Abstechen bleiben 0,5 mm Aufmaß, das Teil wird umgespannt und die zweite Seite auf 40 mm geplant.',
+    tutorialHint: 'Die Zeichnung zeigt beide Fasen. Nach dem Abstechen bleiben 0,2 mm Aufmaß, das Teil wird umgespannt und die zweite Seite auf 40 mm geplant.',
   },
 ];
 

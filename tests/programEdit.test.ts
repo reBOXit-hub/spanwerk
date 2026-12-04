@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { copySteps, insertSteps, markedRange, removeSteps } from '../src/cnc/programEdit';
 import type { AbspanenStep } from '../src/cnc/program';
 import { createAnschlagbolzen } from '../src/data/examplePrograms';
+import { cleanProgramName, freeCopyName } from '../src/cnc/programLibrary';
 
 const steps = createAnschlagbolzen().steps.filter((step): step is AbspanenStep => step.kind === 'abspanen'); // 4 Schritte
 
@@ -44,5 +45,22 @@ describe('Arbeitsplan bearbeiten', () => {
     const clip = copySteps(steps, [0, 1]);
     const moved = insertSteps(removeSteps(steps, [0, 1]), 2, clip);
     expect(moved).toEqual([steps[2], steps[3], steps[0], steps[1]]);
+  });
+});
+
+describe('Programm-Manager: Name beim Einfügen', () => {
+  it('schlägt wie im Explorer NAME(1), NAME(2) … vor', () => {
+    const names = new Set(['BOLZEN', 'BOLZEN(1)']);
+    expect(freeCopyName('BOLZEN', (n) => names.has(n))).toBe('BOLZEN(2)');
+    expect(freeCopyName('WELLE', () => false)).toBe('WELLE(1)');
+    // aus einer Kopie wird nicht NAME(1)(1)
+    expect(freeCopyName('BOLZEN(1)', (n) => names.has(n))).toBe('BOLZEN(2)');
+    // bleibt bei 24 Zeichen
+    expect(freeCopyName('A'.repeat(24), () => false)).toBe(`${'A'.repeat(21)}(1)`);
+  });
+
+  it('lässt Klammern im Namen stehen', () => {
+    expect(cleanProgramName('Bolzen (1)')).toBe('BOLZEN_(1)');
+    expect(cleanProgramName('kappe(2)')).toBe('KAPPE(2)');
   });
 });

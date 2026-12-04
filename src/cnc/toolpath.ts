@@ -40,6 +40,8 @@ export interface Move {
   speed: number;
   /** Bohrwerkzeug: Ø, an dem vc gilt (die Drehzahl hängt dann nicht vom Werkstück-Ø ab) */
   toolDiameter?: number;
+  /** Abstechen: unterhalb dieses Ø dreht die Spindel nur mit rpm (XR/SR im Zyklus) */
+  reduce?: { diameter: number; rpm: number };
   /** Bohren: Tiefe in mm, die seit dem letzten Entspänen am Stück gebohrt wurde (Anfang und Ende der Bewegung; vor der Planfläche negativ) */
   chipsFrom?: number;
   chipsTo?: number;
@@ -70,6 +72,7 @@ class PathBuilder {
   speedMode: SpeedMode = 'V';
   speed = 0;
   toolDiameter: number | undefined = undefined;
+  reduce: { diameter: number; rpm: number } | undefined = undefined;
   /** −1 bei Innenwerkzeugen: Die Schneide liegt über dem Rundungsmittelpunkt */
   noseSign: 1 | -1 = 1;
   /**
@@ -97,6 +100,7 @@ class PathBuilder {
       speedMode: this.speedMode,
       speed: this.speed,
       ...(this.toolDiameter !== undefined ? { toolDiameter: this.toolDiameter } : {}),
+      ...(this.reduce ? { reduce: { ...this.reduce } } : {}),
       ...(this.drill && type === 'vorschub'
         ? {
             // vor der Planfläche negativ, damit die Tiefe entlang der Bewegung gleichmäßig wächst
@@ -585,6 +589,9 @@ export function generateToolpath(program: Program, tools: ToolCatalog = TOOL_CAT
     b.speedMode = step.speedMode;
     b.speed = step.speed;
     b.toolDiameter = step.kind === 'bohren' ? (tool.diameter ?? undefined) : undefined;
+    b.reduce = step.kind === 'stechen' && step.operation === 'abstechen' && step.XR > 0 && step.SR > 0
+      ? { diameter: step.XR, rpm: step.SR }
+      : undefined;
 
     if (step.kind === 'abspanen') {
       b.frame = inner ? -1 : 1;
@@ -602,6 +609,7 @@ export function generateToolpath(program: Program, tools: ToolCatalog = TOOL_CAT
 
   b.stepIndex = -1;
   b.toolDiameter = undefined;
+  b.reduce = undefined;
   goToToolChangePoint(b, h);
   return { moves: b.moves, toolChanges: b.toolChanges };
 }

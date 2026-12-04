@@ -295,11 +295,25 @@ export function barSetupSteps(o: { key: string; partId: string; length: string; 
 
 // ------------------------------------------------------------------ Programmkopf und Zyklen
 
+/**
+ * Zu welchem Zyklus gehört die offene Maske? Ein neuer Zyklus wird zum gerade verlangten; wer eine
+ * schon programmierte Zeile öffnet, bearbeitet deren Zyklus (null = die Zeile gehört zu keinem).
+ */
+function maskTask(c: StepContext, program: ProgramTask, task: StepTask): StepTask | null {
+  const mask = c.ui.control?.mask;
+  if (!mask || mask.context !== 'step' || mask.isNew) return task;
+  const steps = activeProgram(c).steps;
+  if (mask.index < 0 || mask.index >= steps.length) return task;
+  return program.steps.find((t) => findStep(activeProgram(c), t)?.index === mask.index) ?? null;
+}
+
 /** Wohin im Arbeitsplan geklickt werden muss, um diesen Zyklus anzulegen oder zu ändern */
-function cycleMarks(c: StepContext, task: StepTask): readonly string[] {
+function cycleMarks(c: StepContext, program: ProgramTask, current: StepTask): readonly string[] {
   const control = c.ui.control;
   if (!control) return [];
+  const task = control.mode === 'mask' ? maskTask(c, program, current) : current;
   if (control.mode === 'mask' && control.mask) {
+    if (!task) return ['soft:Abbrechen'];
     if (control.mask.picker) return [`text:${String(task.fields[0]?.value ?? '')}`, 'soft:Übernehmen'];
     const wrong = maskDeviations(c, task);
     if (wrong === null) return ['soft:Abbrechen'];
@@ -309,32 +323,38 @@ function cycleMarks(c: StepContext, task: StepTask): readonly string[] {
   if (control.mode === 'sim') return ['soft:Zurück', 'soft:Zum Programm'];
   if (control.mode !== 'plan') return ['mode:PRG'];
   if (control.marking) return ['soft:Markieren'];
-  const found = findStep(activeProgram(c), task);
+  const found = findStep(activeProgram(c), current);
   if (found) return [`row:N${found.index + 1}`, 'soft:Ändern'];
-  const stechen = task.kind === 'abstechen';
-  return control.menu === 'main' ? ['soft:Drehen'] : [stechen ? 'soft:Stechen' : 'soft:Abspannen'];
+  const stechen = current.kind === 'abstechen';
+  return control.menu === 'main' ? ['soft:Drehen'] : [stechen ? 'soft:Abstich' : 'soft:Abspannen'];
 }
 
 /** Abweichungen in der offenen Maske; null = falsche Maske offen */
 function maskDeviations(c: StepContext, task: StepTask): Deviation[] | null {
   const mask = c.ui.control?.mask;
   if (!mask || mask.context !== 'step') return null;
-  if ((mask.kind === 'stechen') !== (task.kind === 'abstechen')) return null;
+  // Abstich hat eine eigene Maske: Ein Einstich ist für eine Abstech-Aufgabe die falsche
+  const parting = mask.kind === 'stechen' && mask.draft.operation !== 'einstechen';
+  if (parting !== (task.kind === 'abstechen')) return null;
   return checkValues(maskFields(task), mask.draft);
 }
 
-export function cycleAdvice(c: StepContext, task: StepTask, exact: boolean): string | null {
+export function cycleAdvice(c: StepContext, program: ProgramTask, current: StepTask, exact: boolean): string | null {
   const control = c.ui.control;
   if (control?.mode === 'mask') {
-    if (!exact) return null;
+    const task = maskTask(c, program, current);
+    const row = `N${(control.mask?.index ?? 0) + 1}`;
+    if (!task) return `${row} gehört nicht zu diesem Programm. Brich die Maske mit Esc ab; die Zeile löschst du im Arbeitsplan mit „Schritt löschen“.`;
+    const other = task !== current ? `Du bearbeitest gerade ${row}, „${task.label}“. ` : '';
     const wrong = maskDeviations(c, task);
     if (wrong === null) return 'Das ist eine andere Maske. Brich sie mit Esc ab.';
     const error = control.mask?.errors?.[0];
-    if (wrong.length === 0) return error ? `Die Steuerung meldet: ${error}` : 'Alles eingetragen: Drück „Übernehmen“.';
-    return `Nächstes Feld: ${describeDeviation(wrong[0]!, true)}`;
+    if (wrong.length === 0) return `${other}${error ? `Die Steuerung meldet: ${error}` : other ? 'Das passt so: „Übernehmen“ oder „Abbrechen“.' : 'Alles eingetragen: Drück „Übernehmen“.'}`;
+    if (!exact) return other ? `${other}Dran ist danach „${current.label}“.` : null;
+    return `${other}Nächstes Feld: ${describeDeviation(wrong[0]!, true)}`;
   }
   if (control?.mode === 'plan' && control.marking) return 'Du markierst gerade. Drück „Markieren“ noch einmal, dann geht es weiter.';
-  const found = findStep(activeProgram(c), task);
+  const found = findStep(activeProgram(c), current);
   if (!found || found.deviations.length === 0) return null;
   return `In N${found.index + 1}: ${describeDeviation(found.deviations[0]!, exact)}`;
 }
@@ -358,8 +378,8 @@ export function cycleStep(program: ProgramTask, index: number, text: { goal?: st
     ...(text.tip ? { tip: text.tip } : {}),
     place: 'programm',
     values: () => cycleValues(task),
-    advice: (c, exact) => cycleAdvice(c, task, exact),
-    marks: (c) => cycleMarks(c, task),
+    advice: (c, exact) => cycleAdvice(c, program, task, exact),
+    marks: (c) => cycleMarks(c, program, task),
     done: (c) => (onPart(c, program.partId) && (!text.second || ownProgram(c, program.partId, true)) && c.ui.control?.mode !== 'mask' && stepDone(activeProgram(c), task)) || (text.past?.(c) ?? false),
     ...(text.requires ? { requires: text.requires } : {}),
     ...(text.past ? { quiet: true } : {}),
@@ -405,13 +425,26 @@ export function headerStep(program: ProgramTask, id: string, text: { voll: strin
   };
 }
 
+/** Zyklus zur offenen Maske, wenn der Spieler das ganze Programm selbst schreibt */
+function programMaskTask(c: StepContext, task: ProgramTask): StepTask | null {
+  const mask = c.ui.control?.mask;
+  if (!mask) return null;
+  if (!mask.isNew) {
+    const own = task.steps.find((t) => findStep(activeProgram(c), t)?.index === mask.index);
+    if (own) return own;
+  }
+  // neu: der Zyklus mit dieser Bearbeitung und Richtung, der noch fehlt oder noch nicht stimmt
+  const fitting = task.steps.filter((t) => checkValues(maskFields(t).filter((f) => f.key === 'machining' || f.key === 'direction' || f.key === 'operation'), mask.draft).length === 0);
+  return fitting.find((t) => !stepDone(activeProgram(c), t)) ?? fitting[0] ?? null;
+}
+
 /** Was am ganzen Programm noch fehlt (wenn der Spieler selbst schreibt) */
 export function programAdvice(c: StepContext, task: ProgramTask, exact: boolean): string | null {
   if (!onPart(c, task.partId)) return null;
   const program = activeProgram(c);
   const mask = c.ui.control?.mask;
   if (mask?.context === 'step') {
-    const step = task.steps.find((t) => checkValues(maskFields(t).filter((f) => f.key === 'machining' || f.key === 'direction' || f.key === 'operation'), mask.draft).length === 0);
+    const step = programMaskTask(c, task);
     if (!step || !exact) return null;
     const wrong = maskDeviations(c, step);
     return wrong && wrong.length > 0 ? `${step.label}: ${describeDeviation(wrong[0]!, true)}` : 'Alles eingetragen: Drück „Übernehmen“.';
@@ -441,8 +474,7 @@ export function programMarks(c: StepContext, task: ProgramTask): readonly string
     return wrong.length > 0 ? [fieldMark(wrong[0]!)] : ['soft:Übernehmen'];
   }
   if (control.mask) {
-    const mask = control.mask;
-    const step = task.steps.find((t) => checkValues(maskFields(t).filter((f) => f.key === 'machining' || f.key === 'direction' || f.key === 'operation'), mask.draft).length === 0);
+    const step = programMaskTask(c, task);
     const wrong = step ? maskDeviations(c, step) : null;
     return wrong && wrong.length > 0 ? [fieldMark(wrong[0]!)] : ['soft:Übernehmen'];
   }
@@ -452,7 +484,7 @@ export function programMarks(c: StepContext, task: ProgramTask): readonly string
   for (const t of task.steps) {
     const found = findStep(program, t);
     if (found && found.deviations.length > 0) return [`row:N${found.index + 1}`, 'soft:Ändern'];
-    if (!found) return control.menu === 'main' ? ['soft:Drehen', 'soft:Einfügen'] : [t.kind === 'abstechen' ? 'soft:Stechen' : 'soft:Abspannen'];
+    if (!found) return control.menu === 'main' ? ['soft:Drehen', 'soft:Einfügen'] : [t.kind === 'abstechen' ? 'soft:Abstich' : 'soft:Abspannen'];
   }
   const extra = extraSteps(program, task)[0];
   if (extra !== undefined) return control.selected === extra ? ['soft:Schritt löschen'] : [`row:N${extra + 1}`];

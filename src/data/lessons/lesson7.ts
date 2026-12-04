@@ -29,7 +29,7 @@ const secondProgram = (c: StepContext) => c.game.library.managerPrograms.some((f
 const run = (c: StepContext) => session(c).run;
 /** Das Programm der ersten Seite ist durchgelaufen */
 const firstRan = (c: StepContext) => (onPart(c, PART) && session(c).clamp?.kind !== 'halbfertig' && run(c)?.state === 'fertig') || session(c).fallen !== null || session(c).inspection?.partId === PART || halfOrDone(c) > 0 || stage(c) >= 3;
-const secondZero = (c: StepContext) => session(c).zeroState === 'ok' && onPart(c, PART) && session(c).job?.program.header.workOffset === 'G55';
+const secondZero = (c: StepContext) => session(c).zeroState === 'ok' && onPart(c, PART) && session(c).job?.program.header.workOffset === 'G54';
 const halfClamped = (c: StepContext) => session(c).clamp?.kind === 'halbfertig';
 /** Auf der zweiten Seite ist schon geschnitten worden, oder ein Teil ist ganz fertig */
 const secondBegun = (c: StepContext) => doneParts(c) > 0 || stage(c) >= 3 || session(c).inspection?.side === 2 || (halfClamped(c) && (session(c).clamp!.finished || (run(c) !== null && run(c)!.state !== 'bereit')));
@@ -45,6 +45,15 @@ const lostFirst: LessonStep['fallback'] = (c) => (stage(c) === 2 && idle(c) && h
 
 /** Nicht mehr genug gute oder halbe Teile für den Auftrag: nachfertigen */
 const tooFew: LessonStep['fallback'] = (c) => (stage(c) === 2 && idle(c) && !bothHalves(c) ? 'ausschuss' : null);
+
+/** Weg zurück zum Auftrag im ERP (etwa nach einem Abstecher zum Stahlkontor), dann der Knopf dort */
+function erpMarks(c: StepContext, there: string): readonly string[] {
+  const pc = c.ui.pc;
+  if (!pc) return [];
+  if (pc.site !== 'erp') return pc.site === 'post' ? ['text:im ERP öffnen||sel:.pc-tab[data-site="erp"]'] : ['sel:.pc-tab[data-site="erp"]'];
+  if (pc.erpTab !== 'auftraege') return ['text:Fertigungsaufträge'];
+  return pc.orderId === order(c)?.id ? [there] : ['text:Anzeigen'];
+}
 
 /** Es muss einen offenen Übungsauftrag geben; abgelehnt oder verfallen: Brinkmann fragt noch einmal. */
 function ensureOrder(game: Game, fresh = false): void {
@@ -115,7 +124,7 @@ export const LESSON_7: Lesson = {
     {
       id: 'reservieren', goal: 'Reservier eine Stange S235JR Ø 30', place: 'pc', teaches: ['reservieren'],
       voll: 'Der Kunde verlangt S235JR. Im Lager liegt eine Stange Ø 30, die reicht für beide Kappen. Klick dahinter auf „Reservieren“; es passt nur der bestellte Werkstoff.',
-      marks: (c) => (c.ui.pc?.orderId === order(c)?.id ? ['text:Reservieren'] : ['text:Anzeigen']),
+      marks: (c) => erpMarks(c, 'text:Reservieren'),
       done: (c) => order(c)?.supply != null || stage(c) >= 2,
     },
     {
@@ -126,7 +135,8 @@ export const LESSON_7: Lesson = {
     {
       id: 'freigeben', goal: 'Gib den Auftrag für die Bauer DL 180 frei', place: 'pc', teaches: ['freigeben', 'quests'],
       voll: 'Klick auf „Freigeben für Bauer DL 180“. Damit liegt das Material an der Maschine, und die Zeichnung erscheint dort im Verzeichnis. Rechts am Bildschirmrand siehst du den Auftrag ab jetzt als Karte mit Fortschritt.',
-      marks: ['text:Freigeben für'],
+      advice: (c) => (c.ui.pc && c.ui.pc.site !== 'erp' ? 'Zurück ins ERP: oben auf den Reiter „ERP“, dann beim Auftrag „Anzeigen“.' : null),
+      marks: (c) => erpMarks(c, 'text:Freigeben für'),
       done: (c) => stage(c) >= 2,
       requires: ['annehmen'],
     },
@@ -138,8 +148,8 @@ export const LESSON_7: Lesson = {
       done: (c) => c.ui.place === 'steuerung' || firstProgram(c) || stage(c) >= 3,
     },
     {
-      id: 'kopieren-tipp', goal: 'Schruppzyklen kopieren und zum Schlichten machen', place: 'steuerung', mood: 'zeigt', teaches: ['kopieren', 'schruppen-schlichten'],
-      voll: 'Ein Tipp, der viel Arbeit spart: Ein Schlichtzyklus hat fast dieselben Maße wie der Schruppzyklus davor. Markier also deine fertigen Schruppzyklen, „Kopieren“, ans Ende gehen, „Einfügen“. Dann öffnest du die Kopien und stellst nur Werkzeug, „▽▽▽ Schlichten“, Vorschub und V um.',
+      id: 'kopieren-tipp', goal: 'Schruppzyklus kopieren und zum Schlichten machen', place: 'steuerung', mood: 'zeigt', teaches: ['kopieren', 'schruppen-schlichten'],
+      voll: 'Ein Tipp, der viel Arbeit spart: Ein Schlichtzyklus hat fast dieselben Maße wie der Schruppzyklus davor. Klick den fertigen Schruppzyklus an, „Kopieren“, dann „Einfügen“, und stell in der Kopie nur Werkzeug, „▽▽▽ Schlichten“, Vorschub und V um.',
     },
     {
       id: 'neu1', goal: 'Leg das Programm für Seite 1 an', place: 'manager', teaches: ['neues-programm', 'zeichnungsverzeichnis'],
@@ -151,8 +161,8 @@ export const LESSON_7: Lesson = {
     },
     {
       id: 'programm1', goal: 'Schreib das Programm für Seite 1', place: 'programm', teaches: ['kopieren', 'fase', 'schruppen-schlichten'],
-      voll: 'Erst die beiden Schruppzyklen: planen und längs auf Ø 28 bis Z −23. Markier sie, „Kopieren“, dann „Einfügen“, und stell die Kopien auf SCHLICHTER_35 und „▽▽▽ Schlichten“ um; längs kommt bei Kante 1 die Fase 1 dazu. Zum Schluss das Abstechen bei Z0 −18,5.',
-      normal: 'Ø 28, 18 mm plus 0,5 mm Aufmaß, vorne Fase 1. Die Schruppzyklen kannst du kopieren und auf Schlichten umstellen.',
+      voll: 'Erst die Planfläche: schruppen, kopieren, einfügen und die Kopie zum Schlichten machen. Dann genauso längs auf Ø 28 bis Z −23, beim Schlichten mit Fase 1 an Kante 1. Zum Schluss das Abstechen bei Z0 −18,2.',
+      normal: 'Erst planen, dann längs: Ø 28, 18 mm plus 0,2 mm Aufmaß, vorne Fase 1. Schruppzyklen kannst du kopieren und auf Schlichten umstellen.',
       values: () => programValues(CAP_1),
       advice: (c, exact) => programAdvice(c, CAP_1, exact),
       marks: (c) => (ownProgram(c, PART) ? programMarks(c, CAP_1) : ['mode:PM']),
@@ -229,15 +239,15 @@ export const LESSON_7: Lesson = {
     },
     headerStep(CAP_2, 'kopf2', {
       goal: 'Programmkopf für Seite 2 ausfüllen',
-      voll: 'Doppelklick auf „Programmkopf“: G55, XA 28, ZA 0,5. ZB ist hier nur −9, weil das Teil bloß 18,5 mm lang ist und die Hälfte in den Backen stecken muss.',
-      normal: 'Programmkopf: G55, XA 28, ZA 0,5 und ZB −9, denn das Teil ist kurz.',
+      voll: 'Doppelklick auf „Programmkopf“: G54, XA 28, ZA 0,2. ZB ist −9, das reicht zum Planen, und der Rest steckt sicher in den Backen.',
+      normal: 'Programmkopf: G54, XA 28, ZA 0,2 und ZB −9.',
       teaches: ['programmkopf'],
       requires: ['neu2'],
       past: (c) => secondProgram(c) || stage(c) >= 3,
     }),
     cycleStep(CAP_2, 0, {
       goal: 'Rückseite planen, mit Fase',
-      voll: 'Wie beim Distanzbolzen ein einziger Zyklus: „Drehen“, „Abspannen“, SCHLICHTER_35, „▽▽▽ Schlichten“, Richtung „plan“. X0 ist genau 28, Z0 0,5, Z1 0, X1 −0,8. Bei Kante 3 kommt die Fase 1.',
+      voll: 'Wie beim Distanzbolzen ein einziger Zyklus: „Drehen“, „Abspannen“, SCHLICHTER_35, „▽▽▽ Schlichten“, Richtung „plan“. X0 ist genau 28, Z0 0,2, Z1 0, X1 −0,8. Bei Kante 3 kommt die Fase 1.',
       normal: 'Ein Planzyklus mit dem Schlichter: X0 genau 28, Kante 3 mit Fase 1.',
       teaches: ['planen', 'fase'],
       second: true,
@@ -308,7 +318,7 @@ export const LESSON_7: Lesson = {
       },
       arrow: (c) => (c.ui.control?.wheelAxis === 'Z' ? wheelArrow('Z', -1, 'Handrad −Z') : null),
       done: (c) => session(c).contact !== null || secondZero(c) || secondBegun(c),
-      requires: ['umspannen'], fallback: tooFew,
+      requires: ['umspannen', 'tsm2'], fallback: tooFew,
     },
     {
       id: 'nullpunkt2', goal: 'Setz den Nullpunkt mit dem gemessenen Aufmaß', place: 'jog', teaches: ['nullpunkt-manuell'],
@@ -358,7 +368,7 @@ export const LESSON_7: Lesson = {
         if (!ownProgram(c, PART, true)) return 'Öffne KAPPE_S2 im Programm-Manager.';
         if (s.inspection) return isScrap(c, PART) ? `Das Teil ist Ausschuss: ${badParts(c, PART)[0]}.` : 'Das Teil liegt am Messplatz: messen und „komplett fertig“.';
         if (!clamped(c)) return 'Tür auf, Futter anklicken, Halbteil einlegen, Tür zu.';
-        if (s.zeroState !== 'ok') return faceMove(c)?.text ?? 'Der Nullpunkt G55 fehlt: ankratzen und das Aufmaß eintragen.';
+        if (s.zeroState !== 'ok') return faceMove(c)?.text ?? 'Der Nullpunkt für die Rückseite fehlt: ankratzen und das Aufmaß eintragen.';
         return null;
       },
       marks: (c) => machineMarks(c, 'halbfertig'),
@@ -388,7 +398,7 @@ export const LESSON_7: Lesson = {
     },
     {
       id: 'nachfertigen2', goal: 'Und noch einmal Seite 2', place: 'maschine', hidden: true, teaches: ['zwei-spannungen'],
-      voll: 'Jetzt KAPPE_S2 öffnen, das Halbteil einlegen und wie vorhin fertig drehen. Der Nullpunkt gilt weiter, wenn der Anschlag noch steht; sonst sagt dir die Prüfliste, was fehlt. Am Ende messen und „komplett fertig“.',
+      voll: 'Jetzt KAPPE_S2 öffnen, das Halbteil einlegen und wie vorhin fertig drehen. Seite 1 hat G54 inzwischen neu gesetzt, also kratzt du die Rückseite wieder an. Am Ende messen und „komplett fertig“.',
       advice: (c, exact) => {
         const s = session(c);
         if (!ownProgram(c, PART, true)) return 'Öffne KAPPE_S2 im Programm-Manager.';
@@ -396,7 +406,7 @@ export const LESSON_7: Lesson = {
         if (program) return program;
         if (s.inspection) return isScrap(c, PART) ? `Das Teil ist Ausschuss: ${badParts(c, PART)[0]}.` : 'Das Teil liegt am Messplatz: messen und „komplett fertig“.';
         if (!clamped(c)) return 'Tür auf, Futter anklicken, Halbteil einlegen, Tür zu.';
-        if (s.zeroState !== 'ok') return faceMove(c)?.text ?? 'Der Nullpunkt G55 fehlt: ankratzen und das Aufmaß eintragen.';
+        if (s.zeroState !== 'ok') return faceMove(c)?.text ?? 'Der Nullpunkt für die Rückseite fehlt: ankratzen und das Aufmaß eintragen.';
         return null;
       },
       marks: (c) => (ownProgram(c, PART, true) && c.ui.control?.mode !== 'machine' && programAdvice(c, CAP_2, true) ? programMarks(c, CAP_2) : machineMarks(c, 'halbfertig')),

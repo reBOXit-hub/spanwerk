@@ -247,6 +247,28 @@ class Bot {
     this.tutorial.update(this.ui);
   }
 
+  /** Bei jedem neuen Schritt erst einmal woanders hingehen: Heinz muss den Weg zurück zeigen. */
+  wander = false;
+  private readonly wandered = new Set<string>();
+
+  private detour(): void {
+    const step = this.tutorial.step;
+    const back = this.ui;
+    const key = `${this.tutorial.lesson?.id}/${step?.id}`;
+    if (this.wandered.has(key)) return;
+    this.wandered.add(key);
+    if (!step?.place || step.place === 'werkstatt' || this.ui.place !== 'steuerung' || this.s.busy || this.s.crash) return;
+    this.workshop('materiallager');
+    this.tick();
+    const card = this.tutorial.card()!;
+    if (!card.done) {
+      expect(card.text, `${this.tutorial.lesson?.id}/${step.id}`).toMatch(/Esc|Drehmaschine/);
+      expect(card.marks.length, `${this.tutorial.lesson?.id}/${step.id}`).toBeGreaterThan(0);
+    }
+    this.game.enterMachine();
+    this.ui = back;
+  }
+
   /** Spielt, bis die Lektion zu Ende ist (oder der Schritt `until` dran ist). */
   play(lessonId: string, until = ''): void {
     for (let i = 0; i < 400; i++) {
@@ -257,6 +279,7 @@ class Bot {
       if (this.seen.at(-1) !== `${lessonId}/${id}`) {
         this.seen.push(`${lessonId}/${id}`);
         this.told.push(card.text);
+        if (this.wander) this.detour();
         continue;
       }
       if (card.done) continue;
@@ -616,7 +639,7 @@ const ACTIONS: Readonly<Record<string, (b: Bot) => void>> = {
   einstich: (b) => {
     b.newProgram('FREI', '');
     b.plan();
-    b.edit((p) => p.steps.push({ kind: 'stechen', operation: 'einstechen', tool: 'ABSTECHER_3', edge: 1, F: 0.08, speedMode: 'S', speed: 900, X1: 25, X2: 20, Z0: -10, B: 4, edges: [0, 1, 2, 3].map(() => ({ mode: 'none' as const, value: 0 })) as never }));
+    b.edit((p) => p.steps.push({ kind: 'stechen', operation: 'einstechen', tool: 'ABSTECHER_3', edge: 1, F: 0.08, speedMode: 'S', speed: 900, X1: 25, X2: 20, Z0: -10, B: 4, XR: 0, SR: 0, edges: [0, 1, 2, 3].map(() => ({ mode: 'none' as const, value: 0 })) as never }));
   },
   generator: (b) => {
     b.game.drawings.generate(1, 5);
@@ -628,8 +651,9 @@ const ACTIONS: Readonly<Record<string, (b: Bot) => void>> = {
   feierabend: (b) => b.game.startNextDay(),
 };
 
-function playAll(help: HelpLevel): Bot {
+function playAll(help: HelpLevel, wander = false): Bot {
   const bot = new Bot(help);
+  bot.wander = wander;
   for (const id of LESSON_IDS) {
     expect(bot.tutorial.lesson?.id).toBe(id);
     if (id === 'auftrag' || id === 'rundgang' || id === 'betrieb') bot.workshop();
@@ -683,6 +707,11 @@ describe('Automatischer Spieler', () => {
       bot.play(id);
       expect(bot.game.tutorial.finished, id).toContain(id);
     }
+  }, 120000);
+
+  it('findet nach jedem Abstecher in die Werkstatt zurück und schafft trotzdem alles', () => {
+    const bot = playAll('voll', true);
+    expect(bot.game.tutorial.certificate).toBe(true);
   }, 120000);
 
   it('kommt nach Speichern und Laden mitten in der Lektion weiter', () => {
@@ -825,11 +854,12 @@ describe('Ausschuss', () => {
     expect(extraSteps(program, SPACER_1)).toEqual([2]);
   });
 
-  it('erlaubt jede sinnvolle Reihenfolge, aber nicht schlichten vor schruppen', () => {
+  it('will erst die Planfläche, dann längs, schlichten nach schruppen und abstechen zuletzt', () => {
     const program = buildProgram('A', { ...createDefaultHeader(), XA: 30, ZB: -26, ZI: -46 }, CAP_1);
-    const [planRough, turnRough, planFine, turnFine, cut] = program.steps;
-    program.steps = [planRough!, planFine!, turnRough!, turnFine!, cut!];
+    const [planRough, planFine, turnRough, turnFine, cut] = program.steps;
     expect(programDone(program, CAP_1)).toBe(true);
+    program.steps = [planRough!, turnRough!, planFine!, turnFine!, cut!];
+    expect(orderProblem(program, CAP_1)).toEqual({ earlier: 2, later: 1 });
     program.steps = [planFine!, planRough!, turnRough!, turnFine!, cut!];
     expect(orderProblem(program, CAP_1)).toEqual({ earlier: 1, later: 0 });
     program.steps = [planRough!, turnRough!, cut!, planFine!, turnFine!];
@@ -986,6 +1016,77 @@ describe('Ablauf', () => {
 function sentences(text: string): number {
   return (text.match(/(?<!\d)[.!?](?=\s|$|“)/g) ?? []).length;
 }
+
+describe('Wer vom Weg abweicht', () => {
+  /** einen Tick lang Häkchen zeigen lassen, dann weiter */
+  const settle = (bot: Bot) => {
+    bot.tick();
+    bot.tick(2000);
+    bot.tick();
+  };
+
+  it('überspringt einen Lesetext, wenn man schon tut, was danach kommt', () => {
+    const bot = new Bot('voll');
+    bot.tutorial.startLesson('auftrag');
+    bot.workshop();
+    bot.tick();
+    expect(bot.tutorial.step?.id).toBe('start');
+    expect(bot.tutorial.card()!.canContinue).toBe(true);
+    // ohne „Weiter“ ins Büro an den PC
+    bot.pc('post');
+    bot.tick();
+    expect(bot.tutorial.step?.id).toBe('pc');
+    expect(bot.tutorial.card()!.done).toBe(true);
+    settle(bot);
+    expect(bot.tutorial.step?.id).toBe('mail');
+    expect(bot.tutorial.card()!.marks.some((m) => m.includes('Anfrage') || m.includes('Posteingang'))).toBe(true);
+  });
+
+  it('hakt Schritte ab, die man schon vorher erledigt hat, ohne „Weiter“', () => {
+    const bot = new Bot('voll');
+    bot.tutorial.startLesson('programmieren');
+    bot.toControl();
+    bot.play('programmieren', 'zyklus-anschlagbolzen-1');
+    // gleich Schruppen und Schlichten der Planfläche auf einmal
+    bot.fill(BOLT, 2);
+    settle(bot);
+    expect(bot.tutorial.step?.id).toBe('zyklus-anschlagbolzen-2');
+    settle(bot);
+    expect(bot.tutorial.step?.id).toBe('zyklus-anschlagbolzen-3');
+    expect(bot.tutorial.card()!.canContinue).toBe(false);
+  });
+
+  it('bleibt beim Zyklus der geöffneten Zeile, statt sie umbauen zu wollen', () => {
+    const bot = new Bot('voll');
+    bot.tutorial.startLesson('programmieren');
+    bot.toControl();
+    bot.play('programmieren', 'zyklus-anschlagbolzen-3');
+    expect(bot.tutorial.step?.id).toBe('zyklus-anschlagbolzen-3');
+    // N1 (Planen schruppen) zum Nachsehen öffnen
+    const n1 = bot.game.library.program.steps[0]!;
+    const draft = Object.fromEntries(Object.entries(n1).filter(([, v]) => typeof v !== 'object').map(([k, v]) => [k, String(v)]));
+    bot.control({ mode: 'mask', mask: { context: 'step', kind: 'abspanen', index: 0, isNew: false, draft, picker: false } });
+    bot.tick();
+    const card = bot.tutorial.card()!;
+    expect(card.advice).toContain('N1');
+    expect(card.advice).toContain('Planen schruppen');
+    expect(card.marks).toEqual(['soft:Übernehmen']);
+  });
+
+  it('führt vom Stahlkontor zurück ins ERP zum Freigeben', () => {
+    const bot = new Bot('voll');
+    bot.tutorial.startLesson('auftrag');
+    bot.workshop();
+    bot.play('auftrag', 'freigeben');
+    expect(bot.tutorial.step?.id).toBe('freigeben');
+    bot.pc('material');
+    bot.tick();
+    expect(bot.tutorial.card()!.marks).toEqual(['sel:.pc-tab[data-site="erp"]']);
+    bot.pc('erp', { orderId: order(bot).id });
+    bot.tick();
+    expect(bot.tutorial.card()!.marks).toEqual(['text:Freigeben für']);
+  });
+});
 
 describe('Verständlichkeit', () => {
   it('erklärt jede eingebaute Mechanik', () => {

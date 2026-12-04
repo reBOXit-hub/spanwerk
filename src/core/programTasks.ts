@@ -50,11 +50,8 @@ const DIRECTION_NAMES = { laengs: 'längs', plan: 'plan' } as const;
 
 /** Felder der Maske in ihrer Reihenfolge, samt Bearbeitung und Richtung */
 export function maskFields(task: StepTask): readonly FieldTask[] {
-  if (task.kind === 'abstechen') {
-    const operation: FieldTask = { key: 'operation', label: 'Stechen', value: 'abstechen', why: 'das Teil soll von der Stange getrennt werden', names: { abstechen: 'Abstechen', einstechen: 'Einstechen' } };
-    const before = task.fields.findIndex((f) => f.key === 'X1');
-    return [...task.fields.slice(0, before), operation, ...task.fields.slice(before)];
-  }
+  // Der Abstich-Zyklus hat seine eigene Maske: keine Auswahl Bearbeitung/Richtung
+  if (task.kind === 'abstechen') return task.fields;
   const rough = task.machining === 'schruppen';
   const machining: FieldTask = { key: 'machining', label: 'Bearbeitung', value: task.machining ?? 'schruppen', why: rough ? 'erst grob, mit Aufmaß' : 'jetzt auf Fertigmaß', names: MACHINING_NAMES };
   const direction: FieldTask = { key: 'direction', label: 'Richtung', value: task.kind, why: task.kind === 'plan' ? 'die Stirnseite wird quer zur Achse bearbeitet' : 'der Mantel wird entlang der Achse bearbeitet', names: DIRECTION_NAMES };
@@ -119,7 +116,11 @@ export function extraSteps(program: Program, task: ProgramTask): number[] {
   return program.steps.map((_, i) => i).filter((i) => !used.has(i));
 }
 
-/** Reihenfolge, die wirklich zählt: erst schruppen, dann dieselbe Fläche schlichten, abstechen zuletzt */
+/**
+ * Reihenfolge, die zählt: erst die Planfläche (schruppen, dann schlichten), danach längs (schruppen,
+ * dann schlichten), abstechen zuletzt. Geplant wird zuerst, damit ein zu weit ausgespanntes Teil
+ * erst auf Länge kommt, bevor der Längszyklus an der Stirnseite ansetzt.
+ */
 export function orderProblem(program: Program, task: ProgramTask): { later: number; earlier: number } | null {
   const places = task.steps.flatMap((t) => {
     const found = findStep(program, t);
@@ -127,7 +128,10 @@ export function orderProblem(program: Program, task: ProgramTask): { later: numb
   });
   for (const a of places) {
     for (const b of places) {
-      const before = (b.t.kind === 'abstechen' && a.t.kind !== 'abstechen') || (a.t.kind === b.t.kind && a.t.machining === 'schruppen' && b.t.machining === 'schlichten');
+      const before =
+        (b.t.kind === 'abstechen' && a.t.kind !== 'abstechen') ||
+        (a.t.kind === 'plan' && b.t.kind === 'laengs') ||
+        (a.t.kind === b.t.kind && a.t.machining === 'schruppen' && b.t.machining === 'schlichten');
       if (before && a.index > b.index) return { earlier: a.index, later: b.index };
     }
   }
@@ -166,7 +170,7 @@ export function buildProgram(name: string, header: ProgramHeader, task: ProgramT
       return value > 0 ? { mode: t.fields.find((f) => f.key === `edge${i}Mode`)?.value === 'radius' ? 'radius' : 'chamfer', value } : none;
     };
     if (t.kind === 'abstechen') {
-      return { kind: 'stechen', operation: 'abstechen', tool: String(tool), edge: 1, F: get('F', 0.08), speedMode: mode, speed: get('speed', 900), X1: get('X1', 0), X2: get('X2', 0), Z0: get('Z0', 0), B: 0, edges: [edge(0), edge(1), none, none] } satisfies StechenStep;
+      return { kind: 'stechen', operation: 'abstechen', tool: String(tool), edge: 1, F: get('F', 0.08), speedMode: mode, speed: get('speed', 150), X1: get('X1', 0), X2: get('X2', 0), Z0: get('Z0', 0), B: 0, XR: get('XR', 0), SR: get('SR', 0), edges: [edge(0), edge(1), none, none] } satisfies StechenStep;
     }
     return {
       kind: 'abspanen', tool: String(tool), edge: 1, F: get('F', 0.2), speedMode: mode, speed: get('speed', 200), machining: t.machining ?? 'schruppen', direction: t.kind,

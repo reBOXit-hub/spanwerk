@@ -41,7 +41,7 @@ export interface PartSpec {
 }
 
 /** Aufmaß an der Rückseite für die zweite Aufspannung */
-export const SETUP2_ALLOWANCE = 0.5;
+export const SETUP2_ALLOWANCE = 0.2;
 
 const FITS: Readonly<Record<Fit, readonly (readonly [number, number])[]>> = {
   h9: [[10, 0.036], [18, 0.043], [30, 0.052], [50, 0.062], [80, 0.074]],

@@ -265,6 +265,8 @@ export class Tutorial {
   private tipOpen = false;
   /** Beim Betreten war die Aufgabe schon erfüllt */
   private already: boolean | null = null;
+  /** Lesetext: War die Aufgabe des nächsten Schritts beim Betreten schon erfüllt? */
+  private ahead: boolean | null = null;
   /** Nach dem Nachholen einer Voraussetzung geht es hier weiter */
   private resume: number | null = null;
   /** Hinweis beim Nachholen */
@@ -395,12 +397,14 @@ export class Tutorial {
 
   // ------------------------------------------------------------ Ablauf
 
-  private enter(index: number): void {
+  /** keep = Zählstand behalten (der Spieler hat den Schritt schon während des Lesetexts davor erledigt) */
+  private enter(index: number, keep = false): void {
     this.index = index;
     this.phase = 'schritt';
     this.already = null;
+    this.ahead = null;
     this.tipOpen = false;
-    this.baseline = new Map(this.game.actions);
+    if (!keep) this.baseline = new Map(this.game.actions);
     this.lastProgress = this.now();
     const step = this.lesson?.steps[index] ?? null;
     this.game.tutorial.step = step?.id ?? null;
@@ -416,6 +420,13 @@ export class Tutorial {
     };
   }
 
+  /** Nächster Schritt im normalen Ablauf (Nachhol-Schritte liegen daneben) */
+  private nextIndex(lesson: Lesson): number {
+    let next = this.index + 1;
+    if (!lesson.steps[this.index]?.hidden) while (lesson.steps[next]?.hidden) next++;
+    return next;
+  }
+
   private advance(): void {
     const lesson = this.lesson;
     if (!lesson) return;
@@ -426,9 +437,7 @@ export class Tutorial {
       this.enter(target);
       return;
     }
-    let next = this.index + 1;
-    // Nachhol-Schritte liegen neben dem normalen Weg
-    if (!lesson.steps[this.index]?.hidden) while (lesson.steps[next]?.hidden) next++;
+    const next = this.nextIndex(lesson);
     if (next < lesson.steps.length) {
       this.enter(next);
       return;
@@ -496,7 +505,21 @@ export class Tutorial {
     }
     if (!step.done) {
       // reine Lesetexte gibt es bei wenig Hilfe nur, wenn sie eigens dafür geschrieben sind
-      if (this.help === 'wenig' && step.wenig === undefined && !step.hidden) this.advance();
+      if (this.help === 'wenig' && step.wenig === undefined && !step.hidden) {
+        this.advance();
+        return;
+      }
+      // Hat der Spieler schon getan, was als Nächstes kommt, geht es ohne „Weiter“ dorthin, gleich mit Häkchen.
+      const next = this.nextIndex(lesson);
+      const following = this.resume === null && !step.hidden ? lesson.steps[next] : undefined;
+      if (!following?.done) return;
+      const ok = following.done(c);
+      if (this.ahead === null) this.ahead = ok;
+      else if (ok && !this.ahead) {
+        this.enter(next, true);
+        this.phase = 'erledigt';
+        this.doneAt = this.now();
+      } else if (!ok) this.ahead = false;
       return;
     }
     const ok = step.done(c);
@@ -506,8 +529,9 @@ export class Tutorial {
       if (!this.tipOpen && this.help === 'normal' && this.now() - this.lastProgress > TIP_AFTER_MS) this.tipOpen = true;
       return;
     }
-    if (this.already) {
-      if (this.help === 'wenig' || this.resume !== null || step.quiet) this.advance();
+    // schon erledigt: kurz abhaken und von selbst weiter, ohne dass man „Weiter“ drücken muss
+    if (this.already && (this.help === 'wenig' || this.resume !== null || step.quiet)) {
+      this.advance();
       return;
     }
     this.phase = 'erledigt';
@@ -584,8 +608,8 @@ export class Tutorial {
       values: !route && exact ? (step.values?.(c) ?? []) : [],
       learned: [],
       marks: route ? (help === 'wenig' && !this.tipOpen ? [] : route.marks) : exact && !done ? marks : [],
-      canContinue: !step.done || this.already === true,
-      continueLabel: this.already === true ? 'Weiter (schon erledigt)' : 'Weiter',
+      canContinue: !step.done,
+      continueLabel: 'Weiter',
       canTip: help !== 'voll' && !this.tipOpen && step.done !== undefined && !done,
       done,
       mood: done ? 'freut' : (step.mood ?? 'normal'),

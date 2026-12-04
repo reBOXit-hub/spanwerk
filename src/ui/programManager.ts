@@ -4,6 +4,7 @@ import {
   cleanProgramName,
   deleteFolder,
   emptyProgram,
+  freeCopyName,
   folderDepth,
   folderName,
   isInside,
@@ -47,7 +48,9 @@ export interface ProgramManagerHost {
 type Form =
   | { type: 'programm'; name: string; materialId: string; partId: string }
   | { type: 'ordner'; name: string }
-  | { type: 'umbenennen'; name: string };
+  | { type: 'umbenennen'; name: string }
+  /** Einfügen, aber der Name ist im Zielordner schon vergeben */
+  | { type: 'einfuegen'; name: string; taken: string };
 
 function uniqueId(programs: readonly ManagedProgram[]): string {
   const ids = new Set(programs.map((p) => p.id));
@@ -168,7 +171,9 @@ export class ProgramManager {
     }
     const name = cleanProgramName(form.name);
     if (!name) return this.fail('Gib dem Programm einen Namen.');
-    if (this.nameTaken(name, form.type === 'umbenennen' ? this.selectedId : null)) return this.fail(`Ein Programm „${name}“ gibt es in diesem Ordner schon.`);
+    const except = form.type === 'umbenennen' ? this.selectedId : form.type === 'einfuegen' && this.clipboard?.action === 'cut' ? this.clipboard.file.id : null;
+    if (this.nameTaken(name, except)) return this.fail(`Ein Programm „${name}“ gibt es in diesem Ordner schon.`);
+    if (form.type === 'einfuegen') return this.place(name);
     if (form.type === 'umbenennen') {
       this.programs = this.programs.map((p) => (p.id === this.selectedId ? { ...p, program: { ...p.program, name } } : p));
       this.form = null;
@@ -211,20 +216,31 @@ export class ProgramManager {
     this.render();
   }
 
+  /** Einfügen; ist der Name im Ordner schon vergeben, fragt ein Fenster nach einem neuen (Vorschlag „(1)“). */
   private paste(): void {
     if (!this.clipboard) return;
     const { action, file } = this.clipboard;
-    let name = file.program.name;
+    const name = file.program.name;
+    if (action === 'cut' && !this.programs.some((p) => p.id === file.id)) return this.fail('Das Programm gibt es nicht mehr.');
+    const except = action === 'cut' ? file.id : null;
+    if (!this.nameTaken(name, except)) return this.place(name);
+    this.openForm({ type: 'einfuegen', name: freeCopyName(name, (n) => this.nameTaken(n, except)), taken: name });
+    this.note = `„${name}“ gibt es in diesem Ordner schon. Zwei Programme mit demselben Namen in einem Ordner gehen nicht: Gib einen anderen Namen ein.`;
+    this.error = true;
+    this.render();
+  }
+
+  /** Programm aus der Zwischenablage unter diesem Namen in den offenen Ordner legen */
+  private place(name: string): void {
+    if (!this.clipboard) return;
+    const { action, file } = this.clipboard;
+    this.form = null;
     if (action === 'cut') {
-      const still = this.programs.find((p) => p.id === file.id);
-      if (!still) return this.fail('Das Programm gibt es nicht mehr.');
-      if (this.nameTaken(name, file.id)) return this.fail(`Ein Programm „${name}“ gibt es in diesem Ordner schon.`);
-      this.programs = this.programs.map((p) => (p.id === file.id ? { ...p, folder: this.folder } : p));
+      this.programs = this.programs.map((p) => (p.id === file.id ? { ...p, folder: this.folder, program: { ...p.program, name } } : p));
       this.selectedId = file.id;
       this.clipboard = null;
       return this.commit(`${name} verschoben.`);
     }
-    for (let n = 1; this.nameTaken(name, null); n++) name = `${file.program.name}_KOPIE${n > 1 ? n : ''}`;
     const copy: ManagedProgram = { ...structuredClone(file), id: uniqueId(this.programs), folder: this.folder };
     copy.program.name = name;
     this.programs.push(copy);
@@ -324,7 +340,7 @@ export class ProgramManager {
 
   private renderForm(form: Form): HTMLElement {
     const box = el('div', 'dt-manager-form');
-    const title = form.type === 'programm' ? `Neues Programm in „${folderName(this.folder)}“` : form.type === 'ordner' ? `Neuer Ordner in „${folderName(this.folder)}“` : 'Umbenennen';
+    const title = form.type === 'programm' ? `Neues Programm in „${folderName(this.folder)}“` : form.type === 'ordner' ? `Neuer Ordner in „${folderName(this.folder)}“` : form.type === 'einfuegen' ? `„${form.taken}“ gibt es hier schon` : 'Umbenennen';
     box.append(el('div', 'dt-title', title));
     const grid = el('div', 'dt-form');
     const label = (text: string) => {

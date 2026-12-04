@@ -4,6 +4,7 @@ import {
   createTutorialT3Setup1,
   createTutorialT3Setup2,
   EXAMPLE_MATERIAL_ID,
+  planFirst,
 } from '../data/examplePrograms';
 
 import { DEFAULT_FOLDERS, normalizeFolders, TUTORIAL_FOLDER } from '../cnc/programLibrary';
@@ -96,7 +97,10 @@ function normalizeStep(value: unknown): ProgramStep | null {
     ) return null;
     const edges = normalizeEdges(value.edges, 4);
     if (!edges) return null;
-    return { ...value, edges } as unknown as StechenStep;
+    // XR/SR gibt es erst seit dem eigenen Abstich-Zyklus: ältere Programme laufen ohne Reduzierung
+    const XR = typeof value.XR === 'number' && Number.isFinite(value.XR) ? value.XR : 0;
+    const SR = typeof value.SR === 'number' && Number.isFinite(value.SR) ? value.SR : 0;
+    return { ...value, edges, XR, SR } as unknown as StechenStep;
   }
   if (value.kind !== 'abspanen' || typeof value.tool !== 'string') return null;
   if (value.direction === 'abstechen') {
@@ -114,6 +118,8 @@ function normalizeStep(value: unknown): ProgramStep | null {
       X2: typeof value.X1 === 'number' ? value.X1 : 0,
       Z0: typeof value.Z0 === 'number' ? value.Z0 : 0,
       B: 0,
+      XR: 0,
+      SR: 0,
       edges: edges as StechenStep['edges'],
     };
   }
@@ -190,15 +196,35 @@ function makeRoomForJaws(file: ManagedProgram): void {
   if (file.id === 't3-distanzbolzen-s1' && h.ZB === -42 && h.ZI === -45) Object.assign(h, { ZB: -46, ZI: -60 });
   if (file.id === 't3-distanzbolzen-s2' && h.ZB === -37 && h.ZI === -40) Object.assign(h, { ZB: -25 });
   addAllowance(file);
+  faceBeforeTurning(file);
+  partOffWithReduction(file);
 }
 
-/** T3 bekam in M3 0,5 mm Aufmaß für die zweite Seite: unveränderte alte Zyklen nachziehen. */
+/** Tutorial-Abstiche liefen früher mit fester Drehzahl 900: unverändert auf vc 150 mit XR 3 / SR 500 umstellen. */
+function partOffWithReduction(file: ManagedProgram): void {
+  if (file.id !== 't2-anschlagbolzen' && file.id !== 't3-distanzbolzen-s1') return;
+  for (const step of file.program.steps) {
+    if (step.kind !== 'stechen' || step.operation !== 'abstechen') continue;
+    if (step.speedMode === 'S' && step.speed === 900 && step.XR === 0) Object.assign(step, { speedMode: 'V', speed: 150, XR: 3, SR: 500 });
+  }
+}
+
+/** Im Tutorial wird erst die Planfläche fertig gedreht, dann längs: alte T2-Reihenfolge nachziehen. */
+function faceBeforeTurning(file: ManagedProgram): void {
+  if (file.id !== 't2-anschlagbolzen') return;
+  const [, second, third] = file.program.steps;
+  if (second?.kind === 'abspanen' && second.direction === 'laengs' && third?.kind === 'abspanen' && third.direction === 'plan') file.program.steps = planFirst(file.program.steps);
+}
+
+/** T3 bekam Aufmaß für die zweite Seite (heute 0,2 mm), G54 und 10 mm Ausspannlänge: unveränderte alte Werte nachziehen. */
 function addAllowance(file: ManagedProgram): void {
   const { header, steps } = file.program;
   if (file.id === 't3-distanzbolzen-s1') {
     const cutoff = steps.find((step) => step.kind === 'stechen' && step.operation === 'abstechen');
-    if (cutoff?.kind !== 'stechen' || cutoff.Z0 !== -40) return;
-    cutoff.Z0 = -40.5;
+    if (cutoff?.kind !== 'stechen') return;
+    if (cutoff.Z0 === -40.5) cutoff.Z0 = -40.2;
+    if (cutoff.Z0 !== -40) return;
+    cutoff.Z0 = -40.2;
     steps.forEach((step, index) => {
       if (step.kind !== 'abspanen') return;
       if (step.Z1 === -40) step.Z1 = -41;
@@ -206,10 +232,12 @@ function addAllowance(file: ManagedProgram): void {
     });
   }
   const face = steps[0];
-  if (file.id === 't3-distanzbolzen-s2' && header.ZA === 0 && face?.kind === 'abspanen' && face.Z0 === 0.2) {
-    header.ZA = 0.5;
-    face.Z0 = 0.5;
+  if (file.id !== 't3-distanzbolzen-s2' || face?.kind !== 'abspanen') return;
+  if ((header.ZA === 0 && face.Z0 === 0.2) || (header.ZA === 0.5 && face.Z0 === 0.5)) {
+    header.ZA = 0.2;
+    face.Z0 = 0.2;
   }
+  if (header.workOffset === 'G55' && header.ZB === -25) Object.assign(header, { workOffset: 'G54', ZB: -10 });
 }
 
 export function createTutorialPrograms(): ManagedProgram[] {

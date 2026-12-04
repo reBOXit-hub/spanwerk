@@ -107,7 +107,7 @@ export function normalizeFolders(value: unknown, usedFolders: readonly string[])
   return sortFolders([...all]);
 }
 
-/** Programmname wie an der Steuerung: Großbuchstaben, Ziffern, Unterstrich */
+/** Programmname wie an der Steuerung: Großbuchstaben, Ziffern, Unterstrich, Klammern für „(1)“ */
 export function cleanProgramName(name: string): string {
   return name
     .trim()
@@ -116,8 +116,18 @@ export function cleanProgramName(name: string): string {
     .replace(/Ö/g, 'OE')
     .replace(/Ü/g, 'UE')
     .replace(/ß/g, 'SS')
-    .replace(/[^A-Z0-9_]/g, '_')
+    .replace(/[^A-Z0-9_()]/g, '_')
     .slice(0, 24);
+}
+
+/** Freier Name für eine Kopie wie im Explorer: NAME(1), NAME(2) … (ein altes „(n)“ wird ersetzt) */
+export function freeCopyName(name: string, taken: (candidate: string) => boolean): string {
+  const base = name.replace(/\(\d+\)$/, '');
+  for (let n = 1; ; n++) {
+    const suffix = `(${n})`;
+    const candidate = `${base.slice(0, 24 - suffix.length)}${suffix}`;
+    if (!taken(candidate)) return candidate;
+  }
 }
 
 /** Leeres Programm: nur der Programmkopf mit Startwerten */

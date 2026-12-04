@@ -86,6 +86,8 @@ const fmt = (v: number, digits = 2) => formatDecimal(v, digits);
 /** Drehzahl an einem Durchmesser, begrenzt durch S1 und die Maschine. */
 export function effectiveRpm(move: Move, diameter: number, s1: number, machine: MachineData): number {
   const limit = Math.min(s1, machine.maxRpm);
+  // Abstechen: ab XR nur noch die reduzierte Drehzahl SR, damit das Teil am Ende nicht herumgeschleudert wird
+  if (move.reduce && diameter <= move.reduce.diameter + 1e-9) return Math.min(move.reduce.rpm, machine.maxRpm);
   if (move.speedMode === 'S') return Math.min(move.speed, machine.maxRpm);
   // Bohrwerkzeuge in der Mitte: vc gilt am Werkzeug-Ø, die Drehzahl bleibt fest
   const d = move.toolDiameter ?? diameter;
@@ -470,7 +472,9 @@ function addStepChecks(
       });
     }
 
-    const range = tool.cuttingMaterial === 'HM' ? material.vcCarbide : material.vcHss;
+    const base = tool.cuttingMaterial === 'HM' ? material.vcCarbide : material.vcHss;
+    // Stechen und Abstechen: schmale Schneide, schlechte Spanabfuhr – man nimmt etwa 70 % der Drehwerte
+    const range = base && tool.kind === 'abstecher' ? ([Math.round(base[0] * 0.7), Math.round(base[1] * 0.7)] as const) : base;
     if (step.speedMode === 'V' && range) {
       if (step.speed > range[1]) {
         issues.push({

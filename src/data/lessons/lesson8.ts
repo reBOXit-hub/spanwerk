@@ -54,15 +54,15 @@ export const LESSON_8: Lesson = {
     },
     {
       id: 'einstich', goal: 'Leg in einem freien Programm einen Einstich an', place: 'programm', teaches: ['einstechen', 'neues-programm'],
-      voll: 'Einen Zyklus kennst du noch nicht: den Einstich, eine Nut am Umfang. Leg im PM ein freies Programm ohne Zeichnung an, dann „Drehen“, „Stechen“ und oben „Einstechen“ wählen. B ist die Breite, sie darf nicht kleiner sein als die Schneide, also mindestens 3.',
-      normal: 'Freies Programm anlegen, „Drehen → Stechen“ und „Einstechen“ wählen. Die Breite B ist mindestens so groß wie die Schneide.',
-      values: () => [['Stechen', 'Einstechen'], ['X1 (Außen-Ø)', '25'], ['X2 (Grund-Ø)', '20'], ['Z0 (Kante)', '−10'], ['B (Breite)', '4']],
+      voll: 'Einen Zyklus kennst du noch nicht: den Einstich, eine Nut am Umfang. Leg im PM ein freies Programm ohne Zeichnung an, dann „Drehen“ und „Einstich“. B ist die Breite, sie darf nicht kleiner sein als die Schneide, also mindestens 3.',
+      normal: 'Freies Programm anlegen, dann „Drehen → Einstich“. Die Breite B ist mindestens so groß wie die Schneide.',
+      values: () => [['X1 (Außen-Ø)', '25'], ['X2 (Grund-Ø)', '20'], ['Z0 (Kante)', '−10'], ['B (Breite)', '4']],
       marks: (c) => {
         const control = c.ui.control;
         if (control?.mode === 'manager') return control.manager?.form ? ['soft:Übernehmen'] : ['soft:Neu'];
-        if (control?.mask) return control.mask.draft.operation === 'einstechen' ? ['soft:Übernehmen'] : ['field:operation'];
+        if (control?.mask) return control.mask.draft.operation === 'einstechen' ? ['soft:Übernehmen'] : ['soft:Abbrechen'];
         if (activeProgram(c).steps.length > 0 && c.game.library.partId !== '') return ['mode:PM'];
-        return control?.menu === 'main' ? ['soft:Drehen'] : ['soft:Stechen'];
+        return control?.menu === 'main' ? ['soft:Drehen'] : ['soft:Einstich'];
       },
       done: (c) => c.ui.control?.mode !== 'mask' && activeProgram(c).steps.some((s) => s.kind === 'stechen' && s.operation === 'einstechen'),
     },

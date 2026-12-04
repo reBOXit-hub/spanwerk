@@ -117,6 +117,10 @@ export interface StechenStep {
   Z0: number;
   /** Einstichbreite; beim Abstechen unbenutzt */
   B: number;
+  /** Abstechen: ab diesem Ø läuft die Spindel nur noch mit SR (0 = keine Reduzierung); beim Einstechen unbenutzt */
+  XR: number;
+  /** Abstechen: reduzierte Drehzahl in 1/min unterhalb von XR, damit das Teil zum Schluss nicht wegfliegt */
+  SR: number;
   /** Vier Einstichkanten; beim Abstechen werden nur die ersten zwei verwendet. */
   edges: FourEdges;
 }
@@ -229,14 +233,18 @@ export function createDefaultStechen(
     operation,
     tool: 'ABSTECHER_3',
     edge: 1,
-    F: 0.12,
-    speedMode: 'S',
-    speed: 1200,
+    F: operation === 'abstechen' ? 0.08 : 0.12,
+    // Abstechen mit konstanter vc, zur Mitte hin begrenzt XR/SR die Drehzahl; Einstechen mit fester Drehzahl
+    speedMode: operation === 'abstechen' ? 'V' : 'S',
+    speed: operation === 'abstechen' ? 150 : 1200,
     X1: header.XA,
-    X2: 0,
+    // Abstich bis zur Mitte; ein Einstich ist eine Nut, darum 2 mm tief (Radius) als Startwert
+    X2: operation === 'einstechen' ? Math.max(0, header.XA - 4) : 0,
     // nur ein Startwert, die Lage gehört zur Zeichnung; vor den Backen bleibt Platz für die Schneide
     Z0: Math.max(header.ZB + 3, -10),
     B: operation === 'einstechen' ? 3 : 0,
+    XR: operation === 'abstechen' ? 3 : 0,
+    SR: operation === 'abstechen' ? 500 : 0,
     edges: [
       { mode: 'none', value: 0 },
       { mode: 'none', value: 0 },
@@ -425,7 +433,7 @@ function validateStechen(s: StechenStep, index: number, h: ProgramHeader, tools:
   if (!tool) add('fehler', 'T', `${nr}: Werkzeug „${s.tool}“ gibt es nicht.`);
   else if (tool.kind !== 'abstecher') add('fehler', 'T', `${nr}: Für Stechen brauchst du einen Abstechmeißel.`);
   if (s.edge !== 1) add('fehler', 'D', `${nr}: Das Werkzeug hat nur die Schneide D1.`);
-  if (![s.F, s.speed, s.X1, s.X2, s.Z0, s.B].every(Number.isFinite)) {
+  if (![s.F, s.speed, s.X1, s.X2, s.Z0, s.B, s.XR, s.SR].every(Number.isFinite)) {
     add('fehler', null, `${nr}: Alle Maße und Schnittwerte müssen gültige Zahlen sein.`);
     return;
   }
@@ -439,6 +447,13 @@ function validateStechen(s: StechenStep, index: number, h: ProgramHeader, tools:
     add('fehler', 'X2', `${nr}: X1 muss größer als X2 sein; X2 ist der Ziel-Ø (beim Abstechen bis Mitte 0).`);
   }
   if (s.operation === 'abstechen') {
+    if (s.XR < 0) add('fehler', 'XR', `${nr}: XR darf nicht negativ sein (0 = keine Drehzahlreduzierung).`);
+    else if (s.XR > 0 && s.SR <= 0) add('fehler', 'SR', `${nr}: Ab XR = ${fmt(s.XR)} braucht die Spindel eine Drehzahl SR größer als 0.`);
+    else if (s.XR > 0 && s.XR >= s.X1) add('warnung', 'XR', `${nr}: XR = ${fmt(s.XR)} liegt nicht unter X1 = ${fmt(s.X1)}; die Drehzahl ist dann von Anfang an reduziert.`);
+    if (s.XR > 0 && s.XR <= s.X2) add('warnung', 'XR', `${nr}: XR = ${fmt(s.XR)} wird nie erreicht, weil nur bis X2 = ${fmt(s.X2)} gestochen wird.`);
+    if (s.speedMode === 'V' && s.X2 <= 0 && s.XR === 0) {
+      add('warnung', 'XR', `${nr}: Mit konstanter vc dreht die Spindel zur Mitte hin bis S1 hoch. Mit XR und SR die Drehzahl am Ende begrenzen.`);
+    }
     // die Schneide liegt ganz links von Z0 (Z0 ist die fertige Teilseite)
     const minZ = s.Z0 - (tool?.cuttingWidth ?? 0);
     if (minZ < h.ZB) add('fehler', 'Z0', `${nr}: Die Schneide reicht bis Z ${fmt(minZ)} hinter die Bearbeitungsgrenze ZB = ${fmt(h.ZB)}.`);

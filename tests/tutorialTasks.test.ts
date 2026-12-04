@@ -57,10 +57,10 @@ describe('Aufgabenprüfung', () => {
 
   it('nennt genau das falsche Feld mit Begründung', () => {
     const p = program();
-    const step = p.steps[1]!;
+    const step = p.steps[2]!;
     if (step.kind === 'abspanen') step.X1 = 10;
-    expect(stepDone(p, BOLT.steps[1]!)).toBe(false);
-    const found = findStep(p, BOLT.steps[1]!)!;
+    expect(stepDone(p, BOLT.steps[2]!)).toBe(false);
+    const found = findStep(p, BOLT.steps[2]!)!;
     expect(found.deviations.map((d) => d.field.key)).toEqual(['X1']);
     expect(describeDeviation(found.deviations[0]!, true)).toBe('X1 (Fertig-Ø) steht auf 10, gebraucht wird 20: die Zeichnung verlangt Ø 20, und X ist immer ein Durchmesser.');
     expect(describeDeviation(found.deviations[0]!, false)).not.toContain('gebraucht wird');
@@ -80,8 +80,11 @@ describe('Aufgabenprüfung', () => {
 
   it('prüft auch die Eingaben in der offenen Maske', () => {
     const task = BOLT.steps[4]!;
-    expect(checkValues(task.fields, { tool: 'ABSTECHER_3', F: '0,08', speedMode: 'S', speed: '900', X1: '25', X2: '0', Z0: '−30' }).map((d) => d.field.key)).toEqual([]);
-    expect(checkValues(task.fields, { tool: 'ABSTECHER_3', F: '0,08', speedMode: 'S', speed: '900', X1: '25', X2: '', Z0: '-28' }).map((d) => d.field.key)).toEqual(['X2', 'Z0']);
+    const good = { tool: 'ABSTECHER_3', F: '0,08', speedMode: 'V', speed: '150', X1: '25', X2: '0', Z0: '−30', XR: '3', SR: '500' };
+    expect(checkValues(task.fields, good).map((d) => d.field.key)).toEqual([]);
+    expect(checkValues(task.fields, { ...good, X2: '', Z0: '-28' }).map((d) => d.field.key)).toEqual(['X2', 'Z0']);
+    // feste Drehzahl ohne Reduzierung: Das Tutorial will vc mit XR/SR
+    expect(checkValues(task.fields, { ...good, speedMode: 'S', speed: '900', XR: '0', SR: '0' }).map((d) => d.field.key)).toEqual(['speedMode', 'speed', 'XR', 'SR']);
   });
 
   it('verlangt das Abstechen am Schluss', () => {

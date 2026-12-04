@@ -27,11 +27,12 @@ function scope(root: ParentNode): ParentNode {
   return top ?? root;
 }
 
+/** Genauer Name zuerst: „speed“ soll das Drehzahlfeld treffen, nicht die Umschaltung „speedMode“ davor. */
 function byData(root: ParentNode, attribute: string, value: string): Element[] {
-  return [...root.querySelectorAll(`[data-${attribute}]`)].filter((node) => {
-    const name = (node as HTMLElement).dataset[attribute] ?? '';
-    return (name === value || (value.length > 2 && name.startsWith(value))) && visible(node);
-  });
+  const nodes = [...root.querySelectorAll(`[data-${attribute}]`)].filter(visible);
+  const name = (node: Element) => (node as HTMLElement).dataset[attribute] ?? '';
+  const exact = nodes.filter((node) => name(node) === value);
+  return exact.length > 0 || value.length <= 2 ? exact : nodes.filter((node) => name(node).startsWith(value));
 }
 
 export function findMarked(root: ParentNode, mark: string): Element[] {

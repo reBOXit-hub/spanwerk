@@ -29,7 +29,7 @@ export const ABSPANEN_HELP: Readonly<Record<string, string>> = {
   S: 'Feste Drehzahl in 1/min.',
   machining: '▽ Schruppen: viele Schnitte bis aufs Aufmaß. ▽▽▽ Schlichten: ein Schnitt auf Fertigmaß.',
   direction: 'Längs und Plan bearbeiten Flächen. Gerade fährt eine Fase; Abstechen trennt das Teil mit dem 3-mm-Werkzeug.',
-  abstechen: 'Einfacher Abstich: radial bis zur Drehmitte. X0 ist der Außendurchmesser, Z0 die gewünschte Trennfläche.',
+  abstechen: 'Abstich: radial bis zur Drehmitte. Ab XR dreht die Spindel nur noch mit SR, damit das Teil am Ende nicht wegfliegt.',
   gerade: 'Fährt eine Gerade zwischen den Punkten X0/Z0 und X1/Z1. So programmierst du im Tutorial zum Beispiel eine Fase.',
   X0: 'Startdurchmesser (Ø). Beim Planen liegt hier auch die Fase an Ecke 3: dann genau den Außen-Ø des Teils eingeben.',
   Z0: 'Start in Z: dort, wo das Material beginnt.',

@@ -142,6 +142,7 @@ export class PcBrowser {
       const unread = s.id === 'post' ? this.game.orders.unread : 0;
       const b = el('button', s.id === this.site ? 'pc-tab on' : 'pc-tab', unread > 0 ? `${s.tab} (${unread})` : s.tab);
       b.type = 'button';
+      b.dataset.site = s.id;
       b.addEventListener('click', () => this.go(s.id));
       tabs.append(b);
     }

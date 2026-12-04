@@ -57,7 +57,7 @@ export const TESTBENCH_CSS = `
 .dt-softkey:disabled { color:${P.concrete}; cursor:default; background:${P.machineGrey}; border-color:${P.machineGrey}; }
 .dt-softkey .dt-key { position:absolute; left:2px; top:0; font-size:8px; color:${P.woodDark}; }
 .dt-softkey:disabled .dt-key { color:${P.concrete}; }
-.dt-softkey.dt-empty { visibility:hidden; }
+.dt-softkey.dt-empty { opacity:0.45; }
 .dt-machine-keys { position:absolute; z-index:10; ${box(LAYOUT.machineKeys)} display:grid;
   grid-template-columns:repeat(6, 1fr); gap:3px; padding:3px 4px; pointer-events:auto;
   background:linear-gradient(180deg, #565f68, #363d44); border-radius:4px; box-shadow:inset 0 1px 0 #ffffff38, inset 0 -2px 3px #00000066, 0 0 0 1px ${P.night}; }

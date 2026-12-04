@@ -15,10 +15,16 @@ export interface PlateType {
 export function plateType(tool: Pick<ToolData, 'kind' | 'insertAngle' | 'noseRadius' | 'cuttingWidth'>): PlateType | null {
   const text = (v: number) => String(v).replace('.', ',');
   // Bohrstangen nehmen dieselben Wendeplatten wie die Drehmeißel außen
+  if (tool.kind === 'drehen-aussen' && tool.insertAngle === 0) {
+    return { key: `rund-${2 * tool.noseRadius}`, label: `Rundplatte Ø ${text(2 * tool.noseRadius)}`, price: PLATE_PRICE['drehen-aussen'] + 4 };
+  }
   if (tool.kind === 'drehen-aussen' || tool.kind === 'drehen-innen') {
     return { key: `wsp-${tool.insertAngle}-${tool.noseRadius}`, label: `Wendeplatte ${tool.insertAngle}°, rε ${text(tool.noseRadius)}`, price: PLATE_PRICE['drehen-aussen'] };
   }
   if (tool.kind === 'abstecher') return { key: `stech-${tool.cuttingWidth}`, label: `Stechplatte ${text(tool.cuttingWidth)} mm`, price: PLATE_PRICE.abstecher };
+  if (tool.kind === 'gewinde-aussen' || tool.kind === 'gewinde-innen') {
+    return { key: `gew-${tool.kind === 'gewinde-innen' ? 'i' : 'a'}60`, label: `Gewindeplatte 60° ${tool.kind === 'gewinde-innen' ? 'innen' : 'außen'}`, price: PLATE_PRICE.gewinde };
+  }
   return null;
 }
 

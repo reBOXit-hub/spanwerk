@@ -1,4 +1,5 @@
-import { boringBarGeometry, drillGeometry, isDrillKind, type DrillKind, type ToolData } from '../data/tools';
+import { threadInsertRadius } from '../data/norms';
+import { boringBarGeometry, drillGeometry, isDrillKind, TAP_CHAMFER_PITCHES, type DrillKind, type ToolData } from '../data/tools';
 import { defaultOverhang } from './toolOverhang';
 
 /**
@@ -28,6 +29,8 @@ export interface ToolShape {
   /** komplette Platte zum Zeichnen: Ecke, Hauptschneide, ferne Ecke, Nebenschneide */
   insert: Pt[];
   cuttingEdgeLength: number;
+  /** Gewindedrehmeißel: Die Spitze wird je Steigung passend geformt (threadShapeFor) */
+  threadInsert?: boolean;
 }
 
 /** Winkel der Hauptschneide zur +Z-Achse in Grad */
@@ -153,6 +156,7 @@ function boringShape(tool: ToolData, overhang: number): ToolShape {
 export function buildToolShape(tool: ToolData & { overhang?: number }): ToolShape {
   const overhang = tool.overhang ?? defaultOverhang(tool);
   if (tool.kind === 'drehen-innen') return boringShape(tool, overhang);
+  if (tool.kind === 'gewindebohrer') return tapShape(tool, overhang);
   if (isDrillKind(tool.kind)) {
     const d = tool.diameter ?? 8;
     return drillShape(tool.kind, d, tool.insertAngle ?? drillGeometry(tool.kind, d).pointAngle, overhang);
@@ -186,6 +190,8 @@ export function buildToolShape(tool: ToolData & { overhang?: number }): ToolShap
       cuttingEdgeLength: bladeEnd,
     };
   }
+  if (tool.kind === 'gewinde-aussen' || tool.kind === 'gewinde-innen') return threadShape(tool, overhang);
+  if (tool.kind === 'drehen-aussen' && tool.insertAngle === 0) return roundShape(tool.noseRadius, overhang);
   if (tool.kind !== 'drehen-aussen' || tool.insertAngle === null) {
     return circleShape(tool.noseRadius);
   }
@@ -200,6 +206,135 @@ export function buildToolShape(tool: ToolData & { overhang?: number }): ToolShap
     body: [A, { z: A.z, r: top }, { z: B.z + HOLDER_SIZE, r: top }, { z: B.z + HOLDER_SIZE, r: B.r }, B],
     insert: [t2, B, F, A, t1],
     cuttingEdgeLength: le,
+  };
+}
+
+/**
+ * Gewindedrehmeißel: symmetrische 60°-Spitze, radial zur Achse. Außen zeigt die Spitze nach unten,
+ * innen (gespiegelt) nach oben; dann trägt ein runder Schaft wie bei der Bohrstange.
+ */
+/** 60°-Spitze mit Spitzenradius rho, Flanken bis zur Höhe height (Außen-Lage, Spitze nach unten) */
+function threadCutting(rho: number, height: number): Pt[] {
+  const half = deg(30);
+  // Berührpunkte der Flanken am Spitzenkreis und obere Enden der Flanken
+  const t1 = { z: -rho * Math.cos(half), r: -rho * Math.sin(half) };
+  const t2 = { z: rho * Math.cos(half), r: -rho * Math.sin(half) };
+  const reach = (height - t1.r) * Math.tan(half);
+  return [t1, t2, { z: t2.z + reach, r: height }, { z: t1.z - reach, r: height }];
+}
+
+const pitchShapes = new WeakMap<ToolShape, Map<number, ToolShape>>();
+
+/**
+ * Gewindeplatte für eine Steigung: Spitzenradius nach Norm. Die Lage (außen/innen) kommt aus der
+ * Grundform; Körper und Aufnahme bleiben gleich.
+ */
+export function threadShapeFor(base: ToolShape, pitch: number): ToolShape {
+  let byPitch = pitchShapes.get(base);
+  if (!byPitch) {
+    byPitch = new Map();
+    pitchShapes.set(base, byPitch);
+  }
+  const known = byPitch.get(pitch);
+  if (known) return known;
+  // innen ist die Platte gespiegelt: die Flanken reichen nach unten
+  const inner = base.cutting.some((p) => p.r < -0.5);
+  const rho = threadInsertRadius(pitch, inner);
+  const cutting = threadCutting(rho, base.cuttingEdgeLength).map((p) => (inner ? { z: p.z, r: -p.r } : p));
+  const shape = { ...base, noseRadius: rho, cutting, insert: cutting };
+  byPitch.set(pitch, shape);
+  return shape;
+}
+
+function threadShape(tool: ToolData, overhang: number): ToolShape {
+  const rho = tool.noseRadius;
+  const height = tool.cuttingEdgeLength;
+  const cutting = threadCutting(rho, height);
+  const left = cutting[3]!;
+  const right = cutting[2]!;
+  const kind = { threadInsert: true as const };
+  if (tool.kind === 'gewinde-aussen') {
+    const top = Math.max(height + 1, overhang);
+    return {
+      noseRadius: rho,
+      cutting,
+      body: [{ z: left.z, r: height }, { z: right.z + 12, r: height }, { z: right.z + 12, r: top }, { z: left.z, r: top }],
+      block: blockAt(BLOCK.turning, overhang),
+      insert: cutting,
+      cuttingEdgeLength: height,
+      ...kind,
+    };
+  }
+  const flip = (p: Pt): Pt => ({ z: p.z, r: -p.r });
+  const d = tool.diameter ?? 10;
+  const g = boringBarGeometry(d);
+  const axis = rho - g.tipHeight;
+  const bar = d / 2;
+  const front = Math.max(right.z, 0.5) + 0.5;
+  const end = Math.max(front + 1, overhang);
+  return {
+    noseRadius: rho,
+    cutting: cutting.map(flip),
+    body: hullPolygon([{ z: front, r: axis - bar }, { z: end, r: axis - bar }, { z: end, r: axis + bar }, { z: front, r: Math.min(axis + bar, -height) }]),
+    block: [
+      { z: end, r: axis - DRILL_HOLDER.radius },
+      { z: end + DRILL_HOLDER.length, r: axis - DRILL_HOLDER.radius },
+      { z: end + DRILL_HOLDER.length, r: axis + DRILL_HOLDER.radius },
+      { z: end, r: axis + DRILL_HOLDER.radius },
+    ],
+    insert: cutting.map(flip),
+    cuttingEdgeLength: height,
+    ...kind,
+  };
+}
+
+/**
+ * Gewindebohrer, Spitze im Ursprung, Schaft nach +z. Schneiden tut in der Simulation ein voller Zahn am Ende
+ * des Anschnitts (2,5 Gänge hinter der Spitze): Je Umdrehung kerbt er das Muttergewinde bis zum Nenn-Ø.
+ * Der Kern des Gewindebohrers ist etwas dünner als das Kernloch; ist das Loch zu klein oder zu flach, stößt
+ * er an: Er bricht.
+ */
+function tapShape(tool: ToolData, overhang: number): ToolShape {
+  const d = tool.diameter ?? 8;
+  const pitch = tool.pitch ?? 1.25;
+  const rho = threadInsertRadius(pitch, true);
+  const chamfer = TAP_CHAMFER_PITCHES * pitch;
+  // Kern des Gewindebohrers knapp unter dem kleinsten Kernloch D1 = D − 1,0825 · P
+  const core = (d - 1.25 * pitch) / 2;
+  const height = 0.75 * pitch;
+  const tooth = threadCutting(rho, height).map((p) => ({ z: p.z + chamfer, r: -p.r + d / 2 - rho }));
+  const flute = Math.max(chamfer + pitch, tool.cuttingEdgeLength);
+  const end = Math.max(flute + 1, overhang);
+  return {
+    noseRadius: 0,
+    cutting: tooth,
+    body: [
+      { z: 0, r: -core },
+      { z: end, r: -core },
+      { z: end, r: core },
+      { z: 0, r: core },
+    ],
+    block: [
+      { z: end, r: -DRILL_HOLDER.radius },
+      { z: end + DRILL_HOLDER.length, r: -DRILL_HOLDER.radius },
+      { z: end + DRILL_HOLDER.length, r: DRILL_HOLDER.radius },
+      { z: end, r: DRILL_HOLDER.radius },
+    ],
+    insert: [{ z: 0, r: -core }, { z: chamfer, r: -d / 2 }, { z: flute, r: -d / 2 }, { z: flute, r: d / 2 }, { z: chamfer, r: d / 2 }, { z: 0, r: core }],
+    cuttingEdgeLength: flute,
+  };
+}
+
+/** Rundplatte: der ganze Kreis schneidet; der Halter sitzt darüber, schräg nach rechts */
+function roundShape(rho: number, overhang: number): ToolShape {
+  const top = Math.max(rho + 6, overhang);
+  return {
+    noseRadius: rho,
+    cutting: [],
+    body: [{ z: -rho * 0.35, r: rho * 0.95 }, { z: rho + 10, r: rho * 0.95 }, { z: rho + 10, r: top }, { z: -rho * 0.35, r: top }],
+    block: blockAt(BLOCK.turning, overhang),
+    insert: Array.from({ length: 16 }, (_, k) => ({ z: rho * Math.cos((k * Math.PI) / 8), r: rho * Math.sin((k * Math.PI) / 8) })),
+    cuttingEdgeLength: rho,
   };
 }
 

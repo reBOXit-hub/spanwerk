@@ -307,6 +307,21 @@ function maskTask(c: StepContext, program: ProgramTask, task: StepTask): StepTas
   return program.steps.find((t) => findStep(activeProgram(c), t)?.index === mask.index) ?? null;
 }
 
+/** Softkeys zum Anlegen eines Zyklus: erst die Gruppe im Hauptmenü, dann der Zyklus */
+function newCycleMarks(menu: string, task: StepTask): readonly string[] {
+  if (task.kind === 'kontur') return menu === 'main' ? ['soft:Kontur drehen'] : ['soft:Zurück'];
+  if (task.kind === 'bohren') return menu === 'main' ? ['soft:Bohren'] : menu === 'bohren' ? ['soft:Bohren mittig'] : ['soft:Zurück'];
+  if (menu === 'main') return ['soft:Drehen'];
+  if (menu !== 'drehen') return ['soft:Zurück'];
+  return [task.kind === 'abstechen' ? 'soft:Abstich' : 'soft:Abspannen'];
+}
+
+/** Markierung für eine Abweichung in der Maske; die Zahl der Kontur-Elemente ändert ein Softkey */
+function deviationMark(d: Deviation, draft: Readonly<Record<string, string>>): string {
+  if (d.field.key === 'elementCount') return Number(draft.elementCount ?? 0) < Number(d.field.value) ? 'soft:Element neu' : 'soft:Element löschen';
+  return fieldMark(d);
+}
+
 /** Wohin im Arbeitsplan geklickt werden muss, um diesen Zyklus anzulegen oder zu ändern */
 function cycleMarks(c: StepContext, program: ProgramTask, current: StepTask): readonly string[] {
   const control = c.ui.control;
@@ -317,7 +332,7 @@ function cycleMarks(c: StepContext, program: ProgramTask, current: StepTask): re
     if (control.mask.picker) return [`text:${String(task.fields[0]?.value ?? '')}`, 'soft:Übernehmen'];
     const wrong = maskDeviations(c, task);
     if (wrong === null) return ['soft:Abbrechen'];
-    return wrong.length > 0 ? [fieldMark(wrong[0]!)] : ['soft:Übernehmen'];
+    return wrong.length > 0 ? [deviationMark(wrong[0]!, control.mask.draft)] : ['soft:Übernehmen'];
   }
   // aus der Simulation heraus geht es über „Zurück“ bzw. „Zum Programm“
   if (control.mode === 'sim') return ['soft:Zurück', 'soft:Zum Programm'];
@@ -325,8 +340,7 @@ function cycleMarks(c: StepContext, program: ProgramTask, current: StepTask): re
   if (control.marking) return ['soft:Markieren'];
   const found = findStep(activeProgram(c), current);
   if (found) return [`row:N${found.index + 1}`, 'soft:Ändern'];
-  const stechen = current.kind === 'abstechen';
-  return control.menu === 'main' ? ['soft:Drehen'] : [stechen ? 'soft:Abstich' : 'soft:Abspannen'];
+  return newCycleMarks(control.menu, current);
 }
 
 /** Abweichungen in der offenen Maske; null = falsche Maske offen */
@@ -336,6 +350,7 @@ function maskDeviations(c: StepContext, task: StepTask): Deviation[] | null {
   // Abstich hat eine eigene Maske: Ein Einstich ist für eine Abstech-Aufgabe die falsche
   const parting = mask.kind === 'stechen' && mask.draft.operation !== 'einstechen';
   if (parting !== (task.kind === 'abstechen')) return null;
+  if ((mask.kind === 'bohren') !== (task.kind === 'bohren') || (mask.kind === 'kontur') !== (task.kind === 'kontur')) return null;
   return checkValues(maskFields(task), mask.draft);
 }
 
@@ -476,7 +491,7 @@ export function programMarks(c: StepContext, task: ProgramTask): readonly string
   if (control.mask) {
     const step = programMaskTask(c, task);
     const wrong = step ? maskDeviations(c, step) : null;
-    return wrong && wrong.length > 0 ? [fieldMark(wrong[0]!)] : ['soft:Übernehmen'];
+    return wrong && wrong.length > 0 ? [deviationMark(wrong[0]!, control.mask.draft)] : ['soft:Übernehmen'];
   }
   if (control.mode === 'sim') return ['soft:Zurück', 'soft:Zum Programm'];
   if (control.mode !== 'plan') return ['mode:PRG'];
@@ -484,7 +499,7 @@ export function programMarks(c: StepContext, task: ProgramTask): readonly string
   for (const t of task.steps) {
     const found = findStep(program, t);
     if (found && found.deviations.length > 0) return [`row:N${found.index + 1}`, 'soft:Ändern'];
-    if (!found) return control.menu === 'main' ? ['soft:Drehen', 'soft:Einfügen'] : [t.kind === 'abstechen' ? 'soft:Abstich' : 'soft:Abspannen'];
+    if (!found) return control.menu === 'main' ? [...newCycleMarks('main', t), 'soft:Einfügen'] : newCycleMarks(control.menu, t);
   }
   const extra = extraSteps(program, task)[0];
   if (extra !== undefined) return control.selected === extra ? ['soft:Schritt löschen'] : [`row:N${extra + 1}`];

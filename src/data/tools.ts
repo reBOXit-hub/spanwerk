@@ -2,15 +2,32 @@
  * Werkzeuge (Konzept Abschnitt 8). M2 ergänzt einen einfachen Abstecher, M7 die Bohrwerkzeuge.
  * Grenzwerte (Schnitttiefe, Vorschub) sind Spielwerte.
  */
-/** bohrer = Spiralbohrer, anbohrer = NC-Anbohrer, senker = Kegelsenker, drehen-innen = Bohrstange */
-export type ToolKind = 'drehen-aussen' | 'drehen-innen' | 'abstecher' | 'bohrer' | 'anbohrer' | 'senker';
-export type DrillKind = 'bohrer' | 'anbohrer' | 'senker';
+/**
+ * bohrer = Spiralbohrer, anbohrer = NC-Anbohrer, senker = Kegelsenker, drehen-innen = Bohrstange,
+ * gewinde-aussen / gewinde-innen = Gewindedrehmeißel mit 60°-Teilprofilplatte
+ */
+export type ToolKind = 'drehen-aussen' | 'drehen-innen' | 'abstecher' | 'bohrer' | 'anbohrer' | 'senker' | 'gewinde-aussen' | 'gewinde-innen' | 'gewindebohrer';
 
+export function isThreadKind(kind: ToolKind): kind is 'gewinde-aussen' | 'gewinde-innen' {
+  return kind === 'gewinde-aussen' || kind === 'gewinde-innen';
+}
+
+/** Werkzeuge, die von innen (aus der Bohrung heraus) schneiden */
+export function isInnerKind(kind: ToolKind): boolean {
+  return kind === 'drehen-innen' || kind === 'gewinde-innen';
+}
+
+/** Plattenwinkel 0 steht für eine Rundplatte (Konturdrehen) */
+export const ROUND_INSERT = 0;
+/** Werkzeuge in der Drehmitte; der Gewindebohrer gehört dazu (axial, nur in Z vermessen), bohrt aber nicht */
+export type DrillKind = 'bohrer' | 'anbohrer' | 'senker' | 'gewindebohrer';
+
+/** Werkzeuge für „Bohren mittig“ (ohne Gewindebohrer) */
 export const DRILL_KINDS: readonly DrillKind[] = ['anbohrer', 'bohrer', 'senker'];
 
-/** Bohrwerkzeug in der Drehmitte: Spiralbohrer, Anbohrer oder Senker */
+/** Werkzeug in der Drehmitte: Spiralbohrer, Anbohrer, Senker oder Gewindebohrer */
 export function isDrillKind(kind: ToolKind): kind is DrillKind {
-  return kind === 'bohrer' || kind === 'anbohrer' || kind === 'senker';
+  return kind === 'bohrer' || kind === 'anbohrer' || kind === 'senker' || kind === 'gewindebohrer';
 }
 export type CuttingMaterial = 'HM' | 'HSS';
 
@@ -41,6 +58,8 @@ export interface ToolData {
   cuttingEdgeLength: number;
   /** sinnvoller Vorschubbereich in mm/U */
   feedRange: readonly [number, number];
+  /** Gewindebohrer: Steigung in mm */
+  pitch?: number;
 }
 
 /**
@@ -71,6 +90,8 @@ function din338Flute(d: number): number {
 }
 
 export function drillGeometry(kind: DrillKind, d: number): DrillGeometry {
+  // Gewindebohrer: Gewindeteil etwa 2 × Ø, 120° am Anschnitt
+  if (kind === 'gewindebohrer') return { pointAngle: 120, flute: Math.max(12, Math.round(2 * d)), overhang: Math.max(12, Math.round(2 * d)) + 30, shank: d };
   if (kind === 'anbohrer') return { pointAngle: 90, flute: Math.round(d * 1.2), overhang: Math.round(d * 2 + 20), shank: d };
   if (kind === 'senker') {
     const shank = d >= 16 ? 10 : 8;
@@ -117,16 +138,71 @@ export function boringBar(d: number, id: string, insertAngle = 55, noseRadius = 
   };
 }
 
+/**
+ * Gewindedrehmeißel mit 60°-Vollprofilplatte: Die Spitze hat den Normradius der jeweiligen Steigung
+ * (0,144 · P außen, 0,108 · P innen); noseRadius ist nur ein Richtwert für Listen.
+ */
+export function threadTool(inner: boolean, id: string): ToolData {
+  return {
+    id,
+    label: inner ? 'Gewindedrehmeißel innen 60°, Schaft Ø 10, ab Bohrung Ø 12' : 'Gewindedrehmeißel außen 60°, Teilprofil P 0,5–3',
+    kind: inner ? 'gewinde-innen' : 'gewinde-aussen',
+    cuttingMaterial: 'HM',
+    insertAngle: 60,
+    noseRadius: 0.1,
+    cuttingWidth: 0,
+    cuttingEdgePosition: inner ? 2 : 3,
+    diameter: inner ? 10 : null,
+    // größte sinnvolle Zustellung je Schnitt
+    maxDepth: 0.35,
+    cuttingEdgeLength: 3.5,
+    // beim Gewinde ist der Vorschub die Steigung
+    feedRange: [0.5, 3],
+  };
+}
+
+/** Rundplatte: Konturen mit Freiwinkel nach beiden Seiten, große Radien */
+export function roundTool(d: number, id: string): ToolData {
+  return {
+    id,
+    label: `Drehmeißel mit Rundplatte Ø ${String(d).replace('.', ',')}`,
+    kind: 'drehen-aussen',
+    cuttingMaterial: 'HM',
+    insertAngle: ROUND_INSERT,
+    noseRadius: d / 2,
+    cuttingWidth: 0,
+    cuttingEdgePosition: 3,
+    diameter: null,
+    maxDepth: d / 4,
+    cuttingEdgeLength: d / 2,
+    feedRange: [0.15, 0.6],
+  };
+}
+
+/**
+ * Nutzbare Ecken einer Platte (Ecke drehen): rhombische 80°- und 55°-Platten mit Spanformer auf beiden
+ * Seiten 4, die positive 35°-Schlichtplatte 2, Rundplatten etwa 6 Lagen, Stech- und Gewindeplatten 2.
+ * Bohrwerkzeuge haben keine Platte (0).
+ */
+export function insertCorners(tool: Pick<ToolData, 'kind' | 'insertAngle'>): number {
+  if (isDrillKind(tool.kind)) return 0;
+  if (tool.kind === 'drehen-aussen') return tool.insertAngle === ROUND_INSERT ? 6 : tool.insertAngle === 35 ? 2 : 4;
+  if (tool.kind === 'drehen-innen') return 2;
+  return 2;
+}
+
 /** Name eines Bohrwerkzeugs für Listen */
 export function drillLabel(kind: DrillKind, d: number): string {
   const ds = String(d).replace('.', ',');
   if (kind === 'anbohrer') return `NC-Anbohrer Ø ${ds}, 90°`;
   if (kind === 'senker') return `Kegelsenker Ø ${ds}, 90°`;
+  if (kind === 'gewindebohrer') return `Maschinengewindebohrer M${ds}, HSS-E, Sackloch (Anschnitt C)`;
   return `HSS-Spiralbohrer Ø ${ds}, 118°`;
 }
 
 /** Vollständiges Bohrwerkzeug: Anbohrer und Senker aus Hartmetall, Spiralbohrer aus HSS ohne Innenkühlung */
 export function drillTool(kind: DrillKind, d: number, id: string): ToolData {
+  if (kind === 'gewindebohrer') return tapTool(d, id);
   const g = drillGeometry(kind, d);
   return {
     id,
@@ -142,6 +218,40 @@ export function drillTool(kind: DrillKind, d: number, id: string): ToolData {
     maxDepth: kind === 'bohrer' ? 3 * d : g.flute,
     cuttingEdgeLength: g.flute,
     feedRange: kind === 'bohrer' ? [Math.round(d * 0.01 * 100) / 100, Math.round((0.05 + d * 0.015) * 100) / 100] : [0.03, 0.15],
+  };
+}
+
+/** Regelgewinde, für die es Gewindebohrer gibt, mit Kernlochbohrer (≈ D − P) */
+export const TAP_SIZES: readonly { d: number; pitch: number; coreDrill: number }[] = [
+  { d: 5, pitch: 0.8, coreDrill: 4.2 },
+  { d: 6, pitch: 1, coreDrill: 5 },
+  { d: 8, pitch: 1.25, coreDrill: 6.8 },
+  { d: 10, pitch: 1.5, coreDrill: 8.5 },
+  { d: 12, pitch: 1.75, coreDrill: 10.2 },
+];
+
+/** Anschnitt der Sackloch-Gewindebohrer (Form C): so viele Gänge sind angeschrägt */
+export const TAP_CHAMFER_PITCHES = 2.5;
+
+/** Maschinengewindebohrer aus HSS-E für Regelgewinde 6H; schneidet im Sackloch bis zum Anschnitt */
+export function tapTool(d: number, id: string): ToolData {
+  const size = TAP_SIZES.find((t) => Math.abs(t.d - d) < 1e-9);
+  const pitch = size?.pitch ?? 1;
+  const g = drillGeometry('gewindebohrer', d);
+  return {
+    id,
+    label: drillLabel('gewindebohrer', d),
+    kind: 'gewindebohrer',
+    cuttingMaterial: 'HSS',
+    insertAngle: 60,
+    noseRadius: 0,
+    cuttingWidth: 0,
+    cuttingEdgePosition: 0,
+    diameter: d,
+    maxDepth: g.flute,
+    cuttingEdgeLength: g.flute,
+    feedRange: [pitch, pitch],
+    pitch,
   };
 }
 

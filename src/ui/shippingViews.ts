@@ -110,7 +110,8 @@ export function deliveriesView(game: Game): HTMLElement[] {
 
 export const SHIPPING_CSS = `
 .pc-issue { padding:0 4px; color:#a3281a; }
-.ws-rep { margin-left:auto; display:flex; align-items:center; gap:5px; color:#f2c230; white-space:nowrap; }
+.ws-chapter { margin-left:auto; color:#d8c8a8; white-space:nowrap; cursor:help; }
+.ws-rep { margin-left:8px; display:flex; align-items:center; gap:5px; color:#f2c230; white-space:nowrap; }
 .ws-rep i { display:block; width:34px; height:4px; background:#2b1a0e; border-radius:2px; overflow:hidden; }
 .ws-rep u { display:block; height:100%; background:#f2c230; }
 .ws-rep + .ws-money { margin-left:0; }

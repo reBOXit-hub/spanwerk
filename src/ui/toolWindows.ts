@@ -16,7 +16,7 @@ import { overhangLimit } from '../cnc/toolOverhang';
 import { taylorConstants, taylorToolLife, wearState } from '../cnc/wear';
 import { formatDecimal, parseDecimal } from '../core/decimal';
 import { findMaterial } from '../data/materials';
-import { boringBarGeometry, isDrillKind, type ToolKind } from '../data/tools';
+import { insertCorners, boringBarGeometry, isDrillKind, type ToolKind } from '../data/tools';
 import { el, EMPTY, NO_KEYS, type Softkey } from './dom';
 import { TOOL_KIND_LABEL, toolIcon, toolSummary } from './toolIcons';
 import { dropdown } from './dropdown';
@@ -238,6 +238,8 @@ export interface OffsetWindowOptions {
   onChange(setup: MachineSetup): void;
   /** neue Platte aus dem Lager einsetzen */
   changePlate(toolId: string): { ok: boolean; message: string };
+  /** nächste Ecke derselben Platte nach vorn */
+  rotateCorner(toolId: string): { ok: boolean; message: string };
   /** Platten im Lager für dieses Werkzeug, null = braucht keine */
   plateStock(tool: ToolEntry): number | null;
   /** Werkzeuge und Nullpunkte, wie sie gerade gelten */
@@ -370,6 +372,15 @@ export class OffsetWindow {
     if (this.apply(unloadTool(this.setup.toolTable, row.slot), `${row.tool.id} liegt wieder im Werkzeugwagen.`)) {
       this.rowKey = `M:${row.tool.id}`;
     }
+    this.render();
+  }
+
+  private turnCorner(): void {
+    const tool = this.currentRow()?.tool;
+    if (!tool) return;
+    const result = this.options.rotateCorner(tool.id);
+    this.setup = this.options.currentSetup();
+    this.note = result.ok ? result.message : `✖ ${result.message}`;
     this.render();
   }
 
@@ -606,7 +617,7 @@ export class OffsetWindow {
 
   private wearList(): HTMLElement {
     const material = findMaterial(this.options.materialId);
-    const { table, body } = this.table(['Platz', 'Typ', 'Name', 'ΔX', 'ΔZ', 'Standzeit', 'Schnittzeit', 'Verschleiß', 'Platten'], 'dt-wear-list');
+    const { table, body } = this.table(['Platz', 'Typ', 'Name', 'ΔX', 'ΔZ', 'Standzeit', 'Schnittzeit', 'Verschleiß', 'Ecke', 'Platten'], 'dt-wear-list');
     for (const row of this.rows()) {
       const t = row.tool;
       if (!t) continue;
@@ -622,7 +633,8 @@ export class OffsetWindow {
       const cell = el('div', 'dt-wear-cell');
       cell.append(bar, el('span', undefined, t.broken ? 'gebrochen' : `${percent} %`));
       const plates = this.options.plateStock(t);
-      body.append(this.toolRowElement(row, [placeText(row), toolIcon(t), t.id, num(t.wearX), num(t.wearZ), life, `${num(t.cuttingMinutes, 1)} min`, cell, plates === null ? '–' : String(plates)]));
+      const corners = insertCorners(t);
+      body.append(this.toolRowElement(row, [placeText(row), toolIcon(t), t.id, num(t.wearX), num(t.wearZ), life, `${num(t.cuttingMinutes, 1)} min`, cell, corners === 0 ? '–' : `${(t.cornerNo ?? 0) + 1}/${corners}`, plates === null ? '–' : String(plates)]));
     }
     return table;
   }
@@ -739,7 +751,7 @@ export class OffsetWindow {
       vertical = [
         { label: 'Ändern\nΔX / ΔZ', action: () => this.openForm('verschleiss'), disabled: !tool },
         { label: 'Neue\nPlatte', action: () => this.newEdge(), disabled: !tool || this.options.plateStock(tool) === null },
-        EMPTY,
+        { label: 'Ecke\ndrehen', action: () => this.turnCorner(), disabled: !tool || insertCorners(tool) === 0 },
         EMPTY,
         EMPTY,
         EMPTY,

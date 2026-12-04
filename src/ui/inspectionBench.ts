@@ -1,5 +1,5 @@
 import { PALETTE as P } from '../art/palette';
-import { allowanceHint, featureAt, measureFeature, type PartInspection, type ProtocolRow } from '../cnc/inspection';
+import { allowanceHint, featureAt, gaugeText, measureFeature, type PartInspection, type ProtocolRow } from '../cnc/inspection';
 import { formatDecimal } from '../core/decimal';
 import type { PartDefinition } from '../data/parts';
 import { el } from './dom';
@@ -203,6 +203,20 @@ export class InspectionBench {
       group.append(node('polygon', { points: points.join(' '), fill: color }));
     }
     group.append(node('rect', { x: this.x(0) - 2, y: this.y(lastR), width: 2, height: 2 * lastR * this.scale, fill: P.white, opacity: 0.6 }));
+    // Bohrung: unten aufgeschnitten gezeigt, damit man hineinsieht
+    const bore = outline.map((p) => ({ z: p.z, r: stock.innerRadiusAt(Math.min(-stock.dz / 2, Math.max(back + stock.dz / 2, p.z))) ?? 0 }));
+    if (bore.some((p) => p.r > 0.2)) {
+      const cut = [
+        ...outline.map((p) => `${r1(this.x(p.z))},${r1(this.y(-p.r))}`),
+        ...outline.slice().reverse().map((p) => `${r1(this.x(p.z))},${r1(this.axisY)}`),
+      ];
+      group.append(node('polygon', { points: cut.join(' '), fill: '#8496a8' }));
+      const hole = [
+        ...bore.map((p) => `${r1(this.x(p.z))},${r1(this.y(-p.r))}`),
+        ...bore.slice().reverse().map((p) => `${r1(this.x(p.z))},${r1(this.y(p.r))}`),
+      ];
+      group.append(node('polygon', { points: hole.join(' '), fill: '#20262c' }));
+    }
     svg.append(group);
     svg.style.cursor = 'crosshair';
     svg.onclick = (event) => this.measureAt(event);
@@ -261,6 +275,36 @@ export class InspectionBench {
       return;
     }
     const z = row.dimension.z ?? -1;
+    if (row.dimension.kind === 'thread') {
+      // Gewindelehrring bzw. Lehrdorn: Gut-Seite muss gehen, Ausschuss-Seite nicht
+      const inner = row.dimension.inner === true;
+      const rr = (inner ? (row.dimension.nominalDiameter ?? 8) : (this.inspection.stock.diameterAt(z) ?? 10)) / 2;
+      const x = this.x(z);
+      const ring = (dx: number, color: string, label: string) => {
+        part(x + dx - 7, this.y(rr) - 9, 14, 2 * rr * this.scale + 18, color);
+        svg.append(node('text', { x: r1(x + dx), y: r1(this.y(rr) - 13), 'text-anchor': 'middle', 'font-family': FONT, 'font-size': 8, 'font-weight': 'bold', fill: P.white }, label));
+      };
+      ring(-12, '#b8c4a8', 'Gut');
+      ring(12, '#c99a8a', 'Ausschuss');
+      const verdict = gaugeText(inner, row.status);
+      const text = row.status === 'passend' ? `${verdict}: in Ordnung` : verdict.startsWith('Gut') ? `${verdict}: ${inner ? 'Gewinde zu eng, zu kurz oder Steigung falsch' : 'Gewinde zu dick oder Steigung falsch'}` : `${verdict}: ${inner ? 'Gewinde zu weit' : 'Gewinde zu tief'}`;
+      svg.append(node('rect', { x: 20, y: HEIGHT - 30, width: text.length * 4.9 + 8, height: 14, fill: good ? P.ok : P.alarm }));
+      svg.append(node('text', { x: 24, y: HEIGHT - 20, 'font-family': FONT, 'font-size': 8, 'font-weight': 'bold', fill: good ? P.night : P.white }, text));
+      return;
+    }
+    if (row.dimension.kind === 'bore' || row.dimension.kind === 'depth') {
+      // Innenschnäbel bzw. Tiefenstange des Messschiebers in der Bohrung
+      const x = this.x(row.dimension.kind === 'depth' ? 0 : z);
+      const rr = reading / 2;
+      if (row.dimension.kind === 'bore') {
+        part(x - 3, this.y(-rr) , 6, 3);
+        part(x - 3, this.y(rr) - 3, 6, 3, '#d5d0c8');
+      } else {
+        part(x - reading * this.scale, this.axisY + 6, reading * this.scale + 30, 3);
+      }
+      display(Math.min(WIDTH - 220, x + 10), Math.min(HEIGHT - 44, this.axisY + 30));
+      return;
+    }
     if (row.dimension.kind === 'diameter') {
       const rr = reading / 2;
       const x = this.x(z);

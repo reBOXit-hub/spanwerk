@@ -1,6 +1,6 @@
 import { findPart } from '../data/parts';
 import { DRILL_KINDS, isDrillKind } from '../data/tools';
-import { allowanceHint, describeForm, partProblems, measuredAllowance, plannedAllowance, suggestedCorrection, summarizeLot, type ProtocolRow } from '../cnc/inspection';
+import { gaugeText, allowanceHint, describeForm, partProblems, measuredAllowance, plannedAllowance, suggestedCorrection, summarizeLot, type ProtocolRow } from '../cnc/inspection';
 import { SPARK_LOAD } from '../cnc/programRun';
 import {
   BAR_REST,
@@ -1313,11 +1313,13 @@ export class MachineUI {
       const d = row.dimension;
       const hint = allowanceHint(row);
       const tolerance = d.finishedNominal !== undefined ? `(ab ${num(row.lowerLimit, 2)})` : -d.lowerDeviation === d.upperDeviation ? `±${num(d.upperDeviation, 2)}` : `+${num(d.upperDeviation, 2)}/${num(d.lowerDeviation, 2)}`;
+      const thread = d.kind === 'thread';
+      const name = thread ? d.label : d.kind === 'diameter' ? 'Ø' : d.kind === 'bore' ? 'Bohrung' : d.kind === 'depth' ? 'Tiefe' : d.kind === 'length' ? 'Länge' : d.kind === 'groove' ? 'Einstich' : d.inner ? (d.id.includes('back') ? 'Fase Bo. hi.' : 'Fase Bo. vo.') : d.id.includes('back') ? 'Fase hi.' : 'Fase vo.';
       tr.append(
         el('td', 'mc-nr', String(index + 1)),
-        el('td', undefined, d.kind === 'diameter' ? 'Ø' : d.kind === 'length' ? 'Länge' : d.kind === 'groove' ? 'Einstich' : d.id.includes('back') ? 'Fase hi.' : 'Fase vo.'),
-        el('td', undefined, `${num(d.nominal, 2)} ${tolerance}`),
-        el('td', undefined, row.reading === null ? '–' : fixed(row.reading, 2)),
+        el('td', undefined, name),
+        el('td', undefined, thread ? (d.inner ? '6H (Lehrdorn)' : '6g (Lehrring)') : `${num(d.nominal, 2)} ${tolerance}`),
+        el('td', undefined, row.reading === null ? '–' : thread ? gaugeText(d.inner === true, row.status) : fixed(row.reading, 2)),
         el('td', row.status === null ? 'mc-dim' : hint ? 'mc-hint' : good ? 'mc-ok' : 'mc-bad', row.status === null ? 'offen' : hint ? 'Hinweis' : STATUS_TEXT[row.status]),
       );
       table.append(tr);

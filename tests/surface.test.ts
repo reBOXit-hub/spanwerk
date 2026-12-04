@@ -255,7 +255,8 @@ function check(part: PartDefinition, setup: 1 | 2): void {
 }
 
 describe('Teile sind fertigbar', () => {
-  for (const part of ORDER_PARTS) {
+  // Teile mit Bohrung, Gewinde, Freistich oder Kontur brauchen die neuen Zyklen: eigene Tests in partFeatures.test.ts
+  for (const part of ORDER_PARTS.filter((p) => !p.features)) {
     it(`${part.drawingNumber} ${part.name}`, () => {
       check(part, 1);
       check(part, 2);

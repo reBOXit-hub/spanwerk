@@ -126,7 +126,7 @@ export type SessionEvent =
 
 /** +1: Die Schneide schneidet unter dem Rundungsmittelpunkt (außen), −1: darüber (Bohrstange) */
 export function cuttingSide(tool: { kind: ToolKind }): 1 | -1 {
-  return tool.kind === 'drehen-innen' ? -1 : 1;
+  return tool.kind === 'drehen-innen' || tool.kind === 'gewinde-innen' ? -1 : 1;
 }
 
 /** Verfahrbereich des Revolvers (Maschinenkoordinaten, X als Ø); in Z lang genug, dass auch lange Bohrer an den Messtaster kommen */

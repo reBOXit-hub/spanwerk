@@ -249,7 +249,7 @@ export class TitleScene extends Phaser.Scene {
       'haupt',
     );
     holder.append(this.menu.element);
-    this.root.append(el('div', 'tm-sub', 'DIE CNC-WERKSTATT'), holder, el('div', 'tm-hint', 'Pfeiltasten und Enter oder Maus'), el('div', 'tm-version', 'M6 · v0.6.0'), el('div', 'tm-fade'));
+    this.root.append(el('div', 'tm-sub', 'DIE CNC-WERKSTATT'), holder, el('div', 'tm-hint', 'Pfeiltasten und Enter oder Maus'), el('div', 'tm-version', 'M7 · v0.7.0'), el('div', 'tm-fade'));
     if (!audio.unlocked) this.askToStart();
     parent.append(this.root);
     this.syncOverlay();

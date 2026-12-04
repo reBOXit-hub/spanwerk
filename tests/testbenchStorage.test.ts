@@ -12,7 +12,7 @@ describe('Umstieg auf echte Spannbacken (M3)', () => {
     Object.assign(s1.header, { ZB: -42, ZI: -45 });
     for (const step of s1.steps) {
       if (step.kind === 'stechen') step.Z0 = -40;
-      else if (step.Z1 === -41) step.Z1 = -40;
+      else if (step.kind === 'abspanen' && step.Z1 === -41) step.Z1 = -40;
     }
     const saved = JSON.stringify({ ...createDefaultTestbenchState(), managerPrograms: programs });
     vi.stubGlobal('window', { localStorage: { getItem: () => saved } });

@@ -1,4 +1,5 @@
 import { ORDER_PARTS } from './orderParts';
+import { buildPart } from '../cnc/partBuilder';
 import { generatePart, parseGeneratedId } from '../cnc/partGenerator';
 
 export interface PartOutlinePoint {
@@ -9,8 +10,19 @@ export interface PartOutlinePoint {
 export interface PartDimension {
   id: string;
   label: string;
-  /** groove = Breite eines Einstichs */
-  kind: 'diameter' | 'length' | 'chamfer' | 'groove';
+  /**
+   * groove = Breite eines Einstichs, bore = Bohrungs-Ø, depth = Tiefe einer Bohrung bis zum Ende des
+   * vollen Ø, thread = Gewinde (mit der Lehre geprüft, Ist = Flanken-Ø)
+   */
+  kind: 'diameter' | 'length' | 'chamfer' | 'groove' | 'bore' | 'depth' | 'thread';
+  /** Fase an der Bohrung (innen) statt außen */
+  inner?: boolean;
+  /** Kegel: Der Ø gilt an dieser Kante; gemessen wird knapp daneben und auf die Kante hochgerechnet */
+  edgeZ?: number;
+  /** Gewinde: Steigung P in mm */
+  pitch?: number;
+  /** Gewinde: Nenn-Ø (für die Zeichnung; nominal ist der Flanken-Ø) */
+  nominalDiameter?: number;
   nominal: number;
   lowerDeviation: number;
   upperDeviation: number;
@@ -59,7 +71,43 @@ export interface PartDefinition {
   nubAllowed?: boolean;
   /** Breite des Einstichs: so schmal muss das Stechwerkzeug sein */
   grooveWidth?: number | null;
+  /** Innenkontur (Bohrung) von der Planfläche nach hinten; fehlt bei Vollmaterial */
+  bore?: readonly PartOutlinePoint[];
+  /** Innenkontur in der 2. Spannung (umgedreht, wie setup2StockOutline) */
+  setup2Bore?: readonly PartOutlinePoint[];
+  /** Merkmale, die Werkzeug und Zyklus verlangen (für Shop, Tipps und Preis) */
+  features?: readonly PartFeature[];
+  /** Hinweise auf der Zeichnung mit Hinweislinie, z. B. „R2“ oder „Freistich DIN 76-A“ */
+  notes?: readonly PartNote[];
+  /** Stellen, an denen die Form genauer stimmen muss als die allgemeine Formprüfung (Radien, Freistiche) */
+  formPoints?: readonly FormPoint[];
+  /** Linien des Gewindekerns (schmale Volllinie), je Gewinde von z bis z bei Kern-Ø */
+  threadLines?: readonly { zFrom: number; zTo: number; diameter: number; inner?: boolean }[];
   tutorialHint: string;
+}
+
+/** Was das Teil an Bearbeitung verlangt */
+export type PartFeature = 'bohrung' | 'innendrehen' | 'kontur' | 'gewinde' | 'gewinde-innen' | 'freistich' | 'gewindebohren' | 'innenkontur';
+
+/** Prüfpunkt der Form: Bei z muss der Außen-Ø (bzw. Bohrungs-Ø) auf ± tolerance stimmen */
+export interface FormPoint {
+  z: number;
+  diameter: number;
+  tolerance: number;
+  /** wie der Fehler heißt, z. B. „Radius R2“ oder „Freistich DIN 509-E“ */
+  label: string;
+  /** in welcher Spannung das Merkmal entsteht */
+  setup: 1 | 2;
+}
+
+/** Hinweis mit Hinweislinie auf einen Punkt der Kontur */
+export interface PartNote {
+  id: string;
+  text: string;
+  z: number;
+  diameter: number;
+  /** zeigt auf die Bohrung (Schnitt oben) */
+  inner?: boolean;
 }
 
 export const TUTORIAL_PARTS: readonly PartDefinition[] = [
@@ -112,6 +160,37 @@ export const TUTORIAL_PARTS: readonly PartDefinition[] = [
     ],
     tutorialHint: 'Die Zeichnung zeigt beide Fasen. Nach dem Abstechen bleiben 0,2 mm Aufmaß, das Teil wird umgespannt und die zweite Seite auf 40 mm geplant.',
   },
+  // Lektion 9 (früher T4): Buchse mit Durchgangsbohrung und innen gedrehtem Absatz, eine Spannung
+  {
+    ...buildPart({
+      id: 'buchse',
+      name: 'Buchse',
+      drawingNumber: 'T4-001',
+      material: '11SMnPb30',
+      difficulty: 2,
+      sections: [{ diameter: 22, length: 20 }],
+      chamferFront: 1,
+      chamferBack: 0,
+      bore: { steps: [{ diameter: 14, depth: 6 }, { diameter: 10, depth: 20 }], through: true, chamfer: 0.5, backChamfer: 0 },
+      hint: 'Erst außen fertig drehen, dann mit Ø 10 durchbohren, den Absatz Ø 14 mit der Bohrstange innen drehen und anfasen, zuletzt abstechen. Durch die Bohrung bleibt kein Butzen.',
+    }),
+    nubAllowed: true,
+  },
+  // Lektion 10 (früher T5): Kegel, Radius und Absatz als eine Kontur
+  {
+    ...buildPart({
+      id: 'kegelzapfen',
+      name: 'Kegelzapfen',
+      drawingNumber: 'T5-001',
+      material: '11SMnPb30',
+      difficulty: 2,
+      sections: [{ diameter: 12, length: 10, toDiameter: 16 }, { diameter: 16, length: 8, radius: 2 }, { diameter: 22, length: 10 }],
+      chamferFront: 0,
+      chamferBack: 0,
+      hint: 'Kegel, Radius und Absatz sind eine Kontur: einmal schruppen mit Aufmaß, einmal schlichten.',
+    }),
+    nubAllowed: true,
+  },
 ];
 
 const generated = new Map<string, PartDefinition>();
@@ -124,7 +203,7 @@ export function findPart(id: string): PartDefinition | undefined {
   if (!gen) return undefined;
   let part = generated.get(id);
   if (!part) {
-    part = generatePart(gen.difficulty, gen.seed);
+    part = generatePart(gen.difficulty, gen.seed, gen.flags);
     generated.set(id, part);
   }
   return part;

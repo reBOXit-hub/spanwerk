@@ -1,3 +1,4 @@
+import type { ContourElement } from '../cnc/contour';
 import { createDefaultHeader, type AbspanenStep, type EdgeTreatment, type Program, type ProgramHeader, type ProgramStep, type StechenStep } from '../cnc/program';
 import {
   createTutorialT2,
@@ -63,8 +64,65 @@ function normalizeEdges(value: unknown, count: number): EdgeTreatment[] | null {
 
 const BOHREN_NUMBERS = ['edge', 'F', 'speed', 'Z0', 'Z1', 'diameter', 'infeed'] as const;
 
+const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+const numOrNull = (v: unknown): number | null | undefined => (v === null ? null : num(v) ? v : undefined);
+
+/** Kontur-Elemente; null = kaputt */
+function normalizeElements(value: unknown): ContourElement[] | null {
+  if (!Array.isArray(value) || value.length === 0 || value.length > 20) return null;
+  const list: ContourElement[] = [];
+  for (const raw of value) {
+    if (!isRecord(raw) || (raw.kind !== 'gerade' && raw.kind !== 'konvex' && raw.kind !== 'konkav')) return null;
+    const X = numOrNull(raw.X);
+    const Z = numOrNull(raw.Z);
+    const A = numOrNull(raw.A);
+    if (X === undefined || Z === undefined || A === undefined || !num(raw.R)) return null;
+    const transition = normalizeEdges([raw.transition], 1)?.[0];
+    if (!transition) return null;
+    list.push({ kind: raw.kind, X, Z, A, R: raw.R, transition });
+  }
+  return list;
+}
+
+function normalizeNewStep(value: Record<string, unknown>): ProgramStep | null | undefined {
+  const speedMode = value.speedMode === 'S' ? 'S' : value.speedMode === 'V' ? 'V' : null;
+  if (value.kind === 'gewinde') {
+    const keys = ['edge', 'speed', 'P', 'X0', 'Z0', 'Z1', 'H1', 'cuts', 'idle'];
+    if (typeof value.tool !== 'string' || !speedMode || !keys.every((k) => num(value[k]))) return null;
+    return {
+      kind: 'gewinde', position: value.position === 'innen' ? 'innen' : 'aussen', tool: value.tool, edge: value.edge as number, speedMode, speed: value.speed as number,
+      P: value.P as number, F: value.P as number, X0: value.X0 as number, Z0: value.Z0 as number, Z1: value.Z1 as number, H1: value.H1 as number,
+      cuts: value.cuts as number, infeedMode: value.infeedMode === 'linear' ? 'linear' : 'degressiv', idle: value.idle as number,
+    };
+  }
+  if (value.kind === 'gewindebohren') {
+    const keys = ['edge', 'speed', 'P', 'Z0', 'Z1'];
+    if (typeof value.tool !== 'string' || !keys.every((k) => num(value[k]))) return null;
+    return { kind: 'gewindebohren', tool: value.tool, edge: value.edge as number, speedMode: 'S', speed: value.speed as number, P: value.P as number, F: value.P as number, Z0: value.Z0 as number, Z1: value.Z1 as number };
+  }
+  if (value.kind === 'freistich') {
+    const keys = ['edge', 'F', 'speed', 'X0', 'Z0', 'P'];
+    if (typeof value.tool !== 'string' || !speedMode || !keys.every((k) => num(value[k]))) return null;
+    if (value.form !== 'E' && value.form !== 'F' && value.form !== 'DIN76') return null;
+    return { kind: 'freistich', form: value.form, tool: value.tool, edge: value.edge as number, F: value.F as number, speedMode, speed: value.speed as number, X0: value.X0 as number, Z0: value.Z0 as number, P: value.P as number };
+  }
+  if (value.kind === 'kontur') {
+    const keys = ['edge', 'F', 'speed', 'XA', 'X0', 'Z0', 'infeed', 'UX', 'UZ'];
+    const elements = normalizeElements(value.elements);
+    if (typeof value.tool !== 'string' || !speedMode || !elements || !keys.every((k) => num(value[k]))) return null;
+    return {
+      kind: 'kontur', ...(value.position === 'innen' ? { position: 'innen' as const } : {}), tool: value.tool, edge: value.edge as number, F: value.F as number, speedMode, speed: value.speed as number,
+      machining: value.machining === 'schlichten' ? 'schlichten' : 'schruppen', XA: value.XA as number, X0: value.X0 as number, Z0: value.Z0 as number,
+      elements, infeed: value.infeed as number, UX: value.UX as number, UZ: value.UZ as number,
+    };
+  }
+  return undefined;
+}
+
 function normalizeStep(value: unknown): ProgramStep | null {
   if (!isRecord(value)) return null;
+  const newer = normalizeNewStep(value);
+  if (newer !== undefined) return newer;
   if (value.kind === 'bohren') {
     if (
       typeof value.tool !== 'string' ||

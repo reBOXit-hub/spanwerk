@@ -5,7 +5,7 @@ import type { MaterialData } from '../data/materials';
 import { cuttingPower, cuttingSpeed } from './formulas';
 import type { Program } from './program';
 import { CRASH_DEPTH, cuttingDiameter, effectiveRpm, feedRateAt, rapidMoveTime, spanJam } from './simulator';
-import { collides, type StockProfile } from './stock';
+import { collides, sweepMove, type StockProfile } from './stock';
 import { overhangFactor } from './toolOverhang';
 import { roughnessRa, surfaceSpeed } from './surface';
 import { buildToolShape, type ToolShape } from './toolShape';
@@ -440,7 +440,7 @@ export class ProgramRun {
     if (!tool || !shape || !mayTouch(a, b, shape, bounds.front, bounds.maxR)) return false;
     const { stock, machine, material, program } = this.config;
     const ra = this.surfaceOf(move, tool);
-    const hit = stock.sweep(a, b, shape, true, ra);
+    const hit = sweepMove(stock, { from: move.physFrom, ...(move.pitch ? { pitch: move.pitch } : {}) }, a, b, shape, true, ra);
     if (hit.blockContact > CRASH_DEPTH) {
       this.blockHit = true;
       this.fail('halter', move, b, override);
@@ -543,7 +543,7 @@ export class ProgramRun {
       const b = move.physTo;
       const jawHit = jaws.sweep(a, b, shape, false);
       if (collides(jawHit, CRASH_DEPTH)) return 'futter';
-      const hit = stock.sweep(a, b, shape, move.type === 'vorschub');
+      const hit = move.type === 'vorschub' ? sweepMove(stock, { from: move.physFrom, ...(move.pitch ? { pitch: move.pitch } : {}) }, a, b, shape, true) : stock.sweep(a, b, shape, false);
       if (move.type === 'eilgang' && (hit.maxDepth > CRASH_DEPTH || hit.bodyContact > CRASH_DEPTH)) return 'eilgang';
       if (hit.blockContact > CRASH_DEPTH) return 'halter';
       if (move.type !== 'vorschub') continue;

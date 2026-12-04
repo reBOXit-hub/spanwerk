@@ -107,7 +107,7 @@ describe('Einkauf', () => {
     // ein zweites bekommt einen eigenen Namen
     game.buyTool('STECHER_2');
     expect(findTool(game.session.toolTable, 'STECHER_2_B')).toBeDefined();
-    expect(game.buyTool('GEWINDE_A60').ok).toBe(false);
+    expect(game.buyTool('SCHAFTFRAESER_8').ok).toBe(false);
     expect(game.economy.balance).toBe(START_MONEY - 240);
   });
 

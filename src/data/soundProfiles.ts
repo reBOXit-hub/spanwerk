@@ -44,7 +44,7 @@ export const MATERIAL_SOUNDS: Readonly<Record<string, MaterialSound>> = {
 // ------------------------------------------------------------------ Zerspanung
 
 /** Art der Zerspanung. Mit M7 (Gewinde, Freistich) und M9 (Fräsen) kommen weitere dazu. */
-export type CutSoundId = 'drehen' | 'stechen' | 'bohren';
+export type CutSoundId = 'drehen' | 'stechen' | 'bohren' | 'gewinde';
 
 /** Werkzeugart → Geräusch; ein neues Werkzeug muss hier eingetragen werden */
 export const TOOL_CUTS: Readonly<Record<ToolKind, CutSoundId>> = {
@@ -56,6 +56,11 @@ export const TOOL_CUTS: Readonly<Record<ToolKind, CutSoundId>> = {
   // Anbohrer und Senker schneiden kurz und kegelig: dasselbe Bohrgeräusch, durch die kleinere Tiefe leiser
   anbohrer: 'bohren',
   senker: 'bohren',
+  // Gewinde: kurze, gleichmäßige Schnitte, das Formprofil schabt hell
+  'gewinde-aussen': 'gewinde',
+  'gewinde-innen': 'gewinde',
+  // Gewindebohrer: viele Zähne gleichzeitig, langsam und gleichmäßig
+  gewindebohrer: 'gewinde',
 };
 
 /** Zyklen (Art des Arbeitsschritts), die anders klingen als ihr Werkzeug sonst, z. B. später Gewinde */
@@ -191,7 +196,24 @@ const DRILLING: readonly LoopLayer[] = [
   ...pick('kreischen', 'verschleiss', 'knistern', 'klimpern', 'zischen', 'ueberlast'),
 ];
 
-export const CUT_SOUNDS: Readonly<Record<CutSoundId, readonly LoopLayer[]>> = { drehen: TURNING, stechen: PARTING, bohren: DRILLING };
+/** Gewindedrehen: großer Vorschub (die Steigung), dünne Späne, die 60°-Spitze schabt hörbar je Umdrehung */
+const THREADING: readonly LoopLayer[] = [
+  {
+    id: 'gewinde', source: 'rosa',
+    gain: { by: 'feed', points: [[0, 0.04], [1, 0.09], [3, 0.15]] },
+    filter: { type: 'bandpass', freq: { by: 'speed', points: [[0, 900], [150, 2000], [300, 3000]] }, q: 2.2 },
+    tremolo: PER_TURN,
+  },
+  {
+    id: 'profil', source: 'triangle',
+    gain: { by: 'depth', points: [[0, 0.008], [0.2, 0.02], [0.5, 0.035]] },
+    freq: { by: 'rpm', points: [[0, 1200], [1500, 1700], [3000, 2300]] },
+    tremolo: { rate: linear('rpm', 1 / 60), depth: 0.5 },
+  },
+  ...pick('verschleiss', 'rattern', 'knistern', 'zischen', 'ueberlast'),
+];
+
+export const CUT_SOUNDS: Readonly<Record<CutSoundId, readonly LoopLayer[]>> = { drehen: TURNING, stechen: PARTING, bohren: DRILLING, gewinde: THREADING };
 
 // ------------------------------------------------------------------ Maschinen
 

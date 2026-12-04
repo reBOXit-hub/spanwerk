@@ -47,6 +47,7 @@ export function edgeCorners(step: ProgramStep, cuttingWidth = 0): EdgeCorner[] {
     if (R0 > R1) corners.push({ index: 2, z: step.Z1, r: R0, side: -1, kind: 'outer' });
     return corners;
   }
+  if (step.kind !== 'stechen') return [];
   const R = step.X1 / 2;
   const Rb = step.X2 / 2;
   if (step.operation === 'abstechen') {

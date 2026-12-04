@@ -12,6 +12,9 @@ import { roundMass } from './materialStore';
 import { createRandom, pick } from './random';
 import { usualSetups } from '../cnc/workpiece';
 import { findMachine } from '../data/machines';
+import { FEATURE_DAYS, FIRST_FEATURE_ORDERS } from '../data/chapters';
+import type { PartFeature } from '../data/parts';
+import { isInnerKind } from '../data/tools';
 
 /** Aufträge und E-Mails (Konzept Abschnitt 5). Geliefert und abgerechnet wird am Versandtisch. */
 export type OrderStatus = 'anfrage' | 'angenommen' | 'maschine' | 'fertig' | 'geliefert' | 'abgelehnt' | 'verfallen';
@@ -125,7 +128,11 @@ export function estimatePrice(part: PartDefinition, quantity: number): number {
   const mass = roundMass(usualDiameter(part), partLength(part) + 6, material?.density ?? 7.85);
   const matCost = mass * (MATERIAL_PRICES[part.material] ?? 3) * 1.1;
   const setupTime = two ? 65 : 45;
-  const pieceTime = 4 + 1.2 * sections + (part.grooveWidth ? 1.5 : 0) + (two ? 5 : 0);
+  const features = part.features ?? [];
+  const extra = (f: PartFeature, minutes: number) => (features.includes(f) ? minutes : 0);
+  const pieceTime = 4 + 1.2 * sections + (part.grooveWidth ? 1.5 : 0) + (two ? 5 : 0)
+    + extra('bohrung', 2.5) + extra('innendrehen', 2) + extra('gewinde', 3) + extra('freistich', 1) + extra('kontur', 2)
+    + extra('gewindebohren', 1.5) + extra('innenkontur', 2) + extra('gewinde-innen', 3.5);
   const cost = matCost + setupTime / quantity + pieceTime + 1.5;
   return Math.round(cost * (1.45 + 0.08 * part.difficulty) * 2) / 2;
 }
@@ -138,6 +145,27 @@ export function missingTools(part: PartDefinition, table: ToolTable): string[] {
   const width = part.grooveWidth;
   if (width && !table.tools.some((t) => t.kind === 'abstecher' && t.cuttingWidth <= width + 1e-9)) {
     missing.push(`Für den Einstich brauchst du ein Stechwerkzeug mit höchstens ${String(width).replace('.', ',')} mm Breite.`);
+  }
+  const features = part.features ?? [];
+  const drills = table.tools.filter((t) => t.kind === 'bohrer').map((t) => t.diameter ?? 0);
+  for (const dim of part.dimensions.filter((d) => d.kind === 'bore')) {
+    const turned = features.includes('innendrehen') && dim.nominal > Math.min(...drills.filter((d) => d <= dim.nominal), dim.nominal);
+    if (!drills.some((d) => Math.abs(d - dim.nominal) < 1e-6) && !(turned && table.tools.some((t) => isInnerKind(t.kind)))) {
+      missing.push(`Für die Bohrung Ø ${String(dim.nominal).replace('.', ',')} brauchst du einen passenden Bohrer${dim.nominal > 12 ? ' oder eine Bohrstange' : ''}.`);
+    }
+  }
+  if (part.dimensions.some((d) => d.kind === 'chamfer' && d.inner) && !table.tools.some((t) => t.kind === 'senker' || t.kind === 'anbohrer' || t.kind === 'drehen-innen')) {
+    missing.push('Für die Fase an der Bohrung brauchst du einen Senker, einen Anbohrer oder eine Bohrstange.');
+  }
+  if (features.includes('gewinde') && !table.tools.some((t) => t.kind === 'gewinde-aussen')) missing.push('Für das Gewinde brauchst du einen Gewindedrehmeißel außen.');
+  for (const dim of part.dimensions.filter((d) => d.kind === 'thread' && d.inner)) {
+    const d = dim.nominalDiameter ?? 0;
+    if (features.includes('gewindebohren') && !table.tools.some((t) => t.kind === 'gewindebohrer' && t.diameter === d)) missing.push(`Für das Innengewinde M${String(d).replace('.', ',')} brauchst du einen Gewindebohrer M${String(d).replace('.', ',')} und den Kernlochbohrer.`);
+    if (features.includes('gewinde-innen') && !table.tools.some((t) => t.kind === 'gewinde-innen')) missing.push('Für das große Innengewinde brauchst du einen Gewindedrehmeißel innen.');
+  }
+  if (features.includes('innenkontur') && !table.tools.some((t) => t.kind === 'drehen-innen')) missing.push('Für die Innenkontur brauchst du eine Bohrstange.');
+  if ((features.includes('freistich') || features.includes('kontur')) && !table.tools.some((t) => t.kind === 'drehen-aussen' && (t.insertAngle === 35 || t.insertAngle === 55))) {
+    missing.push('Freistich und Kontur brauchen eine spitze Platte (35° oder 55°).');
   }
   return missing;
 }
@@ -211,14 +239,59 @@ export class OrderBook {
     return this.addInquiry(day, findCustomer('brinkmann')!, 'hb-0008', 2, createRandom(this.seed + day * 31 + this.nextOrder));
   }
 
+  /** Merkmale, die Kunden an diesem Tag schon anfragen */
+  static featuresOpen(day: number): Set<PartFeature> {
+    return new Set((Object.keys(FEATURE_DAYS) as PartFeature[]).filter((f) => day >= FEATURE_DAYS[f]));
+  }
+
+  /** Teil mit Merkmalen, die es an diesem Tag schon gibt? */
+  static partAllowed(partId: string, day: number): boolean {
+    const part = findPart(partId);
+    const open = OrderBook.featuresOpen(day);
+    return !!part && (part.features ?? []).every((f) => open.has(f));
+  }
+
+  /** Erster Auftrag mit einem neu freigegebenen Merkmal (Bohren ab Tag 3, Gewinde ab Tag 4 …) */
+  private firstFeatureOrder(day: number, random: () => number): number {
+    let added = 0;
+    const done = new Set<string>();
+    for (const first of FIRST_FEATURE_ORDERS) {
+      if (done.has(first.feature) || day < FEATURE_DAYS[first.feature]) continue;
+      if (this.orders.some((o) => (findPart(o.partId)?.features ?? []).includes(first.feature))) continue;
+      if (this.orders.filter((o) => o.status === 'anfrage').length >= MAX_OPEN) break;
+      const last = this.orders.filter((o) => !o.replaces).at(-1)?.customerId;
+      const customer = findCustomer(first.customer);
+      if (!customer || customer.reputation > this.reputation || customer.id === last) continue;
+      this.addInquiry(day, customer, first.part, first.quantity, random);
+      done.add(first.feature);
+      added++;
+    }
+    return added;
+  }
+
+  /** Zufallsteil mit Merkmalen, die es schon gibt (ab Kapitel 1) */
+  private generatedFor(level: number, day: number, random: () => number): string {
+    const open = OrderBook.featuresOpen(day);
+    const choices = [
+      ...(open.has('bohrung') ? ['b'] : []),
+      ...(open.has('gewinde') ? ['g'] : []),
+      ...(open.has('kontur') ? ['k'] : []),
+      ...(open.has('gewindebohren') ? ['t'] : []),
+    ];
+    const flags = choices.length > 0 && random() < 0.5 ? pick(random, choices) : '';
+    return generatedPartId(level, Math.floor(random() * 1e6), flags);
+  }
+
   /** Jeden Morgen um 6: alte Anfragen verfallen, neue kommen rein. quiet = im Tutorial bleibt die Post ruhig */
   startDay(day: number, quiet = false): void {
     for (const o of this.orders) if (o.status === 'anfrage' && day > o.validUntil) o.status = 'verfallen';
     this.sendComplaints(day);
     if (quiet) return;
     const random = createRandom(this.seed + day * 977);
+    // Die neue Art Auftrag kommt zuerst; sie zählt zu den Anfragen des Tages
+    const first = this.firstFeatureOrder(day, random);
     const open = this.orders.filter((o) => o.status === 'anfrage').length;
-    const wanted = 1 + (random() < 0.5 ? 1 : 0) + (this.reputation >= 2 && random() < 0.5 ? 1 : 0);
+    const wanted = 1 + (random() < 0.5 ? 1 : 0) + (this.reputation >= 2 && random() < 0.5 ? 1 : 0) - first;
     const customers = CUSTOMERS.filter((c) => c.reputation <= this.reputation);
     for (let i = 0; i < Math.min(wanted, MAX_OPEN - open); i++) {
       // Ein neuer Kunde, der durch die Marktstellung dazukommt, meldet sich zuerst
@@ -230,8 +303,8 @@ export class OrderBook {
       if (refused > done + 3 && random() < 0.6) continue;
       const [lo, hi] = customer.levels;
       const level = lo + Math.floor(random() * (hi - lo + 1));
-      const own = this.pickPart(random, customer);
-      const partId = own && random() < 0.7 ? own : generatedPartId(level, Math.floor(random() * 1e6));
+      const own = this.pickPart(random, customer, day);
+      const partId = own && random() < 0.7 ? own : this.generatedFor(level, day, random);
       const [qLo, qHi] = customer.quantity;
       this.addInquiry(day, customer, partId, qLo + Math.floor(random() * (qHi - qLo + 1)), random, fresh ? `${REFERRAL_TEXT}\n` : '');
     }
@@ -256,10 +329,10 @@ export class OrderBook {
   }
 
   /** Teil des Kunden, das nicht gerade erst dran war; null = alle waren vor Kurzem dran */
-  private pickPart(random: () => number, customer: CustomerData): string | null {
+  private pickPart(random: () => number, customer: CustomerData, day: number): string | null {
     const recent = new Set(this.orders.filter((o) => o.customerId === customer.id).slice(-Math.max(2, customer.parts.length - 1)).map((o) => o.partId));
     const open = new Set(this.active.map((o) => o.partId));
-    const pool = customer.parts.filter((id) => !recent.has(id) && !open.has(id));
+    const pool = customer.parts.filter((id) => !recent.has(id) && !open.has(id) && OrderBook.partAllowed(id, day));
     return pool.length > 0 ? pick(random, pool) : null;
   }
 

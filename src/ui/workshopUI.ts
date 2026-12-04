@@ -3,6 +3,7 @@ import type { GameSpeed } from '../core/clock';
 import { formatMoney } from '../core/economy';
 import type { Game } from '../core/game';
 import { standingOf } from '../core/standing';
+import { chapterLabel, chapterProgress, chapterTitle } from '../core/chapters';
 import { workshopTip } from '../core/tips';
 import type { PcView } from '../core/tutorial';
 import { findCustomer } from '../data/customers';
@@ -87,6 +88,7 @@ export class WorkshopUI {
   private readonly clock = el('span', 'ws-clock');
   private readonly money = el('span', 'ws-money');
   private readonly reputation = el('span', 'ws-rep');
+  private readonly chapter = el('span', 'ws-chapter');
   private shownStanding = Number.NaN;
   private readonly speeds = new Map<GameSpeed, HTMLButtonElement>();
   private readonly labels = el('div', 'ws-labels');
@@ -126,7 +128,7 @@ export class WorkshopUI {
     end.title = 'Den Tag beenden';
     const menu = this.button('☰ Menü', () => this.host.openMenu());
     menu.title = 'Pausenmenü (Esc)';
-    bar.append(menu, this.day, this.clock, speeds, end, this.reputation, this.money);
+    bar.append(menu, this.day, this.clock, speeds, end, this.chapter, this.reputation, this.money);
     this.reputation.title = 'Marktstellung: steigt mit pünktlichen, fehlerfreien Lieferungen';
     this.toast.hidden = true;
     this.root.append(this.labels, this.quests, this.tip, bar, this.hint, this.toast);
@@ -186,6 +188,12 @@ export class WorkshopUI {
     this.clock.textContent = clock.text;
     this.clock.classList.toggle('late', clock.minute >= 15 * 60);
     this.money.textContent = formatMoney(economy.balance);
+    const progress = chapterProgress(this.game.tutorial, this.game.orders);
+    const label = chapterLabel(progress);
+    if (this.chapter.textContent !== label) {
+      this.chapter.textContent = label;
+      this.chapter.title = chapterTitle(progress);
+    }
     const points = this.game.orders.reputation;
     if (points !== this.shownStanding) {
       this.shownStanding = points;

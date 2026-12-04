@@ -16,7 +16,7 @@ export interface ToolProduct {
 }
 
 /** Preis einer Schneidplatte in € */
-export const PLATE_PRICE: Readonly<Record<'drehen-aussen' | 'abstecher', number>> = { 'drehen-aussen': 15, abstecher: 18 };
+export const PLATE_PRICE: Readonly<Record<'drehen-aussen' | 'abstecher' | 'gewinde', number>> = { 'drehen-aussen': 15, abstecher: 18, gewinde: 16 };
 
 const turning = (id: string, angle: number, rho: number, price: number, use: string): ToolProduct => ({
   id,
@@ -71,16 +71,18 @@ export const TOOL_PRODUCTS: readonly ToolProduct[] = [
   grooving('STECHER_2', 2, 120, 'Einstiche ab 2 mm, sparsam abstechen'),
   grooving('ABSTECHER_3', 3, 120, 'abstechen und Einstiche ab 3 mm'),
   grooving('STECHER_4', 4, 130, 'breite Einstiche, große Durchmesser'),
-  locked('RUND_12', 'Drehmeißel mit Rundplatte Ø 12', 'Drehen außen', 120, 'Lieferbar mit dem Konturdrehen.'),
+  { id: 'RUND_12', label: 'Drehmeißel mit Rundplatte Ø 12', category: 'Drehen außen', price: 120, use: 'Konturen mit Freiwinkel nach beiden Seiten, große Radien', spec: { kind: 'drehen-aussen', insertAngle: 0, noseRadius: 6 } },
   drill('anbohrer', 10, 'ANBOHRER_10', 38, 'anbohren, damit der Bohrer mittig läuft; kleine Fasen'),
   ...[5, 6, 8, 10, 12].map((d) => drill('bohrer', d, `BOHRER_${d}`, 6 + d, d <= 6 ? 'kleine Bohrungen, vorbohren' : 'Bohrungen in der Drehmitte')),
+  ...[4.2, 6.8, 8.5, 10.2].map((d) => drill('bohrer', d, `BOHRER_${String(d).replace('.', '_')}`, 7 + Math.round(d), `Kernloch für M${({ 4.2: 5, 6.8: 8, 8.5: 10, 10.2: 12 } as Record<number, number>)[d]}`)),
   drill('senker', 16, 'SENKER_16', 32, 'Fasen 90° an Bohrungen bis Ø 16, entgraten'),
   drill('senker', 20, 'SENKER_20', 38, 'Fasen 90° an Bohrungen bis Ø 20, entgraten'),
   locked('REIBAHLE_10', 'Reibahle Ø 10 H7', 'Bohren', 45, CYCLE),
   bar(8, 135, 'kleine Bohrungen ab Ø 10 innen drehen und anfasen'),
   bar(12, 150, 'Bohrungen ab Ø 16, stabiler und tiefer'),
-  locked('GEWINDE_A60', 'Gewindedrehmeißel außen 60°', 'Gewinde', 150, CYCLE),
-  locked('GEWINDE_I60', 'Gewindedrehmeißel innen 60°', 'Gewinde', 160, CYCLE),
+  { id: 'GEWINDE_A60', label: 'Gewindedrehmeißel außen 60°', category: 'Gewinde', price: 150, use: 'metrische Außengewinde, Steigung 0,5 bis 3 mm', spec: { kind: 'gewinde-aussen' } },
+  ...[5, 6, 8, 10, 12].map((d) => ({ id: `GEWINDEBOHR_M${d}`, label: `Maschinengewindebohrer M${d}, HSS-E, Sackloch`, category: 'Gewinde' as ToolCategory, price: 18 + 2 * d, use: `Innengewinde M${d} im Kernloch, Gewinde mittig`, spec: { kind: 'gewindebohrer' as ToolKind, diameter: d } })),
+  { id: 'GEWINDE_I60', label: 'Gewindedrehmeißel innen 60°', category: 'Gewinde', price: 160, use: 'Innengewinde ab Bohrung Ø 12', spec: { kind: 'gewinde-innen', diameter: 10 } },
   locked('SCHAFTFRAESER_8', 'Schaftfräser Ø 8', 'Fräsen', 55, 'Braucht angetriebene Werkzeuge an der Maschine.'),
   locked('BMS_25', 'Bügelmessschraube 0–25 mm', 'Messmittel', 90, 'Lieferbar, sobald Passungen bestellt werden.'),
   locked('BMS_50', 'Bügelmessschraube 25–50 mm', 'Messmittel', 90, 'Lieferbar, sobald Passungen bestellt werden.'),

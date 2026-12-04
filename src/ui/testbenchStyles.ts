@@ -93,6 +93,12 @@ select.dt-input { padding:0; height:11px; }
   line-height:8px; text-align:left; color:${P.night}; background:${P.concreteLight}; border:1px solid ${P.white}; cursor:pointer; }
 .dt-edge-toggle:hover { background:${P.warnYellow}; }
 .dt-edge-swap { color:${P.woodDark}; }
+.dt-contour { grid-column:1 / -1; display:grid; grid-template-columns:16px 62px 1fr 1fr 1fr 52px; column-gap:2px; row-gap:1px; align-items:center; margin-top:2px; }
+.dt-contour b { color:${P.screenText}; }
+.dt-contour-head { color:${P.screenDim}; white-space:nowrap; }
+.dt-contour-transition { display:grid; grid-template-columns:14px 1fr; column-gap:1px; }
+.dt-contour .dt-edge-toggle { justify-content:center; padding:0; }
+.dt-contour .dt-input::placeholder { color:${P.concrete}; }
 .dt-issues { margin-top:4px; }
 .dt-issue { padding-left:9px; text-indent:-9px; margin-bottom:1px; }
 .dt-issue.fehler { color:${P.alarm}; }

@@ -190,3 +190,137 @@ export const CAP_1: ProgramTask = {
 };
 
 export const CAP_2: ProgramTask = backSide('hb-0008', 28, -9, 'das Teil ist nur 18,2 mm lang, rund 9 mm schauen heraus und der Rest steckt in den Backen', 1);
+
+/** Bohrstange Ø 8: dreht Bohrungen ab Ø 10 innen */
+const BAR = tool('BOHRSTANGE_8', 'die Bohrstange Ø 8 passt ab Bohrung Ø 10 hinein');
+
+/** Lektion 9: Buchse Ø 22 × 20, Bohrung Ø 10 durch, innen Absatz Ø 14 × 6 mit Fase */
+export const BUSH: ProgramTask = {
+  partId: 'buchse',
+  header: [
+    f('XA', 'XA (Außen-Ø)', 25, 'so dick ist die Stange im Lager'),
+    f('ZA', 'ZA (Rohteilbeginn)', 1, '1 mm Aufmaß zum Planen', 0.5, 2),
+    f('ZB', 'ZB (Bearbeitungsmaß)', -30, 'hier fangen die Backen an: 20 mm Buchse, der Abstecher und Platz für die Bohrerspitze', -45, -28),
+  ],
+  steps: [
+    faceRough(25, 1),
+    faceFine(25, 1),
+    turnRough(25, 22, -24, '20 mm Buchse, 3 mm für den Abstecher und 1 mm Luft'),
+    turnFine(25, 22, -24, '20 mm Buchse, 3 mm für den Abstecher und 1 mm Luft', 1),
+    {
+      id: 'bohren', label: 'Bohren Ø 10 durch', kind: 'bohren', machining: null,
+      fields: [
+        tool('BOHRER_10', 'die Zeichnung verlangt eine Bohrung Ø 10, der Spiralbohrer bohrt genau seinen Ø'),
+        f('F', 'F (Vorschub)', 0.15, 'HSS-Bohrer etwa 0,01 bis 0,02 × Ø, bei Ø 10 also 0,1 bis 0,2', 0.1, 0.2),
+        CONST_V,
+        f('speed', 'V (Schnittgeschwindigkeit)', 50, 'HSS verträgt in diesem Stahl nur 40 bis 60 m/min', 40, 60),
+        f('Z0', 'Z0 (Planfläche)', 0, 'gebohrt wird von der fertigen Planfläche aus'),
+        { key: 'depthMode', label: 'Tiefe', value: 'tiefe', why: 'beim Spiralbohrer gibt man die Tiefe Z1 ein', names: { tiefe: 'Tiefe Z1', durchmesser: 'Fasen-Ø' } },
+        { key: 'depthRef', label: 'Bezug', value: 'schaft', why: 'bis Z1 soll der volle Ø reichen, die Spitze fährt noch tiefer', names: { spitze: 'Spitze', schaft: 'Schaft' } },
+        f('Z1', 'Z1 (Endtiefe)', -24, 'durch die 20 mm Buchse und den Abstich, sonst bleibt beim Abstechen eine Wand stehen', -26, -23.5),
+        f('infeed', 'D (Zustellung)', 10, 'ohne Innenkühlung höchstens 3 × Ø am Stück, dann entspänen', 5, 15),
+        { key: 'peck', label: 'Zwischen', value: 'entspaenen', why: 'nur ganz heraus fallen die Späne aus dem Loch', names: { entspaenen: 'Entspänen', spanbruch: 'Spanbruch' } },
+      ],
+    },
+    {
+      id: 'innen-schruppen', label: 'Innen Ø 14 schruppen', kind: 'laengs', machining: 'schruppen', position: 'innen',
+      fields: [
+        BAR,
+        f('F', 'F (Vorschub)', 0.1, 'die dünne Bohrstange verträgt nur wenig Vorschub', 0.05, 0.15),
+        CONST_V,
+        f('speed', 'V (Schnittgeschwindigkeit)', 200, 'innen etwas langsamer als außen', 150, 260),
+        f('X0', 'X0 (Bohrungs-Ø)', 10, 'innen ist X0 die vorhandene Bohrung'),
+        f('Z0', 'Z0 (Start Z)', 0, 'der Absatz beginnt an der Planfläche'),
+        f('X1', 'X1 (Innen-Ø)', 14, 'die Zeichnung verlangt innen Ø 14'),
+        f('Z1', 'Z1 (Ende Z)', -6, 'der Absatz ist 6 mm tief'),
+        f('infeed', 'D (Zustellung)', 1, 'die Bohrstange Ø 8 schafft etwa 1 mm je Schnitt', 0.4, 1),
+        f('UX', 'UX (Aufmaß X)', 0.1, 'das bleibt fürs Schlichten stehen', 0.05, 0.3),
+        f('UZ', 'UZ (Aufmaß Z)', 0.1, 'das bleibt fürs Schlichten stehen', 0.05, 0.3),
+      ],
+    },
+    {
+      id: 'innen-schlichten', label: 'Innen Ø 14 schlichten mit Fase', kind: 'laengs', machining: 'schlichten', position: 'innen',
+      fields: [
+        BAR,
+        f('F', 'F (Vorschub)', 0.08, 'kleiner Vorschub, glatte Bohrung', 0.04, 0.12),
+        CONST_V,
+        f('speed', 'V (Schnittgeschwindigkeit)', 220, 'beim Schlichten darf es schneller drehen', 150, 280),
+        f('X0', 'X0 (Bohrungs-Ø)', 10, 'innen ist X0 die vorhandene Bohrung'),
+        f('Z0', 'Z0 (Start Z)', 0, 'der Absatz beginnt an der Planfläche'),
+        f('X1', 'X1 (Innen-Ø)', 14, 'die Zeichnung verlangt innen Ø 14'),
+        f('Z1', 'Z1 (Ende Z)', -6, 'der Absatz ist 6 mm tief'),
+        { key: 'edge0Mode', label: 'Kante 1', value: 'chamfer', why: 'an der Öffnung sitzt eine Fase', names: { chamfer: 'Fase', radius: 'Radius' } },
+        f('edge0Value', 'Kante 1 (Fase)', 0.5, 'die Zeichnung verlangt an der Bohrung 0,5 × 45°'),
+      ],
+    },
+    partOff(25, -20, 'die Buchse ist 20 mm lang, hier ist ihre Rückseite'),
+  ],
+};
+
+/** Kontur-Element als Prüffelder: X und Z, Übergang als Radius */
+function element(k: number, X: number, Z: number, why: string, radius = 0): FieldTask[] {
+  return [
+    f(`e${k}X`, `E${k} X`, X, why),
+    f(`e${k}Z`, `E${k} Z`, Z, why),
+    ...(radius > 0
+      ? [
+          { key: `e${k}tMode`, label: `E${k} Übergang`, value: 'radius', why: 'die Zeichnung zeigt in der Ecke einen Radius', names: { chamfer: 'Fase', radius: 'Radius' } } satisfies FieldTask,
+          f(`e${k}tValue`, `E${k} Radius`, radius, `R${radius} in der Ecke laut Zeichnung`),
+        ]
+      : []),
+  ];
+}
+
+/** Die Kontur des Kegelzapfens: Kegel Ø 12 → 16, Zylinder bis −18, Hohlkehle R2, Schulter auf Ø 22 */
+function coneElements(): FieldTask[] {
+  return [
+    f('elementCount', 'Elemente', 4, 'Kegel, Zylinder, Schulter und der Absatz Ø 22: vier Geraden'),
+    ...element(1, 16, -10, 'der Kegel geht von Ø 12 an der Planfläche auf Ø 16 bei Z −10'),
+    ...element(2, 16, -18, 'der Zylinder Ø 16 endet an der Schulter bei Z −18', 2),
+    ...element(3, 22, -18, 'die Schulter geht senkrecht hoch auf Ø 22'),
+    ...element(4, 22, -31, '28 mm Teil, 3 mm für den Abstecher'),
+  ];
+}
+
+/** Lektion 10: Kegelzapfen, Kontur geschruppt und geschlichtet */
+export const CONE: ProgramTask = {
+  partId: 'kegelzapfen',
+  header: [
+    f('XA', 'XA (Außen-Ø)', 25, 'so dick ist die Stange im Lager'),
+    f('ZA', 'ZA (Rohteilbeginn)', 1, '1 mm Aufmaß zum Planen', 0.5, 2),
+    f('ZB', 'ZB (Bearbeitungsmaß)', -34, 'hier fangen die Backen an: 28 mm Zapfen, der Abstecher und etwas Luft', -50, -33),
+  ],
+  steps: [
+    faceRough(25, 1),
+    faceFine(25, 1),
+    {
+      id: 'kontur-schruppen', label: 'Kontur schruppen', kind: 'kontur', machining: 'schruppen',
+      fields: [
+        ROUGH,
+        f('F', 'F (Vorschub)', 0.25, 'zum Schruppen sind 0,15 bis 0,35 mm je Umdrehung üblich', 0.15, 0.35),
+        CONST_V,
+        f('speed', 'V (Schnittgeschwindigkeit)', 220, 'für diesen Stahl passen etwa 180 bis 280 m/min', 150, 280),
+        f('XA', 'XA (Rohteil-Ø)', 25, 'von der Stange Ø 25 aus wird geschruppt'),
+        f('X0', 'X0 (Start-Ø)', 12, 'die Kontur beginnt an der Planfläche mit dem kleinen Kegel-Ø 12'),
+        f('Z0', 'Z0 (Start Z)', 0, 'die Kontur beginnt an der fertigen Planfläche'),
+        ...coneElements(),
+        f('infeed', 'D (Zustellung)', 1.5, 'so tief geht ein Schnitt, gemessen am Radius', 0.5, 3),
+        f('UX', 'UX (Aufmaß X)', 0.2, 'das bleibt fürs Schlichten stehen', 0.1, 0.4),
+        f('UZ', 'UZ (Aufmaß Z)', 0.1, 'das bleibt fürs Schlichten stehen', 0.05, 0.3),
+      ],
+    },
+    {
+      id: 'kontur-schlichten', label: 'Kontur schlichten', kind: 'kontur', machining: 'schlichten',
+      fields: [
+        FINE,
+        f('F', 'F (Vorschub)', 0.1, 'kleiner Vorschub, glatte Fläche', 0.05, 0.16),
+        CONST_V,
+        f('speed', 'V (Schnittgeschwindigkeit)', 240, 'beim Schlichten darf es schneller drehen', 160, 290),
+        f('X0', 'X0 (Start-Ø)', 12, 'dieselbe Kontur wie beim Schruppen'),
+        f('Z0', 'Z0 (Start Z)', 0, 'dieselbe Kontur wie beim Schruppen'),
+        ...coneElements(),
+      ],
+    },
+    partOff(25, -28, 'der Zapfen ist 28 mm lang, hier ist seine Rückseite'),
+  ],
+};

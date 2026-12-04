@@ -25,7 +25,7 @@ export const CUSTOMERS: readonly CustomerData[] = [
     contact: 'Hanne Brinkmann',
     email: 'hof@brinkmann.example',
     reputation: 0,
-    parts: ['hb-0008', 'hb-0017', 'hb-0042', 'hb-0021', 'hb-0033', 'hb-0056'],
+    parts: ['hb-0008', 'hb-0017', 'hb-0042', 'hb-0021', 'hb-0033', 'hb-0056', 'hb-0063', 'hb-0071', 'hb-0079', 'hb-0085'],
     levels: [1, 2],
     quantity: [1, 5],
     greetings: [
@@ -42,7 +42,7 @@ export const CUSTOMERS: readonly CustomerData[] = [
     contact: 'Bernd Tornow',
     email: 'werkstatt@tornow.example',
     reputation: 0,
-    parts: ['tt-1004', 'tt-1011', 'tt-1018', 'tt-1025', 'tt-1032'],
+    parts: ['tt-1004', 'tt-1011', 'tt-1018', 'tt-1025', 'tt-1032', 'tt-1040', 'tt-1047', 'tt-1054'],
     levels: [1, 2],
     quantity: [2, 6],
     greetings: [
@@ -58,7 +58,7 @@ export const CUSTOMERS: readonly CustomerData[] = [
     contact: 'Maja Lindqvist',
     email: 'bau@lindqvist.example',
     reputation: 0,
-    parts: ['sl-201', 'sl-208', 'sl-214', 'sl-219'],
+    parts: ['sl-201', 'sl-208', 'sl-214', 'sl-219', 'sl-226', 'sl-232', 'sl-241'],
     levels: [1, 2],
     quantity: [2, 6],
     greetings: [
@@ -74,7 +74,7 @@ export const CUSTOMERS: readonly CustomerData[] = [
     contact: 'Ove Haaken',
     email: 'werft@haaken.example',
     reputation: 0.4,
-    parts: ['bw-055', 'bw-061', 'bw-068', 'bw-074'],
+    parts: ['bw-055', 'bw-061', 'bw-068', 'bw-074', 'bw-081', 'bw-090'],
     levels: [2, 3],
     quantity: [2, 5],
     greetings: [
@@ -154,7 +154,7 @@ export const CUSTOMERS: readonly CustomerData[] = [
     contact: 'Thies Sievers',
     email: 'einkauf@pumpen-sievers.example',
     reputation: 2,
-    parts: ['ps-708', 'ps-715', 'ps-722'],
+    parts: ['ps-708', 'ps-715', 'ps-722', 'ps-730'],
     levels: [3, 4],
     quantity: [3, 8],
     greetings: [

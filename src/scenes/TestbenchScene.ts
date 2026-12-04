@@ -4,7 +4,7 @@ import { describeStep, drillTipZ, type BohrenStep, type Program, type ProgramHea
 import { activeTreatment, cornerContour, edgeCorners } from '../cnc/edges';
 import { cuttingSpeed, spindleSpeed } from '../cnc/formulas';
 import { cuttingDiameter, effectiveRpm, feedRateAt, rapidMoveTime, simulateProgram, type SimulationResult } from '../cnc/simulator';
-import { StockProfile } from '../cnc/stock';
+import { sweepMove, StockProfile } from '../cnc/stock';
 import type { Move, PathPoint } from '../cnc/toolpath';
 import { buildToolShape, drillTipLength, type ToolShape } from '../cnc/toolShape';
 import { formatDecimal } from '../core/decimal';
@@ -415,7 +415,7 @@ export class TestbenchScene extends Phaser.Scene {
    * Zyklus, die Kante mit Eingabefokus gelb, eingegebene Fasen als Zielkontur.
    */
   private drawEdgeMarkers(step: ProgramStep, focusField: string | null, labels: ViewLabel[]): void {
-    if (step.kind === 'bohren') return;
+    if (step.kind !== 'abspanen' && step.kind !== 'stechen') return;
     const tool = this.tools.get(step.tool);
     const count = step.kind === 'abspanen' ? 3 : step.operation === 'einstechen' ? 4 : 2;
     const corners = edgeCorners(step, tool?.cuttingWidth ?? 0).filter((corner) => corner.index < count);
@@ -848,7 +848,7 @@ export class TestbenchScene extends Phaser.Scene {
       const endPoint = lerp(move.from, move.to, fullLength > 0 ? next / fullLength : 1);
       if (move.type === 'vorschub' && move.toolId) {
         const shape = sim.shapes.get(move.toolId);
-        if (shape) sim.stock.sweep(startPoint, endPoint, shape);
+        if (shape) sweepMove(sim.stock, move, startPoint, endPoint, shape);
       }
       const used = speed > 0 ? step / speed : 0;
       budget -= used;

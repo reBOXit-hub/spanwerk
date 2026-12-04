@@ -232,7 +232,7 @@ export class MachineRenderer {
       angle,
     }, {
       body: COLOR.steelMid, bodyLight: COLOR.steelLight, face: COLOR.steel, wall: COLOR.steelDeep, step: COLOR.steelDark, bottom: COLOR.night,
-      chuck: COLOR.grey, chuckFace: COLOR.greyLight, jaw: COLOR.brass, tool: COLOR.grey, toolDark: COLOR.greyDark, insert: tool?.kind === 'drehen-innen' ? COLOR.brass : COLOR.steelMid,
+      chuck: COLOR.grey, chuckFace: COLOR.greyLight, jaw: COLOR.brass, tool: COLOR.grey, toolDark: COLOR.greyDark, insert: tool?.kind === 'drehen-innen' || tool?.kind === 'gewinde-innen' ? COLOR.brass : COLOR.steelMid,
     });
     if (this.tilt > 0.9) labels.push({ x: INNER.x + 6, y: INNER.y + 8, text: 'Blick in die Bohrung (45°)', color: PALETTE.white, align: 'left' });
   }
@@ -589,7 +589,7 @@ export class MachineRenderer {
       const holder = behind ? c('#3b4652') : Math.abs(theta) < 0.02 ? c('#5f6f86') : c('#6f7d92');
       const tip = session.centerFor(tool, carriage);
       const rhoTip = rc - tip.r;
-      if (tool.kind === 'drehen-innen') {
+      if (tool.kind === 'drehen-innen' || tool.kind === 'gewinde-innen') {
         // Bohrstange axial in der Aufnahme: Halter, runder Schaft, vorne oben die Wendeplatte
         const shape = this.toolShape(tool);
         const map = (points: readonly Pt[]) => points.map((pt) => at(tip.z + pt.z, rhoTip - pt.r, theta));
@@ -737,7 +737,7 @@ export class MachineRenderer {
   /** Wo Kühlmittel und Späne an die Schneide kommen: Bei Bohrer und Bohrstange ist das die Bohrungsöffnung */
   private cutMouth(tool: ToolEntry, tip: PathPoint, front: number | null): PathPoint {
     if (!isAxialTool(tool.kind)) return { z: tip.z + (tool.kind === 'abstecher' ? tool.cuttingWidth / 2 - 0.3 : 0.4), r: tip.r + 0.4 };
-    const edge = tool.kind === 'drehen-innen' ? tip.r + tool.noseRadius : tip.r + (tool.diameter ?? 8) / 2;
+    const edge = tool.kind === 'drehen-innen' || tool.kind === 'gewinde-innen' ? tip.r + tool.noseRadius : tip.r + (tool.diameter ?? 8) / 2;
     return { z: Math.max(tip.z, front ?? tip.z) + 0.3, r: edge };
   }
 

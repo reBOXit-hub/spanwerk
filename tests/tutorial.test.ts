@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { HOME, PROBE, type MachineSession } from '../src/cnc/machineSession';
 import { createDefaultHeader, type Program, type ProgramHeader } from '../src/cnc/program';
 import { simulateProgram } from '../src/cnc/simulator';
-import { createDefaultToolTable, createDefaultWorkOffsets, findTool, updateTool } from '../src/cnc/toolTable';
+import { createDefaultToolTable, createDefaultWorkOffsets, findTool, toolCatalog, updateTool } from '../src/cnc/toolTable';
 import { trueToolLengths } from '../src/cnc/toolTruth';
 import { caliperReading, createInspection } from '../src/cnc/inspection';
 import { heinzPresent } from '../src/core/companion';
@@ -18,7 +18,7 @@ import { LESSON_IDS } from '../src/data/lessonIds';
 import { LESSONS } from '../src/data/lessons';
 import { faceMove, probeMove, scratchRange } from '../src/data/lessons/helpers';
 import { PROBE_MID } from '../src/cnc/probe';
-import { BOLT, CAP_1, CAP_2, SPACER_1, SPACER_2 } from '../src/data/lessons/tasks';
+import { BOLT, BUSH, CAP_1, CAP_2, CONE, SPACER_1, SPACER_2 } from '../src/data/lessons/tasks';
 import { BAUER_DL180 } from '../src/data/machines';
 import { MECHANICS } from '../src/data/mechanics';
 import { findPart } from '../src/data/parts';
@@ -233,7 +233,7 @@ class Bot {
 
   simulate(): void {
     const { program, materialId } = this.game.library;
-    const result = simulateProgram(program, { materialId });
+    const result = simulateProgram(program, { materialId, tools: toolCatalog(this.game.session.toolTable) });
     expect(result.issues.filter((i) => i.severity === 'fehler').map((i) => i.message)).toEqual([]);
     expect(result.crash).toBeNull();
     this.control({ mode: 'sim', sim: { done: true, valid: true } });
@@ -407,6 +407,19 @@ const ACTIONS: Readonly<Record<string, (b: Bot) => void>> = {
     b.fill(BOLT, 0);
   },
   ...Object.fromEntries([1, 2, 3, 4, 5].map((n) => [`zyklus-anschlagbolzen-${n}`, (b: Bot) => b.fill(BOLT, n)])),
+  // Lektion 9 und 10
+  'bohren/neu': (b) => {
+    b.newProgram('MEINE_BUCHSE', 'buchse');
+    b.plan();
+  },
+  'bohren/kopf': (b) => b.fill(BUSH, 0),
+  ...Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8].map((n) => [`zyklus-buchse-${n}`, (b: Bot) => b.fill(BUSH, n)])),
+  'kontur/neu': (b) => {
+    b.newProgram('MEIN_KEGEL', 'kegelzapfen');
+    b.plan();
+  },
+  'kontur/kopf': (b) => b.fill(CONE, 0),
+  ...Object.fromEntries([1, 2, 3, 4, 5].map((n) => [`zyklus-kegelzapfen-${n}`, (b: Bot) => b.fill(CONE, n)])),
   simulation: (b) => b.simulate(),
   // Lektion 5
   'einfahren/spannen': (b) => b.clamp(),
@@ -691,7 +704,7 @@ describe('Automatischer Spieler', () => {
   }
 
   it('führt auch jede Lektion einzeln und ohne Vorkenntnisse durch', () => {
-    for (const id of ['erster-span', 'einrichten', 'programmieren', 'einfahren', 'zwei-spannungen', 'auftrag'] as const) {
+    for (const id of ['erster-span', 'einrichten', 'programmieren', 'einfahren', 'zwei-spannungen', 'auftrag', 'bohren', 'kontur'] as const) {
       const bot = new Bot('voll');
       bot.tutorial.startLesson(id);
       bot.workshop();

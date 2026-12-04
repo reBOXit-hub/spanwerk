@@ -68,3 +68,64 @@ export const BOHREN_HELP: Readonly<Record<string, string>> = {
   infeed: 'Zustellung D je Schritt, 0 = in einem Zug. Ohne Innenkühlung kommen Späne nur bis etwa 3 × Ø von allein heraus.',
   peck: 'Entspänen: ganz heraus, die Späne fallen heraus. Spanbruch: 1 mm zurück, die Späne brechen, bleiben aber im Loch.',
 };
+
+/** Hilfe in der Maske „Gewinde“ */
+export const GEWINDE_HELP: Readonly<Record<string, string>> = {
+  tool: 'Gewindedrehmeißel (T) mit 60°-Vollprofilplatte: außen für Bolzen, innen für Muttergewinde ab Bohrung Ø 12.',
+  edge: 'Schneide (D). Die Gewindeplatte hat nur die Schneide 1.',
+  position: 'außen: Gewinde am Bolzen. innen: Gewinde in einer Bohrung; die Bohrung muss vorher auf den Kern-Ø gedreht sein.',
+  speed: 'Feste Drehzahl S in 1/min. Beim Gewinde nie konstante vc: Der Vorschub ist die Steigung, die Drehzahl muss fest bleiben. Etwa 70 % der Drehwerte.',
+  P: 'Steigung P in mm: so weit wandert das Werkzeug je Umdrehung. Regelgewinde: M8 1,25, M10 1,5, M12 1,75. Ändern setzt H1 auf den Normwert.',
+  X0: 'Nenn-Ø: außen der Außen-Ø des Bolzens (M10 → 10), innen der Nenn-Ø der Mutter. Gedreht wird der Bolzen etwas kleiner, etwa 0,1 × P.',
+  Z0: 'Anfang des Gewindes, meist an der Planfläche. Der Zyklus läuft 2 × P davor an, damit der Vorschub steht.',
+  Z1: 'Ende des Gewindes. Endet es an einer Schulter, braucht es dort einen Freistich (DIN 76), sonst fährt die Spitze in die Schulter.',
+  H1: 'Gewindetiefe als Radiusmaß. Norm: außen 0,613 × P, innen 0,541 × P. Mit der Vollprofilplatte passt dann die Lehre.',
+  cuts: 'Zahl der Schnitte bis zur vollen Tiefe. Der erste Schnitt darf die Platte nicht überlasten (etwa 0,35 mm).',
+  infeedMode: 'degressiv: jeder Schnitt nimmt etwa gleich viel Span, die Zustellung wird kleiner. linear: gleiche Zustellung, der letzte Schnitt ist der schwerste.',
+  idle: 'Leerschnitte auf voller Tiefe: glätten die Flanken, weil das Werkzeug unter Last etwas zurückfedert.',
+};
+
+/** Hilfe in der Maske „Freistich“ */
+export const FREISTICH_HELP: Readonly<Record<string, string>> = {
+  tool: 'Drehmeißel außen (T), am besten 35° oder 55°: Die spitze Platte kommt in den Auslauf. Der Schneidenradius darf nicht größer sein als der Radius im Freistich.',
+  form: 'DIN 509 Form E: Freistich für einen Absatz, der geschliffen oder gepasst wird; Form F zusätzlich ein Stück in die Planschulter. DIN 76: Gewindefreistich, dort läuft der Gewindedrehmeißel aus.',
+  X0: 'Ø, auf dem der Freistich sitzt; bei DIN 76 der Nenn-Ø des Gewindes. Die Maße (Tiefe, Breite, Radius) kommen aus der Norm.',
+  Z0: 'Lage der Planschulter, an der der Freistich liegt.',
+  P: 'Nur DIN 76: Steigung des Gewindes. Daraus folgen Breite, Radius und Grund-Ø dg = d − Δ (P 1,5: Δ 2,3).',
+  F: 'Vorschub in mm/U. Der Freistich wird in einem Schnitt gedreht, also eher fein, etwa 0,05 bis 0,1.',
+};
+
+/** Hilfe in der Maske „Kontur“ */
+export const KONTUR_HELP: Readonly<Record<string, string>> = {
+  tool: 'Drehmeißel außen (T). Fällt die Kontur Richtung Futter ab, braucht es eine spitze Platte (35°, 55°) oder die Rundplatte, sonst schneidet die Nebenschneide hinein.',
+  machining: '▽ Schruppen: Schnitte parallel zur Achse mit Zustellung D, Aufmaß UX/UZ bleibt stehen, zuletzt ein Schnitt entlang der Kontur. ▽▽▽ Schlichten: ein Schnitt entlang der Kontur.',
+  XA: 'Rohteil-Ø an dieser Stelle: Von hier aus wird geschruppt.',
+  X0: 'Startpunkt der Kontur (Ø), meist an der Planfläche. Von hier fahren die Elemente Richtung Futter.',
+  Z0: 'Startpunkt der Kontur in Z, meist 0 an der Planfläche.',
+  infeed: 'Zustellung D je Schruppschnitt als Radiusmaß.',
+  UX: 'Schlichtaufmaß in X (Radiusmaß), bleibt fürs Schlichten stehen.',
+  UZ: 'Schlichtaufmaß in Z.',
+  elementKind: 'Gerade oder Kreisbogen. Konvex: nach außen gewölbt (Kuppe). Konkav: Hohlkehle.',
+  elementX: 'Endpunkt des Elements als Ø. Leer lassen, wenn der Konturrechner ihn aus Z und dem Winkel A ausrechnen soll.',
+  elementZ: 'Endpunkt in Z. Leer lassen, wenn er aus X und dem Winkel A folgt.',
+  elementA: 'Gerade: Winkel zur Z-Achse in Grad, positiv wenn der Ø Richtung Futter größer wird. Kegel 1:10 sind 2,86°. Leer lassen, wenn X und Z bekannt sind.',
+  elementR: 'Kreisbogen: Radius in mm.',
+  elementTransition: 'Übergang zum nächsten Element: Fase oder Radius an der Ecke (nur zwischen zwei Geraden), 0 = scharfe Ecke.',
+};
+
+/** Hilfe in der Maske „Gewinde mittig“ */
+export const GEWINDEBOHREN_HELP: Readonly<Record<string, string>> = {
+  tool: 'Gewindebohrer (T), Maschinengewindebohrer HSS-E für Sacklöcher: Die ersten 2,5 Gänge sind angeschrägt (Anschnitt).',
+  edge: 'Schneide (D). Der Gewindebohrer hat nur die Schneide 1.',
+  speed: 'Feste Drehzahl S in 1/min. HSS-E verträgt in Stahl nur etwa 5 bis 15 m/min: M8 etwa 400 1/min.',
+  P: 'Steigung: Sie kommt vom Gewindebohrer (M8 1,25, M10 1,5). Der Vorschub je Umdrehung ist genau die Steigung.',
+  Z0: 'Planfläche, an der das Gewinde beginnt.',
+  Z1: 'Ende des vollen Gewindes. Die Spitze fährt mit dem Anschnitt 2,5 Gänge tiefer: Das Kernloch (Ø ≈ Nenn-Ø − P) muss mindestens so tief sein, besser noch einen halben Gang mehr.',
+};
+
+/** Hilfe in der Maske „Kontur“, wenn innen gedreht wird */
+export const KONTUR_INNEN_HELP: Readonly<Record<string, string>> = {
+  tool: 'Bohrstange (T). Sie passt erst ab ihrer Mindestbohrung, und fällt die Kontur zum Grund hin nach außen ab, braucht es Freiwinkel wie außen.',
+  XA: 'Ø der vorhandenen Bohrung: Von hier aus wird nach außen geschruppt.',
+  X0: 'Startpunkt der Kontur an der Öffnung (Ø), meist der größte Ø innen.',
+};

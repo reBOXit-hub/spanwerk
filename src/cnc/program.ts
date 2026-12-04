@@ -2,6 +2,8 @@ import { formatDecimal } from '../core/decimal';
 import { BAUER_DL180, JAW_DEPTH, type MachineData } from '../data/machines';
 import { edgeCorners } from './edges';
 import { boringBarGeometry, isDrillKind, TOOL_CATALOG, type ToolCatalog, type ToolData } from '../data/tools';
+import { COARSE_PITCH, din509, din76, ISO_THREAD, type UndercutForm } from '../data/norms';
+import { checkContour, resolveContour, type ContourElement } from './contour';
 import { drillTipLength } from './toolShape';
 
 /**
@@ -156,7 +158,98 @@ export interface BohrenStep {
   peck: DrillPeck;
 }
 
-export type ProgramStep = AbspanenStep | StechenStep | BohrenStep;
+/**
+ * Gewinde (längs, metrisch 60°): Der Zyklus fährt NR Schnitte bis zur Gewindetiefe H1, dazu NN Leerschnitte.
+ * Gedreht wird mit fester Drehzahl; der Vorschub ist die Steigung P.
+ */
+export interface GewindeStep {
+  kind: 'gewinde';
+  position: TurningPosition;
+  tool: string;
+  edge: number;
+  /** immer S: Beim Gewinde muss die Drehzahl fest bleiben, sonst läuft die Steigung weg */
+  speedMode: SpeedMode;
+  speed: number;
+  /** Steigung in mm; zugleich der Vorschub je Umdrehung */
+  P: number;
+  /** wird mit P gleichgesetzt (Vorschub je Umdrehung) */
+  F: number;
+  /** Nenn-Ø: außen der Außen-Ø des Bolzens, innen der Nenn-Ø der Mutter */
+  X0: number;
+  /** Anfang (meist an der Planfläche) und Ende des Gewindes */
+  Z0: number;
+  Z1: number;
+  /** Gewindetiefe (Radiusmaß) */
+  H1: number;
+  /** Zahl der Schnitte bis zur vollen Tiefe */
+  cuts: number;
+  /** degressiv = gleicher Spanquerschnitt (Zustellung wird kleiner), linear = gleiche Zustellung */
+  infeedMode: 'degressiv' | 'linear';
+  /** Leerschnitte auf voller Tiefe */
+  idle: number;
+}
+
+/** Freistich an einer Schulter: DIN 509 Form E/F oder Gewindefreistich DIN 76 */
+export interface FreistichStep {
+  kind: 'freistich';
+  form: UndercutForm;
+  tool: string;
+  edge: number;
+  F: number;
+  speedMode: SpeedMode;
+  speed: number;
+  /** Ø, auf dem der Freistich sitzt (bei DIN 76 der Gewinde-Nenn-Ø) */
+  X0: number;
+  /** Lage der Planschulter */
+  Z0: number;
+  /** nur DIN 76: Gewindesteigung, aus ihr folgen die Maße */
+  P: number;
+}
+
+/** Konturdrehen außen: Kontur aus Elementen, geschruppt (achsparallel, mit Aufmaß) oder geschlichtet */
+export interface KonturStep {
+  kind: 'kontur';
+  /** außen (Drehmeißel) oder innen (Bohrstange); fehlt = außen */
+  position?: TurningPosition;
+  tool: string;
+  edge: number;
+  F: number;
+  speedMode: SpeedMode;
+  speed: number;
+  machining: Machining;
+  /** Rohteil-Ø an dieser Stelle; von dort wird geschruppt */
+  XA: number;
+  /** Startpunkt der Kontur */
+  X0: number;
+  Z0: number;
+  elements: ContourElement[];
+  /** Zustellung (Radiusmaß), Schlichtaufmaß in X (Radius) und Z */
+  infeed: number;
+  UX: number;
+  UZ: number;
+}
+
+/**
+ * Gewinde mittig: Der Gewindebohrer fährt synchron mit der Steigung bis Z1 (Ende des vollen Gewindes, die
+ * Spitze mit dem Anschnitt fährt tiefer) und mit Spindelumkehr wieder heraus.
+ */
+export interface GewindeBohrenStep {
+  kind: 'gewindebohren';
+  tool: string;
+  edge: number;
+  /** immer S */
+  speedMode: SpeedMode;
+  speed: number;
+  /** Steigung, muss zum Gewindebohrer passen; zugleich der Vorschub */
+  P: number;
+  F: number;
+  /** Planfläche */
+  Z0: number;
+  /** Ende des vollen Gewindes */
+  Z1: number;
+}
+
+export type ProgramStep = AbspanenStep | StechenStep | BohrenStep | GewindeStep | FreistichStep | KonturStep | GewindeBohrenStep;
 /** Schritte mit Fasen/Radien an den Ecken */
 export type EdgedStep = AbspanenStep | StechenStep;
 
@@ -255,6 +348,36 @@ export function createDefaultStechen(
 }
 
 /** Ein neuer Bohrschritt mit Startwerten: Spiralbohrer Ø 8, 20 mm tief, 5 mm je Zustellung. */
+export function createDefaultGewinde(position: TurningPosition = 'aussen'): GewindeStep {
+  const X0 = position === 'innen' ? 20 : 10;
+  const P = COARSE_PITCH[X0] ?? 1.5;
+  return {
+    kind: 'gewinde', position, tool: position === 'innen' ? 'GEWINDE_I60' : 'GEWINDE_A60', edge: 1, speedMode: 'S', speed: 800,
+    P, F: P, X0, Z0: 0, Z1: -15, H1: threadDepth(P, position), cuts: 8, infeedMode: 'degressiv', idle: 1,
+  };
+}
+
+/** Gewindetiefe nach ISO 68 (Radiusmaß, auf 0,01 gerundet) */
+export function threadDepth(P: number, position: TurningPosition): number {
+  return Math.round((position === 'innen' ? ISO_THREAD.depthInternal : ISO_THREAD.depthExternal) * P * 100) / 100;
+}
+
+export function createDefaultFreistich(header: ProgramHeader): FreistichStep {
+  return { kind: 'freistich', form: 'DIN76', tool: 'SCHLICHTER_35', edge: 1, F: 0.08, speedMode: 'V', speed: 180, X0: Math.min(header.XA, 10), Z0: -15, P: 1.5 };
+}
+
+export function createDefaultKontur(header: ProgramHeader): KonturStep {
+  return {
+    kind: 'kontur', tool: 'SCHRUPPER_80', edge: 1, F: 0.25, speedMode: 'V', speed: 220, machining: 'schruppen', XA: header.XA, X0: 0, Z0: 0,
+    elements: [{ kind: 'gerade', X: header.XA - 6, Z: 0, A: null, R: 0, transition: { mode: 'none', value: 0 } }, { kind: 'gerade', X: null, Z: -10, A: 10, R: 0, transition: { mode: 'none', value: 0 } }],
+    infeed: 1.5, UX: 0.2, UZ: 0.1,
+  };
+}
+
+export function createDefaultGewindeBohren(): GewindeBohrenStep {
+  return { kind: 'gewindebohren', tool: 'GEWINDEBOHR_M8', edge: 1, speedMode: 'S', speed: 400, P: 1.25, F: 1.25, Z0: 0, Z1: -12 };
+}
+
 export function createDefaultBohren(): BohrenStep {
   return {
     kind: 'bohren',
@@ -327,6 +450,10 @@ export function validateProgram(
   program.steps.forEach((step, index) => {
     if (step.kind === 'abspanen') validateAbspanen(step, index, h, tools, issues);
     else if (step.kind === 'stechen') validateStechen(step, index, h, tools, issues);
+    else if (step.kind === 'gewinde') validateGewinde(step, index, h, tools, issues);
+    else if (step.kind === 'freistich') validateFreistich(step, index, h, tools, issues);
+    else if (step.kind === 'kontur') validateKontur(step, index, h, tools, issues);
+    else if (step.kind === 'gewindebohren') validateGewindeBohren(step, index, tools, issues);
     else validateBohren(step, index, tools, issues);
   });
 
@@ -538,6 +665,133 @@ function validateBohren(s: BohrenStep, index: number, tools: ToolCatalog, issues
   }
 }
 
+function validateGewinde(s: GewindeStep, index: number, h: ProgramHeader, tools: ToolCatalog, issues: Issue[]): void {
+  const add = (severity: Severity, field: string | null, message: string) => issues.push({ severity, step: index, field, message });
+  const nr = `Schritt ${index + 1}`;
+  if (![s.speed, s.P, s.X0, s.Z0, s.Z1, s.H1, s.cuts, s.idle].every(Number.isFinite)) {
+    add('fehler', null, `${nr}: Alle Maße und Schnittwerte müssen gültige Zahlen sein.`);
+    return;
+  }
+  const inner = s.position === 'innen';
+  const tool = tools.get(s.tool);
+  const wanted = inner ? 'gewinde-innen' : 'gewinde-aussen';
+  if (!tool) add('fehler', 'T', `${nr}: Werkzeug „${s.tool}“ gibt es nicht.`);
+  else if (tool.kind !== wanted) add('fehler', 'T', `${nr}: ${inner ? 'Ein Innengewinde braucht den Gewindedrehmeißel innen.' : 'Ein Außengewinde braucht den Gewindedrehmeißel außen.'}`);
+  if (s.edge !== 1) add('fehler', 'D', `${nr}: Das Werkzeug hat nur die Schneide D1.`);
+  if (s.speedMode !== 'S') add('fehler', 'speedMode', `${nr}: Gewinde nur mit fester Drehzahl S. Mit konstanter vc ändert sich die Drehzahl, und die Steigung stimmt nicht mehr.`);
+  if (s.speed <= 0) add('fehler', 'S', `${nr}: S muss größer als 0 sein.`);
+  if (s.P <= 0) add('fehler', 'P', `${nr}: Die Steigung P muss größer als 0 sein.`);
+  else if (tool && (s.P < tool.feedRange[0] - 1e-9 || s.P > tool.feedRange[1] + 1e-9)) add('fehler', 'P', `${nr}: Die Platte schafft Steigungen von ${fmt(tool.feedRange[0])} bis ${fmt(tool.feedRange[1])} mm.`);
+  if (s.X0 <= 0) add('fehler', 'X0', `${nr}: Der Nenn-Ø muss größer als 0 sein.`);
+  if (s.Z1 >= s.Z0 - s.P) add('fehler', 'Z1', `${nr}: Z1 muss mindestens eine Steigung links von Z0 liegen.`);
+  if (s.H1 <= 0) add('fehler', 'H1', `${nr}: Die Gewindetiefe H1 muss größer als 0 sein.`);
+  else if (s.P > 0) {
+    const norm = threadDepth(s.P, s.position);
+    if (Math.abs(s.H1 - norm) > 0.03) add('hinweis', 'H1', `${nr}: Nach ISO ist die Gewindetiefe bei P ${fmt(s.P)} ${inner ? 'innen' : 'außen'} H1 = ${fmt(norm)} mm.`);
+  }
+  if (!Number.isInteger(s.cuts) || s.cuts < 1) add('fehler', 'cuts', `${nr}: Die Zahl der Schnitte muss eine ganze Zahl ab 1 sein.`);
+  else if (tool && s.H1 > 0) {
+    const first = s.infeedMode === 'degressiv' ? s.H1 / Math.sqrt(s.cuts) : s.H1 / s.cuts;
+    if (first > tool.maxDepth + 1e-9) add('warnung', 'cuts', `${nr}: Der erste Schnitt nimmt ${fmt(Math.round(first * 100) / 100)} mm. Die Gewindeplatte verträgt etwa ${fmt(tool.maxDepth)} mm: mehr Schnitte.`);
+  }
+  if (!Number.isInteger(s.idle) || s.idle < 0) add('fehler', 'idle', `${nr}: Leerschnitte: ganze Zahl ab 0.`);
+  if (s.Z1 < h.ZB && !inner) add('fehler', 'Z1', `${nr}: Das Gewinde reicht hinter die Bearbeitungsgrenze ZB = ${fmt(h.ZB)}.`);
+  if (inner && tool && s.X0 - 2 * s.H1 < boringBarGeometry(tool.diameter ?? 10).minBore - 1e-9) {
+    add('fehler', 'X0', `${nr}: Der Gewindedrehmeißel innen passt erst ab Bohrung Ø ${fmt(boringBarGeometry(tool.diameter ?? 10).minBore)}.`);
+  }
+}
+
+function validateGewindeBohren(s: GewindeBohrenStep, index: number, tools: ToolCatalog, issues: Issue[]): void {
+  const add = (severity: Severity, field: string | null, message: string) => issues.push({ severity, step: index, field, message });
+  const nr = `Schritt ${index + 1}`;
+  if (![s.speed, s.P, s.Z0, s.Z1].every(Number.isFinite)) {
+    add('fehler', null, `${nr}: Alle Maße und Schnittwerte müssen gültige Zahlen sein.`);
+    return;
+  }
+  const tool = tools.get(s.tool);
+  if (!tool) add('fehler', 'T', `${nr}: Werkzeug „${s.tool}“ gibt es nicht.`);
+  else if (tool.kind !== 'gewindebohrer') add('fehler', 'T', `${nr}: „Gewinde mittig“ braucht einen Gewindebohrer.`);
+  if (s.edge !== 1) add('fehler', 'D', `${nr}: Das Werkzeug hat nur die Schneide D1.`);
+  if (s.speedMode !== 'S') add('fehler', 'speedMode', `${nr}: Gewindebohren nur mit fester Drehzahl S, sonst passt der Vorschub nicht mehr zur Steigung.`);
+  if (s.speed <= 0) add('fehler', 'S', `${nr}: S muss größer als 0 sein.`);
+  if (tool?.kind === 'gewindebohrer' && tool.pitch !== undefined && Math.abs(s.P - tool.pitch) > 1e-6) {
+    add('fehler', 'P', `${nr}: ${tool.id} hat die Steigung ${fmt(tool.pitch)} mm. P muss genau dazu passen, sonst reißt das Gewinde aus.`);
+  }
+  if (s.Z1 >= s.Z0 - s.P) add('fehler', 'Z1', `${nr}: Z1 muss mindestens eine Steigung tiefer als Z0 liegen.`);
+  if (tool?.kind === 'gewindebohrer' && s.speed > 0) {
+    const vc = (Math.PI * (tool.diameter ?? 8) * s.speed) / 1000;
+    if (vc > 20) add('warnung', 'S', `${nr}: vc = ${fmt(Math.round(vc * 10) / 10)} m/min. HSS-E-Gewindebohrer vertragen in Stahl nur etwa 5 bis 15 m/min.`);
+  }
+}
+
+function validateFreistich(s: FreistichStep, index: number, h: ProgramHeader, tools: ToolCatalog, issues: Issue[]): void {
+  const add = (severity: Severity, field: string | null, message: string) => issues.push({ severity, step: index, field, message });
+  const nr = `Schritt ${index + 1}`;
+  if (![s.F, s.speed, s.X0, s.Z0, s.P].every(Number.isFinite)) {
+    add('fehler', null, `${nr}: Alle Maße und Schnittwerte müssen gültige Zahlen sein.`);
+    return;
+  }
+  const tool = tools.get(s.tool);
+  if (!tool) add('fehler', 'T', `${nr}: Werkzeug „${s.tool}“ gibt es nicht.`);
+  else if (tool.kind !== 'drehen-aussen') add('fehler', 'T', `${nr}: Der Freistich wird mit einem Drehmeißel außen gedreht.`);
+  if (s.edge !== 1) add('fehler', 'D', `${nr}: Das Werkzeug hat nur die Schneide D1.`);
+  if (s.F <= 0) add('fehler', 'F', `${nr}: Der Vorschub F muss größer als 0 sein.`);
+  if (s.speed <= 0) add('fehler', s.speedMode, `${nr}: ${s.speedMode} muss größer als 0 sein.`);
+  if (s.X0 <= 0) add('fehler', 'X0', `${nr}: X0 muss größer als 0 sein.`);
+  if (s.form === 'DIN76' && !(s.P > 0)) add('fehler', 'P', `${nr}: Für DIN 76 die Gewindesteigung P angeben.`);
+  if (s.Z0 < h.ZB) add('fehler', 'Z0', `${nr}: Die Schulter liegt hinter der Bearbeitungsgrenze ZB = ${fmt(h.ZB)}.`);
+  if (!tool || tool.kind !== 'drehen-aussen') return;
+  const radius = s.form === 'DIN76' ? din76(s.P).r : din509(s.X0).r;
+  if (tool.noseRadius > radius + 1e-9) add('fehler', 'T', `${nr}: Der Schneidenradius ${fmt(tool.noseRadius)} ist größer als der Radius ${fmt(radius)} im Freistich.`);
+  if ((tool.insertAngle ?? 80) > 55 && tool.insertAngle !== 0) add('warnung', 'T', `${nr}: Mit der ${tool.insertAngle}°-Platte kommt die Nebenschneide nicht in den Auslauf. Nimm eine 35°- oder 55°-Platte.`);
+}
+
+function validateKontur(s: KonturStep, index: number, h: ProgramHeader, tools: ToolCatalog, issues: Issue[]): void {
+  const add = (severity: Severity, field: string | null, message: string) => issues.push({ severity, step: index, field, message });
+  const nr = `Schritt ${index + 1}`;
+  if (![s.F, s.speed, s.XA, s.X0, s.Z0, s.infeed, s.UX, s.UZ].every(Number.isFinite)) {
+    add('fehler', null, `${nr}: Alle Maße und Schnittwerte müssen gültige Zahlen sein.`);
+    return;
+  }
+  const inner = s.position === 'innen';
+  const tool = tools.get(s.tool);
+  if (!tool) add('fehler', 'T', `${nr}: Werkzeug „${s.tool}“ gibt es nicht.`);
+  else if (inner && tool.kind !== 'drehen-innen') add('fehler', 'T', `${nr}: Konturdrehen innen braucht eine Bohrstange.`);
+  else if (!inner && tool.kind !== 'drehen-aussen') add('fehler', 'T', `${nr}: Konturdrehen außen braucht einen Drehmeißel außen.`);
+  if (inner && tool?.kind === 'drehen-innen') {
+    const minBore = boringBarGeometry(tool.diameter ?? 8).minBore;
+    if (s.XA < minBore - 1e-9) add('fehler', 'XA', `${nr}: ${tool.id} passt erst in eine Bohrung ab Ø ${fmt(minBore)}; XA ist der Ø der vorhandenen Bohrung.`);
+  }
+  if (s.edge !== 1) add('fehler', 'D', `${nr}: Das Werkzeug hat nur die Schneide D1.`);
+  if (s.F <= 0) add('fehler', 'F', `${nr}: Der Vorschub F muss größer als 0 sein.`);
+  else if (tool && (s.F < tool.feedRange[0] || s.F > tool.feedRange[1])) add('warnung', 'F', `${nr}: F = ${fmt(s.F)} mm/U liegt außerhalb des Werkzeugbereichs.`);
+  if (s.speed <= 0) add('fehler', s.speedMode, `${nr}: ${s.speedMode} muss größer als 0 sein.`);
+  if (s.machining === 'schruppen') {
+    if (s.infeed <= 0) add('fehler', 'infeed', `${nr}: Die Zustellung D muss größer als 0 sein.`);
+    else if (tool && s.infeed > tool.maxDepth + 1e-9) add('warnung', 'infeed', `${nr}: D = ${fmt(s.infeed)} mm ist für ${tool.id} zu viel (höchstens ${fmt(tool.maxDepth)} mm).`);
+    if (s.UX < 0 || s.UZ < 0) add('fehler', 'UX', `${nr}: Aufmaße dürfen nicht negativ sein.`);
+  }
+  if (s.elements.some((e) => e.X !== null && !Number.isFinite(e.X) || e.Z !== null && !Number.isFinite(e.Z))) {
+    add('fehler', null, `${nr}: In der Kontur steht keine gültige Zahl.`);
+    return;
+  }
+  const contour = resolveContour(s.X0, s.Z0, s.elements, inner);
+  if (contour.error) {
+    add('fehler', `e${contour.error.element + 1}${contour.error.field}`, `${nr}: ${contour.error.message}`);
+    return;
+  }
+  for (const p of checkContour(contour, s.elements, tool?.insertAngle ?? null, tool?.noseRadius ?? 0)) {
+    add(p.severity, p.element === null ? null : `e${p.element + 1}X`, `${nr}: ${p.message}`);
+  }
+  const lowest = Math.min(...contour.points.map((p) => p.z));
+  // innen spannen die Backen außen: Die Bohrung darf auch hinter ZB weitergehen
+  if (!inner && lowest < h.ZB - 1e-9) add('fehler', null, `${nr}: Die Kontur reicht hinter die Bearbeitungsgrenze ZB = ${fmt(h.ZB)}.`);
+  const highest = Math.max(...contour.points.map((p) => 2 * p.r));
+  if (!inner && s.machining === 'schruppen' && s.XA < highest - 1e-6) add('hinweis', 'XA', `${nr}: XA ist kleiner als der größte Ø der Kontur (${fmt(highest)}); dort wird nichts geschruppt.`);
+  const smallest = Math.min(...contour.points.map((p) => -2 * p.r));
+  if (inner && s.machining === 'schruppen' && s.XA > smallest + 1e-6) add('hinweis', 'XA', `${nr}: Die Bohrung (XA) ist schon größer als der kleinste Ø der Kontur (${fmt(smallest)}); dort wird nichts geschruppt.`);
+}
+
 function validateEdgeTreatments(edges: readonly EdgeTreatment[], count: number, index: number, issues: Issue[]): void {
   edges.slice(0, count).forEach((edge, edgeIndex) => {
     if (!Number.isFinite(edge.value) || edge.value < 0) {
@@ -565,6 +819,10 @@ export function hasErrors(issues: readonly Issue[]): boolean {
 /** Kurztext eines Schritts für den Arbeitsplan. */
 export function describeStep(step: ProgramStep): string {
   if (step.kind === 'bohren') return 'Bohren mittig';
+  if (step.kind === 'gewindebohren') return 'Gewinde mittig';
+  if (step.kind === 'gewinde') return `Gewinde ${step.position === 'innen' ? 'innen' : 'außen'}`;
+  if (step.kind === 'freistich') return step.form === 'DIN76' ? 'Freistich DIN 76' : `Freistich Form ${step.form}`;
+  if (step.kind === 'kontur') return `Kontur ${step.machining === 'schruppen' ? '▽' : '▽▽▽'}`;
   if (step.kind === 'stechen') return step.operation === 'abstechen' ? 'Abstechen' : 'Einstechen';
   const symbol = step.machining === 'schruppen' ? '▽' : '▽▽▽';
   const dir = step.direction === 'laengs' ? 'längs' : 'plan';

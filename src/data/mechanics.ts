@@ -54,6 +54,15 @@ const LIST = [
   ['fase', 'Fasen und Radien', true],
   ['abstechen', 'Abstechen', true],
   ['einstechen', 'Einstechen', true],
+  ['bohren', 'Bohren mittig', true],
+  ['innendrehen', 'Innendrehen mit der Bohrstange', true],
+  ['kontur', 'Konturdrehen', true],
+  ['konturrechner', 'Konturrechner', false],
+  ['freiwinkel', 'Freiwinkel der Platte', false],
+  ['gewinde', 'Gewinde drehen und mit der Lehre prüfen', false],
+  ['freistich', 'Freistich', false],
+  ['gewindebohren', 'Gewindebohren: Gewinde mittig mit Kernloch', false],
+  ['innenkontur', 'Konturdrehen innen', false],
   ['pruefung', 'Meldungen der Programmprüfung', false],
   ['simulation', 'Simulation', true],
   // Steuerung: Parameter
@@ -61,6 +70,7 @@ const LIST = [
   ['ausspannung', 'Ausspannung der Werkzeuge', false],
   ['verschleisskorrektur', 'Verschleißkorrektur', true],
   ['platte-wechseln', 'Neue Platte einsetzen', true],
+  ['ecke-drehen', 'Ecke drehen statt neuer Platte', false],
   // Maschine
   ['tuer', 'Tür', true],
   ['spannen', 'Rohteil spannen, Ausspannlänge', true],

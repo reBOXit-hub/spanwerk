@@ -182,8 +182,23 @@ export const SAW_CUT = { at: 2, kerf: 2 } as const;
 export function setup2Outline(part: PartDefinition): readonly PartOutlinePoint[] {
   const plain = plainSetup2(part);
   const face = plain[0]!;
+  // Durch die Bohrung abgestochen: kein Butzen
+  if (throughBore(part)) return plain;
   // an der Planfläche steht noch der Butzen vom Abstechen
   return [{ z: face.z + NUB.length, diameter: 2 * NUB.radius }, { z: face.z, diameter: 2 * NUB.radius }, ...plain];
+}
+
+/** Geht die Bohrung durch das ganze Teil? Dann bricht beim Abstechen kein Butzen ab. */
+export function throughBore(part: PartDefinition): boolean {
+  const bore = part.setup2Bore ?? [];
+  if (bore.length === 0) return false;
+  const front = bore.reduce((a, b) => (b.z > a.z ? b : a));
+  return front.z >= (plainSetup2(part)[0]?.z ?? 0) - 1e-6 && front.diameter > 2 * NUB.radius;
+}
+
+/** Innenkontur für Seite 2 (leer bei Vollmaterial) */
+export function setup2BoreOutline(part: PartDefinition): readonly PartOutlinePoint[] {
+  return part.setup2Bore ?? [];
 }
 
 function plainSetup2(part: PartDefinition): readonly PartOutlinePoint[] {
@@ -197,7 +212,7 @@ function plainSetup2(part: PartDefinition): readonly PartOutlinePoint[] {
 
 /** Musterteil für Seite 2, wenn noch keins selbst gefertigt wurde. */
 export function sampleHalfPart(part: PartDefinition | undefined, header: ProgramHeader): StockProfile {
-  const sample = part ? StockProfile.fromOutline(setup2Outline(part)) : StockProfile.fromHeader(header);
+  const sample = part ? StockProfile.fromOutline(setup2Outline(part), 0.01, setup2BoreOutline(part)) : StockProfile.fromHeader(header);
   return sample.shifted(-(sample.faceFront() ?? sample.zEnd));
 }
 

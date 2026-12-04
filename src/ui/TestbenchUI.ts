@@ -1,8 +1,15 @@
 import { cue } from '../audio/cues';
+import { threadName } from '../data/norms';
+import { emptyElement, type ContourElement, type ContourKind } from '../cnc/contour';
 import {
   createDefaultAbspanen,
   createDefaultBohren,
+  createDefaultFreistich,
+  createDefaultGewinde,
+  createDefaultGewindeBohren,
+  createDefaultKontur,
   createDefaultStechen,
+  threadDepth,
   describeStep,
   validateProgram,
   type EdgeMode,
@@ -22,8 +29,8 @@ import { measureSurfaces, surfacesForSetup } from '../cnc/surface';
 import { backDimensions, dimensionsForSetup, partedPart, turnAround } from '../cnc/workpiece';
 import { BAUER_DL180, JAW_DEPTH } from '../data/machines';
 import { findMaterial } from '../data/materials';
-import { ABSPANEN_HELP, ABSPANEN_INNEN_HELP, BOHREN_HELP, HEADER_HELP } from '../data/texts';
-import { DRILL_KINDS, isDrillKind, type ToolCatalog, type ToolKind } from '../data/tools';
+import { ABSPANEN_HELP, ABSPANEN_INNEN_HELP, BOHREN_HELP, FREISTICH_HELP, GEWINDE_HELP, GEWINDEBOHREN_HELP, HEADER_HELP, KONTUR_HELP, KONTUR_INNEN_HELP } from '../data/texts';
+import { DRILL_KINDS, isDrillKind, type ToolCatalog, type ToolData, type ToolKind } from '../data/tools';
 import { findTool, loadedToolIds, toolCatalog } from '../cnc/toolTable';
 import { copySteps, insertSteps, markedRange, removeSteps } from '../cnc/programEdit';
 import type { ManagedProgram, TestbenchState } from '../core/programStore';
@@ -264,6 +271,114 @@ const ABSTICH_FIELDS: readonly FieldSpec[] = [
   ...STECHEN_START,
   { key: 'XR', label: 'XR', title: 'Ø Drehzahlreduz.', kind: 'number', unit: 'mm Ø' },
   { key: 'SR', label: 'SR', title: 'reduz. Drehzahl', kind: 'number', unit: '1/min' },
+];
+
+const GEWINDE_FIELDS: readonly FieldSpec[] = [
+  { key: 'tool', label: 'T', title: 'Gewindedrehmeißel', kind: 'tool' },
+  { key: 'edge', label: 'D', title: 'Schneide', kind: 'number' },
+  {
+    key: 'position',
+    label: 'Lage',
+    title: '',
+    kind: 'select',
+    options: [
+      { value: 'aussen', label: 'außen: Bolzengewinde', short: 'außen' },
+      { value: 'innen', label: 'innen: Muttergewinde in der Bohrung', short: 'innen' },
+    ],
+  },
+  { key: 'speed', label: 'S', title: 'Drehzahl', kind: 'number', unit: '1/min' },
+  { key: 'P', label: 'P', title: 'Steigung', kind: 'number', unit: 'mm/U' },
+  { key: 'X0', label: 'X0', title: 'Nenn-Ø', kind: 'number', unit: 'mm Ø' },
+  { key: 'Z0', label: 'Z0', title: 'Anfang', kind: 'number', unit: 'mm' },
+  { key: 'Z1', label: 'Z1', title: 'Ende', kind: 'number', unit: 'mm abs' },
+  { key: 'H1', label: 'H1', title: 'Gewindetiefe', kind: 'number', unit: 'mm (Radius)' },
+  { key: 'cuts', label: 'NR', title: 'Schnitte', kind: 'number' },
+  {
+    key: 'infeedMode',
+    label: 'Zustellung',
+    title: '',
+    kind: 'select',
+    options: [
+      { value: 'degressiv', label: 'degressiv: jeder Schnitt gleich viel Span', short: 'degressiv' },
+      { value: 'linear', label: 'linear: jeder Schnitt gleich tief', short: 'linear' },
+    ],
+  },
+  { key: 'idle', label: 'NN', title: 'Leerschnitte', kind: 'number' },
+];
+
+const FREISTICH_FIELDS: readonly FieldSpec[] = [
+  { key: 'tool', label: 'T', title: 'Drehmeißel', kind: 'tool' },
+  ...STECHEN_START.slice(1, 5),
+  {
+    key: 'form',
+    label: 'Form',
+    title: '',
+    kind: 'select',
+    options: [
+      { value: 'E', label: 'DIN 509 Form E: in den Absatz', short: 'DIN 509-E' },
+      { value: 'F', label: 'DIN 509 Form F: auch in die Schulter', short: 'DIN 509-F' },
+      { value: 'DIN76', label: 'DIN 76: Gewindefreistich', short: 'DIN 76' },
+    ],
+  },
+  { key: 'X0', label: 'X0', title: 'Ø am Freistich', kind: 'number', unit: 'mm Ø' },
+  { key: 'Z0', label: 'Z0', title: 'Planschulter', kind: 'number', unit: 'mm' },
+  { key: 'P', label: 'P', title: 'Gewindesteigung', kind: 'number', unit: 'mm (nur DIN 76)' },
+];
+
+const KONTUR_FIELDS: readonly FieldSpec[] = [
+  { key: 'tool', label: 'T', title: 'Drehmeißel', kind: 'tool' },
+  {
+    key: 'position',
+    label: 'Lage',
+    title: '',
+    kind: 'select',
+    options: [
+      { value: 'aussen', label: 'außen: Drehmeißel am Außen-Ø', short: 'außen' },
+      { value: 'innen', label: 'innen: Bohrstange in der Bohrung', short: 'innen' },
+    ],
+  },
+  ...STECHEN_START.slice(1, 5),
+  {
+    key: 'machining',
+    label: 'Bearbeitung',
+    title: '',
+    kind: 'select',
+    options: [
+      { value: 'schruppen', label: '▽ Schruppen' },
+      { value: 'schlichten', label: '▽▽▽ Schlichten' },
+    ],
+  },
+  { key: 'XA', label: 'XA', title: 'Rohteil-Ø', kind: 'number', unit: 'mm Ø' },
+  { key: 'X0', label: 'X0', title: 'Start-Ø', kind: 'number', unit: 'mm Ø' },
+  { key: 'Z0', label: 'Z0', title: 'Start Z', kind: 'number', unit: 'mm' },
+  { key: 'infeed', label: 'D', title: 'Zustellung', kind: 'number', unit: 'mm (Radius)' },
+  { key: 'UX', label: 'UX', title: 'Aufmaß X', kind: 'number', unit: 'mm (Radius)' },
+  { key: 'UZ', label: 'UZ', title: 'Aufmaß Z', kind: 'number', unit: 'mm' },
+];
+
+/** Kontur-Elemente in der Maske: höchstens so viele */
+const MAX_ELEMENTS = 12;
+const ELEMENT_KINDS: readonly DropdownOption[] = [
+  { value: 'gerade', label: 'Gerade', short: 'Gerade' },
+  { value: 'konvex', label: 'Kreis konvex (nach außen gewölbt)', short: 'Kreis ⌒' },
+  { value: 'konkav', label: 'Kreis konkav (Hohlkehle)', short: 'Kreis ⌣' },
+];
+
+/** Hilfe zu einem Feld der Kontur: e3X → elementX, e2tValue → elementTransition */
+function contourHelpKey(key: string): string {
+  const part = /^e\d+(\w+)$/.exec(key)?.[1];
+  if (!part) return key;
+  const names: Record<string, string> = { kind: 'Kind', X: 'X', Z: 'Z', A: 'A', R: 'R', tValue: 'Transition', tMode: 'Transition' };
+  return `element${names[part] ?? ''}`;
+}
+
+const GEWINDEBOHREN_FIELDS: readonly FieldSpec[] = [
+  { key: 'tool', label: 'T', title: 'Gewindebohrer', kind: 'tool' },
+  { key: 'edge', label: 'D', title: 'Schneide', kind: 'number' },
+  { key: 'speed', label: 'S', title: 'Drehzahl', kind: 'number', unit: '1/min' },
+  { key: 'P', label: 'P', title: 'Steigung', kind: 'number', unit: 'mm/U (vom Gewindebohrer)' },
+  { key: 'Z0', label: 'Z0', title: 'Planfläche', kind: 'number', unit: 'mm' },
+  { key: 'Z1', label: 'Z1', title: 'Gewindetiefe', kind: 'number', unit: 'mm abs (Ende volles Gewinde)' },
 ];
 
 const BOHREN_FIELDS: readonly FieldSpec[] = [
@@ -1153,6 +1268,14 @@ export class TestbenchUI {
           ? `X0 ${num(step.X0)} Z0 ${num(step.Z0)} → X1 ${num(step.X1)} Z1 ${num(step.Z1)}`
           : step.kind === 'bohren'
             ? `Z0 ${num(step.Z0)} → ${step.depthMode === 'durchmesser' ? `Fase Ø ${num(step.diameter)}` : `Z1 ${num(step.Z1)} (${step.depthRef === 'schaft' ? 'Schaft' : 'Spitze'})`}${step.infeed > 0 ? ` · D ${num(step.infeed)} ${step.peck === 'spanbruch' ? 'Spanbruch' : 'Entspänen'}` : ''}`
+          : step.kind === 'gewinde'
+            ? `${threadName(step.X0, step.P)} · Z0 ${num(step.Z0)} → Z1 ${num(step.Z1)} · H1 ${num(step.H1)} · ${num(step.cuts)} Schnitte`
+          : step.kind === 'freistich'
+            ? `X0 ${num(step.X0)} · Z0 ${num(step.Z0)}${step.form === 'DIN76' ? ` · P ${num(step.P)}` : ''}`
+          : step.kind === 'kontur'
+            ? `${step.position === 'innen' ? 'innen · ' : ''}X0 ${num(step.X0)} Z0 ${num(step.Z0)} · ${step.elements.length} Elemente${step.machining === 'schruppen' ? ` · D ${num(step.infeed)}` : ''}`
+          : step.kind === 'gewindebohren'
+            ? `P ${num(step.P)} · Z0 ${num(step.Z0)} → Z1 ${num(step.Z1)}`
           : step.operation === 'abstechen'
             ? `X1 ${num(step.X1)} → X2 ${num(step.X2)} · Z0 ${num(step.Z0)}${step.XR > 0 ? ` · XR ${num(step.XR)} SR ${num(step.SR)}` : ''}`
             : `X1 ${num(step.X1)} → X2 ${num(step.X2)} · Z0 ${num(step.Z0)} · B ${num(step.B)}`;
@@ -1194,7 +1317,7 @@ export class TestbenchUI {
     const groupKeys: Record<typeof this.cycleMenu, Softkey[]> = {
       main: [
         { label: 'Drehen', action: () => this.openCycleGroup('drehen') },
-        { label: 'Kontur\ndrehen', disabled: true },
+        { label: 'Kontur\ndrehen', action: () => this.newKonturCycle(), disabled: marking },
         { label: 'Bohren', action: () => this.openCycleGroup('bohren') },
         { label: 'Fräsen', disabled: true },
         simulation,
@@ -1203,8 +1326,9 @@ export class TestbenchUI {
       drehen: [
         { label: 'Abspannen', action: () => this.newAbspanenCycle(), disabled: marking },
         { label: 'Einstich', action: () => this.newStechenCycle('einstechen'), disabled: marking },
+        { label: 'Freistich', action: () => this.newFreistichCycle(), disabled: marking },
+        { label: 'Gewinde', action: () => this.newGewindeCycle(), disabled: marking },
         { label: 'Abstich', action: () => this.newStechenCycle('abstechen'), disabled: marking },
-        { label: 'Gewinde', disabled: true },
         simulation,
         { label: 'Zurück', action: () => this.closeCycleGroup() },
       ],
@@ -1212,15 +1336,18 @@ export class TestbenchUI {
         { label: 'Bohren\nmittig', action: () => this.newBohrenCycle(), disabled: marking },
         { label: 'Zentrieren', disabled: true },
         { label: 'Tiefloch-\nbohren', disabled: true },
-        { label: 'Gewinde\nmittig', disabled: true },
+        { label: 'Gewinde\nmittig', action: () => this.newGewindeBohrenCycle(), disabled: marking },
         simulation,
         { label: 'Zurück', action: () => this.closeCycleGroup() },
       ],
     };
+    // „Schritt löschen“ steht rechts, damit unten Platz für sieben Zyklen ist
+    vertical[5] = { label: 'Schritt\nlöschen', action: () => this.deleteTargets(), disabled: marking ? !hasTargets : !onStep };
+    const group = groupKeys[this.cycleMenu];
     this.setSoftkeys([
-      ...groupKeys[this.cycleMenu],
+      ...group,
+      ...Array.from({ length: Math.max(0, 7 - group.length) }, () => EMPTY),
       { label: 'Ändern', action: () => this.editSelected(), disabled: marking || this.selected >= this.program.steps.length },
-      { label: 'Schritt\nlöschen', action: () => this.deleteTargets(), disabled: marking ? !hasTargets : !onStep },
     ], vertical);
   }
 
@@ -1387,6 +1514,74 @@ export class TestbenchUI {
     }
   }
 
+  /** Erstes passendes Werkzeug: erst im Revolver, dann im Magazin */
+  private toolOfKind(kinds: readonly ToolKind[], prefer?: (t: ToolData) => boolean): string | null {
+    const table = this.machineSetup.toolTable;
+    const loaded = table.slots.map((id) => (id ? findTool(table, id) : undefined)).filter((t): t is NonNullable<typeof t> => t !== undefined && kinds.includes(t.kind));
+    const all = [...loaded, ...table.tools.filter((t) => kinds.includes(t.kind))];
+    return (all.find((t) => prefer?.(t) ?? false) ?? all[0])?.id ?? null;
+  }
+
+  private newGewindeBohrenCycle(): void {
+    const index = Math.min(Math.max(this.selected + 1, 0), this.program.steps.length);
+    const step = createDefaultGewindeBohren();
+    const id = this.toolOfKind(['gewindebohrer']);
+    const tool = id ? findTool(this.machineSetup.toolTable, id) : undefined;
+    if (tool) {
+      step.tool = tool.id;
+      step.P = tool.pitch ?? step.P;
+      step.F = step.P;
+      // etwa 10 m/min am Nenn-Ø
+      step.speed = Math.round(10000 / (Math.PI * (tool.diameter ?? 8)) / 10) * 10;
+    }
+    this.openMask({ context: 'step', index, isNew: true, kind: 'gewindebohren' }, step);
+  }
+
+  private newGewindeCycle(): void {
+    const index = Math.min(Math.max(this.selected + 1, 0), this.program.steps.length);
+    const step = createDefaultGewinde('aussen');
+    step.tool = this.toolOfKind(['gewinde-aussen']) ?? step.tool;
+    this.openMask({ context: 'step', index, isNew: true, kind: 'gewinde' }, step);
+  }
+
+  private newFreistichCycle(): void {
+    const index = Math.min(Math.max(this.selected + 1, 0), this.program.steps.length);
+    const step = createDefaultFreistich(this.program.header);
+    step.tool = this.toolOfKind(['drehen-aussen'], (t) => t.insertAngle === 35) ?? step.tool;
+    this.openMask({ context: 'step', index, isNew: true, kind: 'freistich' }, step);
+  }
+
+  private newKonturCycle(): void {
+    const index = Math.min(Math.max(this.selected + 1, 0), this.program.steps.length);
+    const step = createDefaultKontur(this.program.header);
+    step.tool = this.toolOfKind(['drehen-aussen'], (t) => (t.insertAngle ?? 80) >= 55 && t.noseRadius >= 0.8) ?? step.tool;
+    this.openMask({ context: 'step', index, isNew: true, kind: 'kontur' }, step);
+  }
+
+  /** Kontur außen/innen gewechselt: Bohrstange bzw. Drehmeißel, XA ist innen die vorhandene Bohrung */
+  private switchContourPosition(inner: boolean): void {
+    const id = this.toolOfKind([inner ? 'drehen-innen' : 'drehen-aussen']);
+    if (id) this.draft.tool = id;
+    if (inner) {
+      const drill = this.program.steps.find((st) => st.kind === 'bohren');
+      const bore = drill ? (findTool(this.machineSetup.toolTable, drill.tool)?.diameter ?? 10) : 10;
+      this.draft.XA = num(bore, 3);
+      this.draft.infeed = '1';
+      this.draft.F = '0,1';
+      this.draft.speed = '200';
+    } else {
+      this.draft.XA = num(this.program.header.XA, 3);
+    }
+  }
+
+  /** Gewinde außen/innen gewechselt: passendes Werkzeug und Normtiefe */
+  private switchThreadPosition(inner: boolean): void {
+    const id = this.toolOfKind([inner ? 'gewinde-innen' : 'gewinde-aussen']);
+    if (id) this.draft.tool = id;
+    const P = parseDecimal(this.draft.P ?? '') ?? 1.5;
+    this.draft.H1 = num(threadDepth(P, inner ? 'innen' : 'aussen'), 3);
+  }
+
   /** Neuer Bohrschritt: am besten mit einem Bohrwerkzeug, das schon im Revolver steckt */
   private newBohrenCycle(): void {
     const index = Math.min(Math.max(this.selected + 1, 0), this.program.steps.length);
@@ -1432,6 +1627,7 @@ export class TestbenchUI {
         this.session.setTables(setup.toolTable, setup.workOffsets);
       },
       changePlate: (id) => this.game.changePlate(id),
+      rotateCorner: (id) => this.game.rotateCorner(id),
       plateStock: (tool) => {
         const type = plateType(tool);
         return type ? this.game.plateCount(type.key) : null;
@@ -1464,18 +1660,23 @@ export class TestbenchUI {
     if (this.mask?.context !== 'step') return;
     const stechen = this.mask.kind === 'stechen';
     const bohren = this.mask.kind === 'bohren';
-    const innen = this.mask.kind === 'abspanen' && this.draft.position === 'innen';
-    const allowedKinds: ToolKind[] = stechen ? ['abstecher'] : bohren ? [...DRILL_KINDS] : innen ? ['drehen-innen'] : ['drehen-aussen'];
+    const gewinde = this.mask.kind === 'gewinde';
+    const innen = (this.mask.kind === 'abspanen' || gewinde) && this.draft.position === 'innen';
+    const allowedKinds: ToolKind[] = this.mask.kind === 'gewindebohren' ? ['gewindebohrer'] : this.mask.kind === 'kontur' && this.draft.position === 'innen' ? ['drehen-innen'] : gewinde ? [innen ? 'gewinde-innen' : 'gewinde-aussen'] : stechen ? ['abstecher'] : bohren ? [...DRILL_KINDS] : innen ? ['drehen-innen'] : ['drehen-aussen'];
+    const names: Partial<Record<ProgramStep['kind'], string>> = { gewinde: innen ? 'Gewinde innen' : 'Gewinde außen', freistich: 'Freistich', kontur: this.draft.position === 'innen' ? 'Kontur innen' : 'Kontur', gewindebohren: 'Gewinde mittig' };
     this.closeToolPicker();
     this.toolPicker = new ToolPicker(this.windowHost, {
       table: this.machineSetup.toolTable,
       current: this.draft.tool ?? '',
       allowedKinds,
-      cycleName: stechen ? (this.draft.operation === 'einstechen' ? 'Einstich' : 'Abstich') : bohren ? 'Bohren mittig' : innen ? 'Abspanen innen' : 'Abspanen',
+      cycleName: names[this.mask.kind] ?? (stechen ? (this.draft.operation === 'einstechen' ? 'Einstich' : 'Abstich') : bohren ? 'Bohren mittig' : innen ? 'Abspanen innen' : 'Abspanen'),
       onPick: (id) => {
         this.draft.tool = id;
         // Ein Spiralbohrer bohrt immer seinen eigenen Ø: dann gilt die Tiefe
         if (bohren && findTool(this.machineSetup.toolTable, id)?.kind === 'bohrer') this.draft.depthMode = 'tiefe';
+        // Gewindebohrer: Steigung kommt vom Werkzeug
+        const picked = findTool(this.machineSetup.toolTable, id);
+        if (this.mask?.context === 'step' && this.mask.kind === 'gewindebohren' && picked?.pitch) this.draft.P = num(picked.pitch, 3);
         this.closeToolPicker();
         this.renderMask('tool');
       },
@@ -1581,13 +1782,16 @@ export class TestbenchUI {
     this.draft = {};
     // Einstich oder Abstich steht mit dem Zyklus fest; die Maske hängt davon ab
     if (source.kind === 'stechen') this.draft.operation = String(source.operation);
+    // Gewinde immer mit fester Drehzahl
+    if (source.kind === 'gewinde' || source.kind === 'gewindebohren') this.draft.speedMode = 'S';
+    if (source.kind === 'kontur') this.loadElements(source.elements as ContourElement[]);
     const fields = state.context === 'kopf' ? HEADER_FIELDS : this.currentFields();
     for (const f of fields) {
       const value = source[f.key];
       this.draft[f.key] = typeof value === 'number' ? num(value, 4) : String(value ?? '');
     }
     const edged = step ?? defaultStep;
-    if (state.context === 'step' && edged && edged.kind !== 'bohren') {
+    if (state.context === 'step' && edged && (edged.kind === 'abspanen' || edged.kind === 'stechen')) {
       const edges = edged.edges;
       for (let index = 0; index < this.edgeCount(); index++) {
         const edge = edges[index];
@@ -1603,26 +1807,36 @@ export class TestbenchUI {
   private defaultStepFor(kind: ProgramStep['kind']): ProgramStep {
     if (kind === 'abspanen') return createDefaultAbspanen(this.program.header);
     if (kind === 'bohren') return createDefaultBohren();
+    if (kind === 'gewinde') return createDefaultGewinde(this.draft.position === 'innen' ? 'innen' : 'aussen');
+    if (kind === 'gewindebohren') return createDefaultGewindeBohren();
+    if (kind === 'freistich') return createDefaultFreistich(this.program.header);
+    if (kind === 'kontur') return createDefaultKontur(this.program.header);
     return createDefaultStechen(this.program.header, this.draft.operation === 'einstechen' ? 'einstechen' : 'abstechen');
   }
 
   private currentFields(): readonly FieldSpec[] {
     if (this.mask?.context !== 'step') return HEADER_FIELDS;
     if (this.mask.kind === 'bohren') return BOHREN_FIELDS;
+    if (this.mask.kind === 'gewinde') return GEWINDE_FIELDS;
+    if (this.mask.kind === 'gewindebohren') return GEWINDEBOHREN_FIELDS;
+    if (this.mask.kind === 'freistich') return FREISTICH_FIELDS;
+    if (this.mask.kind === 'kontur') return KONTUR_FIELDS;
     if (this.mask.kind === 'stechen') return this.draft.operation === 'einstechen' ? EINSTICH_FIELDS : ABSTICH_FIELDS;
     return STEP_FIELDS;
   }
 
   private edgeCount(): number {
     if (this.mask?.context !== 'step') return 0;
-    if (this.mask.kind === 'bohren') return 0;
     if (this.mask.kind === 'abspanen') return 3;
+    if (this.mask.kind !== 'stechen') return 0;
     return this.draft.operation === 'einstechen' ? 4 : 2;
   }
 
   private isDisabled(key: string): boolean {
     if (this.mask?.context === 'kopf') return key === 'XI' && this.draft.blank !== 'rohr';
-    if (this.mask?.context === 'step' && this.mask.kind === 'stechen') return false;
+    if (this.mask?.context === 'step' && (this.mask.kind === 'stechen' || this.mask.kind === 'gewinde' || this.mask.kind === 'gewindebohren')) return false;
+    if (this.mask?.context === 'step' && this.mask.kind === 'freistich') return key === 'P' && this.draft.form !== 'DIN76';
+    if (this.mask?.context === 'step' && this.mask.kind === 'kontur') return (key === 'infeed' || key === 'UX' || key === 'UZ' || key === 'XA') && this.draft.machining === 'schlichten';
     if (this.mask?.context === 'step' && this.mask.kind === 'bohren') {
       const spiral = findTool(this.machineSetup.toolTable, this.draft.tool ?? '')?.kind === 'bohrer';
       const byDiameter = this.draft.depthMode === 'durchmesser' && !spiral;
@@ -1672,7 +1886,12 @@ export class TestbenchUI {
         // 0 heißt: scharfe Kante, weder Fase noch Radius
         edges.push(value ? { mode: chosen, value } : { mode: 'none', value: 0 });
       }
-      if (state.kind !== 'bohren') target.edges = edges;
+      if (state.kind === 'abspanen' || state.kind === 'stechen') target.edges = edges;
+      if (state.kind === 'gewinde' || state.kind === 'gewindebohren') {
+        target.F = target.P;
+        target.speedMode = 'S';
+      }
+      if (state.kind === 'kontur') target.elements = this.draftElements(bad);
       const step = target as unknown as ProgramStep;
       if (state.isNew) program.steps.splice(state.index, 0, step);
       else program.steps[state.index] = step;
@@ -1695,10 +1914,10 @@ export class TestbenchUI {
     for (const f of fields) {
       const label = el('label');
       const shownLabel = f.key === 'speed' ? (this.draft.speedMode === 'S' ? 'S' : 'V') : f.label;
-      const innerTitles: Record<string, string> = { tool: 'Bohrstange', X0: 'Bohrungs-Ø', X1: 'Innen-Ø' };
+      const innerTitles: Record<string, string> = state.context === 'step' && state.kind === 'kontur' ? { tool: 'Bohrstange', XA: 'Bohrungs-Ø' } : { tool: 'Bohrstange', X0: 'Bohrungs-Ø', X1: 'Innen-Ø' };
       const shownTitle = f.key === 'speed'
         ? (this.draft.speedMode === 'S' ? 'Drehzahl' : 'Schnittgeschw.')
-        : state.context === 'step' && state.kind === 'abspanen' && this.draft.position === 'innen'
+        : state.context === 'step' && (state.kind === 'abspanen' || state.kind === 'kontur') && this.draft.position === 'innen'
           ? (innerTitles[f.key] ?? f.title)
           : f.title;
       label.append(el('b', undefined, shownLabel), document.createTextNode(shownTitle ? ` ${shownTitle}` : ''));
@@ -1717,7 +1936,9 @@ export class TestbenchUI {
       } else if (f.kind === 'select') {
         input = dropdown(f.options ?? [], this.draft[f.key] ?? '', (value) => {
           this.draft[f.key] = value;
-          if (f.key === 'position') this.switchPosition(value === 'innen');
+          if (f.key === 'position' && state.context === 'step' && state.kind === 'gewinde') this.switchThreadPosition(value === 'innen');
+          else if (f.key === 'position' && state.context === 'step' && state.kind === 'kontur') this.switchContourPosition(value === 'innen');
+          else if (f.key === 'position') this.switchPosition(value === 'innen');
           // Auswahl kann andere Felder (de)aktivieren oder Beschriftungen ändern
           this.renderMask(f.key);
         });
@@ -1729,6 +1950,15 @@ export class TestbenchUI {
         text.value = this.draft[f.key] ?? '';
         text.addEventListener('input', () => {
           this.draft[f.key] = text.value;
+          // Gewinde: neue Steigung, neue Normtiefe
+          if (f.key === 'P' && state.context === 'step' && state.kind === 'gewinde') {
+            const P = parseDecimal(text.value);
+            const h1 = this.inputs.get('H1');
+            if (P !== null && P > 0) {
+              this.draft.H1 = num(threadDepth(P, this.draft.position === 'innen' ? 'innen' : 'aussen'), 3);
+              if (h1 instanceof HTMLInputElement) h1.value = this.draft.H1;
+            }
+          }
           this.updatePreview();
         });
         input = text;
@@ -1748,11 +1978,12 @@ export class TestbenchUI {
       form.append(label, input, el('span', 'dt-unit', unit));
     }
     if (state.context === 'step') this.renderEdgeFields(form);
+    if (state.context === 'step' && state.kind === 'kontur') this.renderContourFields(form);
 
     const title =
       state.context === 'kopf'
         ? 'Programmkopf'
-        : `${state.isNew ? 'Neuer Zyklus' : `Schritt N${state.index + 1}`}: ${state.kind === 'bohren' ? 'Bohren mittig' : state.kind === 'stechen' ? (this.draft.operation === 'einstechen' ? 'Einstechen' : 'Abstechen') : `Abspannen ${this.draft.position === 'innen' ? 'innen' : 'außen'} · ${this.draft.direction === 'plan' ? 'Planen' : 'Längsdrehen'}`}`;
+        : `${state.isNew ? 'Neuer Zyklus' : `Schritt N${state.index + 1}`}: ${state.kind === 'bohren' ? 'Bohren mittig' : state.kind === 'gewindebohren' ? 'Gewinde mittig' : state.kind === 'gewinde' ? `Gewinde ${this.draft.position === 'innen' ? 'innen' : 'außen'}` : state.kind === 'freistich' ? 'Freistich' : state.kind === 'kontur' ? `Kontur ${this.draft.position === 'innen' ? 'innen' : 'außen'} · ${this.draft.machining === 'schlichten' ? 'Schlichten' : 'Schruppen'}` : state.kind === 'stechen' ? (this.draft.operation === 'einstechen' ? 'Einstechen' : 'Abstechen') : `Abspannen ${this.draft.position === 'innen' ? 'innen' : 'außen'} · ${this.draft.direction === 'plan' ? 'Planen' : 'Längsdrehen'}`}`;
     this.left.replaceChildren(el('div', 'dt-title', title), form, el('div', 'dt-issues'));
     this.renderStatus();
     // Wie an der Steuerung: Abbrechen und Übernehmen unten in der rechten Leiste
@@ -1765,8 +1996,12 @@ export class TestbenchUI {
         },
       },
       state.context === 'step' ? { label: 'Werkzeug\nwählen', action: () => this.openToolPicker() } : EMPTY,
-      state.context === 'step' && state.kind !== 'bohren' ? { label: 'Fase /\nRadius', action: () => this.toggleFocusedEdge() } : EMPTY,
-      EMPTY,
+      state.context === 'step' && (state.kind === 'abspanen' || state.kind === 'stechen')
+        ? { label: 'Fase /\nRadius', action: () => this.toggleFocusedEdge() }
+        : state.context === 'step' && state.kind === 'kontur'
+          ? { label: 'Element\nneu', action: () => this.addElement(), disabled: Number(this.draft.elementCount ?? 0) >= MAX_ELEMENTS }
+          : EMPTY,
+      state.context === 'step' && state.kind === 'kontur' ? { label: 'Element\nlöschen', action: () => this.removeElement(), disabled: Number(this.draft.elementCount ?? 0) <= 1 } : EMPTY,
       EMPTY,
       EMPTY,
       { label: 'Ab-\nbrechen\n(Esc)', action: () => this.renderPlan() },
@@ -1811,6 +2046,124 @@ export class TestbenchUI {
       this.inputs.set(valueKey, value);
       form.append(toggle, value, el('span', 'dt-unit', 'mm (0 = keine)'));
     }
+  }
+
+  // ------------------------------------------------------------ Kontur-Elemente
+
+  private loadElements(elements: readonly ContourElement[]): void {
+    const text = (v: number | null) => (v === null ? '' : num(v, 4));
+    this.draft.elementCount = String(elements.length);
+    elements.forEach((e, i) => {
+      const k = i + 1;
+      this.draft[`e${k}kind`] = e.kind;
+      this.draft[`e${k}X`] = text(e.X);
+      this.draft[`e${k}Z`] = text(e.Z);
+      this.draft[`e${k}A`] = text(e.A);
+      this.draft[`e${k}R`] = num(e.R, 4);
+      this.draft[`e${k}tMode`] = e.transition.mode === 'radius' ? 'radius' : 'chamfer';
+      this.draft[`e${k}tValue`] = num(e.transition.mode === 'none' ? 0 : e.transition.value, 4);
+    });
+  }
+
+  /** Elemente aus dem Entwurf; leere X, Z, A bedeuten „rechnet der Konturrechner“ */
+  private draftElements(bad: string[]): ContourElement[] {
+    const count = Number(this.draft.elementCount ?? 0);
+    const list: ContourElement[] = [];
+    for (let k = 1; k <= count; k++) {
+      const read = (key: string): number | null => {
+        const text = (this.draft[`e${k}${key}`] ?? '').trim();
+        if (text === '') return null;
+        const v = parseDecimal(text);
+        if (v === null) bad.push(`e${k}${key}`);
+        return v;
+      };
+      const kind = (this.draft[`e${k}kind`] ?? 'gerade') as ContourKind;
+      const value = read('tValue') ?? 0;
+      list.push({
+        kind,
+        X: read('X'),
+        Z: read('Z'),
+        A: kind === 'gerade' ? read('A') : null,
+        R: kind === 'gerade' ? 0 : (read('R') ?? 0),
+        transition: value > 0 ? { mode: this.draft[`e${k}tMode`] === 'radius' ? 'radius' : 'chamfer', value } : { mode: 'none', value: 0 },
+      });
+    }
+    return list;
+  }
+
+  /** Neues Element hinter dem, in dem der Cursor steht (sonst am Ende) */
+  private addElement(): void {
+    const elements = this.draftElements([]);
+    if (elements.length >= MAX_ELEMENTS) return;
+    const at = Number(/^e(\d+)/.exec(this.focusField ?? '')?.[1] ?? elements.length);
+    elements.splice(at, 0, emptyElement('gerade'));
+    this.loadElements(elements);
+    this.renderMask(`e${at + 1}X`);
+  }
+
+  private removeElement(): void {
+    const elements = this.draftElements([]);
+    if (elements.length <= 1) return;
+    const at = Number(/^e(\d+)/.exec(this.focusField ?? '')?.[1] ?? elements.length) - 1;
+    elements.splice(Math.max(0, Math.min(at, elements.length - 1)), 1);
+    this.loadElements(elements);
+    this.renderMask(`e${Math.max(1, at)}X`);
+  }
+
+  /** Je Element eine Zeile: Art, X, Z, Winkel bzw. Radius, Übergang zum nächsten */
+  private renderContourFields(form: HTMLDivElement): void {
+    const count = Number(this.draft.elementCount ?? 0);
+    const table = el('div', 'dt-contour');
+    table.append(...['', 'Art', 'X Ø', 'Z', 'A° / R', 'Übergang'].map((t) => el('span', 'dt-contour-head', t)));
+    const field = (key: string, placeholder: string): HTMLInputElement => {
+      const input = el('input', 'dt-input');
+      input.type = 'text';
+      input.spellcheck = false;
+      input.autocomplete = 'off';
+      input.placeholder = placeholder;
+      input.value = this.draft[key] ?? '';
+      input.addEventListener('input', () => {
+        this.draft[key] = input.value;
+        this.updatePreview();
+      });
+      input.addEventListener('focus', () => {
+        this.focusField = key;
+        this.updatePreview();
+      });
+      input.dataset.field = key;
+      this.inputs.set(key, input);
+      return input;
+    };
+    for (let k = 1; k <= count; k++) {
+      const kind = this.draft[`e${k}kind`] ?? 'gerade';
+      const select = dropdown(ELEMENT_KINDS, kind, (value) => {
+        this.draft[`e${k}kind`] = value;
+        if (value !== 'gerade' && !(parseDecimal(this.draft[`e${k}R`] ?? '') ?? 0)) this.draft[`e${k}R`] = '2';
+        this.renderMask(`e${k}X`);
+      });
+      select.dataset.field = `e${k}kind`;
+      this.inputs.set(`e${k}kind`, select);
+      const isRadius = this.draft[`e${k}tMode`] === 'radius';
+      const toggle = el('button', 'dt-edge-toggle', isRadius ? 'R' : 'F');
+      toggle.type = 'button';
+      toggle.title = 'Übergang: Klick wechselt zwischen Fase und Radius';
+      toggle.dataset.field = `e${k}tMode`;
+      toggle.addEventListener('click', () => {
+        this.draft[`e${k}tMode`] = isRadius ? 'chamfer' : 'radius';
+        this.renderMask(`e${k}tValue`);
+      });
+      const transition = el('span', 'dt-contour-transition');
+      transition.append(toggle, field(`e${k}tValue`, '0'));
+      table.append(
+        el('b', undefined, `E${k}`),
+        select,
+        field(`e${k}X`, 'rechnen'),
+        field(`e${k}Z`, 'rechnen'),
+        kind === 'gerade' ? field(`e${k}A`, '—') : field(`e${k}R`, 'R'),
+        transition,
+      );
+    }
+    form.append(table);
   }
 
   private toggleEdge(index: number): void {
@@ -1860,6 +2213,14 @@ export class TestbenchUI {
           ? HEADER_HELP[helpKey]
           : this.mask?.context === 'step' && this.mask.kind === 'bohren'
             ? BOHREN_HELP[helpKey]
+          : this.mask?.context === 'step' && this.mask.kind === 'gewinde'
+            ? GEWINDE_HELP[key]
+          : this.mask?.context === 'step' && this.mask.kind === 'gewindebohren'
+            ? GEWINDEBOHREN_HELP[key]
+          : this.mask?.context === 'step' && this.mask.kind === 'freistich'
+            ? (FREISTICH_HELP[key] ?? ABSPANEN_HELP[helpKey])
+          : this.mask?.context === 'step' && this.mask.kind === 'kontur'
+            ? ((this.draft.position === 'innen' ? KONTUR_INNEN_HELP[key] : undefined) ?? KONTUR_HELP[contourHelpKey(key)] ?? ABSPANEN_HELP[helpKey])
           : this.mask?.context === 'step' && this.mask.kind === 'stechen'
             ? ({
                 tool: 'Abstechmeißel (T). Klick oder Softkey „Werkzeug wählen“ öffnet die Liste der Werkzeuge im Revolver.',

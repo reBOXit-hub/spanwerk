@@ -42,6 +42,12 @@ function drillIcon(tool: ToolData): SVGGElement {
   const x0 = -2;
   const body = x0 + tip;
   const pts = (list: [number, number][]) => list.map(([x, y]) => `${x.toFixed(2)},${y.toFixed(2)}`).join(' ');
+  if (tool.kind === 'gewindebohrer') {
+    // gerader Schaft, vorn Gewindezähne als kurze Striche
+    drill.append(node('rect', { x: x0 + 0.6, y: 6 - half, width: 14 - x0, height: 2 * half, fill: STEEL, stroke: EDGE, 'stroke-width': 0.5 }));
+    for (let x = x0 + 1.2; x < 7; x += 1.2) drill.append(node('line', { x1: x, y1: 6 - half, x2: x + 0.6, y2: 6 + half, stroke: FLUTE, 'stroke-width': 0.5 }));
+    return drill;
+  }
   if (tool.kind === 'senker') {
     drill.append(
       node('rect', { x: body, y: 4.8, width: 14 - body, height: 2.4, fill: HOLDER, stroke: EDGE, 'stroke-width': 0.5 }),
@@ -64,7 +70,18 @@ function drillIcon(tool: ToolData): SVGGElement {
 
 export function toolIcon(tool: ToolData): SVGSVGElement {
   const icon = node('svg', { viewBox: '0 0 12 12', width: 12, height: 12, class: 'dt-tool-icon', 'aria-hidden': 'true' });
-  if (tool.kind === 'drehen-aussen') {
+  if (tool.kind === 'gewinde-aussen' || tool.kind === 'gewinde-innen') {
+    // Gewindeplatte: 60°-Spitze nach unten (innen nach oben)
+    const down = tool.kind === 'gewinde-aussen';
+    const tip = down ? 11.5 : 0.5;
+    const base = down ? 6 : 6;
+    icon.append(
+      node('rect', { x: 5, y: down ? 0.5 : 6.5, width: 7, height: 5, fill: HOLDER }),
+      node('polygon', { points: `${3.2},${base} ${8.8},${base} 6,${tip}`, fill: INSERT, stroke: EDGE, 'stroke-width': 0.6 }),
+    );
+  } else if (tool.kind === 'drehen-aussen' && tool.insertAngle === 0) {
+    icon.append(node('rect', { x: 7, y: 1, width: 5, height: 6, fill: HOLDER }), node('circle', { cx: 5.5, cy: 7, r: 3.6, fill: INSERT, stroke: EDGE, 'stroke-width': 0.6 }));
+  } else if (tool.kind === 'drehen-aussen') {
     const points = insertOutline(tool.insertAngle ?? 80);
     icon.append(
       node('rect', { x: 7, y: 1, width: 5, height: 6, fill: HOLDER }),
@@ -91,9 +108,12 @@ export function toolIcon(tool: ToolData): SVGSVGElement {
 /** Kurzbeschreibung für Listen: Typ und wichtigste Schneidenwerte. */
 export function toolSummary(tool: ToolData): string {
   const n = (value: number) => String(Math.round(value * 1000) / 1000).replace('.', ',');
+  if (tool.kind === 'drehen-aussen' && tool.insertAngle === 0) return `Drehmeißel Rundplatte · Ø ${n(2 * tool.noseRadius)}`;
   if (tool.kind === 'drehen-aussen') return `Drehmeißel außen · ${tool.insertAngle ?? '?'}° · rε ${n(tool.noseRadius)}`;
+  if (tool.kind === 'gewinde-aussen' || tool.kind === 'gewinde-innen') return `${TOOL_KIND_LABEL[tool.kind]} · 60°`;
   if (tool.kind === 'abstecher') return `Abstecher · B ${n(tool.cuttingWidth)}`;
   if (tool.kind === 'drehen-innen') return `Bohrstange Ø ${n(tool.diameter ?? 0)} · ${tool.insertAngle ?? '?'}° · rε ${n(tool.noseRadius)}`;
+  if (tool.kind === 'gewindebohrer') return `Gewindebohrer M${n(tool.diameter ?? 0)} × ${n(tool.pitch ?? 0)}`;
   if (isDrillKind(tool.kind)) return `${TOOL_KIND_LABEL[tool.kind]} · Ø ${n(tool.diameter ?? 0)} · ${tool.insertAngle ?? '?'}°`;
   return tool.label;
 }
@@ -101,6 +121,9 @@ export function toolSummary(tool: ToolData): string {
 export const TOOL_KIND_LABEL: Record<ToolData['kind'], string> = {
   'drehen-aussen': 'Drehmeißel außen',
   'drehen-innen': 'Bohrstange',
+  'gewinde-aussen': 'Gewindedrehmeißel außen',
+  gewindebohrer: 'Gewindebohrer',
+  'gewinde-innen': 'Gewindedrehmeißel innen',
   abstecher: 'Abstecher',
   bohrer: 'Spiralbohrer',
   anbohrer: 'Anbohrer',

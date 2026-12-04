@@ -69,7 +69,24 @@ export function renderPartDrawing(part: PartDefinition, options: DrawingOptions)
       'stroke-linejoin': 'miter',
     }),
   );
+  // Halbschnitt: Schnittfläche schraffiert (schmale Linien unter 45°), Rand breit
+  if (layout.section) {
+    const id = `schraffur-${part.id.replace(/[^a-zA-Z0-9-]/g, '-')}`;
+    const defs = node('defs', {});
+    const pattern = node('pattern', { id, width: 3, height: 3, patternUnits: 'userSpaceOnUse', patternTransform: 'rotate(45)' });
+    pattern.append(node('line', { x1: 0, y1: 0, x2: 0, y2: 3, stroke: INK, 'stroke-width': NARROW * 0.8 }));
+    defs.append(pattern);
+    drawing.append(defs);
+    drawing.append(node('polygon', { points: layout.section.map((p) => `${r(p.x)},${r(p.y)}`).join(' '), fill: `url(#${id})`, stroke: INK, 'stroke-width': WIDE, 'stroke-linejoin': 'miter' }));
+  }
   for (const edge of layout.edges) drawing.append(line(edge, WIDE, INK));
+  for (const thin of layout.thin) drawing.append(line(thin, NARROW, INK));
+  for (const note of layout.notes) {
+    for (const l of note.lines) drawing.append(line(l, NARROW, INK));
+    for (const a of note.arrows) drawing.append(arrow(a, INK));
+    const t = note.text;
+    drawing.append(node('text', { x: r(t.x), y: r(t.y), 'text-anchor': t.anchor, 'font-family': FONT, 'font-size': DIM_FONT * 0.85, fill: INK, stroke: '#ffffff', 'stroke-width': 2.5, 'paint-order': 'stroke' }, t.text));
+  }
   drawing.append(line(layout.centerline, NARROW, INK, { 'stroke-dasharray': '10 2 1.5 2' }));
 
   // Maße

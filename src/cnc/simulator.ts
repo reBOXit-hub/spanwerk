@@ -5,7 +5,10 @@ import { TOOL_CATALOG, type ToolCatalog, type ToolData } from '../data/tools';
 import { cuttingPower, cuttingSpeed, spindleSpeed, theoreticalRoughness } from './formulas';
 import { activeTreatment, edgeCorners } from './edges';
 import { hasErrors, validateProgram, type Issue, type Program } from './program';
-import { collides, StockProfile } from './stock';
+import { collides, StockProfile, sweepMove } from './stock';
+import { ISO_THREAD } from '../data/norms';
+import { TAP_SIZES } from '../data/tools';
+import { tapTipZ } from './toolpath';
 import { overhangFactor } from './toolOverhang';
 import { roughnessRa, surfaceSpeed } from './surface';
 import { generateToolpath, type Move, type PathPoint, type Toolpath } from './toolpath';
@@ -151,7 +154,7 @@ function findFirstContact(collides: (t: number) => boolean): number {
  */
 function edgesInAir(program: Program, stepIndex: number, stock: StockProfile, tools: ToolCatalog): Issue[] {
   const step = program.steps[stepIndex];
-  if (!step || step.kind === 'bohren' || (step.kind === 'abspanen' && step.position === 'innen')) return [];
+  if (!step || (step.kind !== 'abspanen' && step.kind !== 'stechen') || (step.kind === 'abspanen' && step.position === 'innen')) return [];
   const issues: Issue[] = [];
   for (const corner of edgeCorners(step, tools.get(step.tool)?.cuttingWidth ?? 0)) {
     const edge = activeTreatment(step.edges, corner.index);
@@ -193,6 +196,40 @@ function startPlaneClearance(program: Program, stepIndex: number, stock: StockPr
     field: 'Z0',
     message: `Schritt ${stepIndex + 1}: Die Startebene Z0 + SC = ${fmt(start)} liegt ${gap > 0 ? `nur ${fmt(gap)} mm vor` : 'nicht vor'} dem Material (es steht bis Z ${fmt(front)} vor). ` +
       'Gespannt steht das Rohteil oft ein paar Zehntel anders: Plan zuerst die Stirnseite, oder nimm SC bzw. Z0 größer.',
+  }];
+}
+
+/**
+ * Gewinde mittig: Vor dem Schritt nachsehen, ob das Kernloch groß und tief genug ist. Der Kern des
+ * Gewindebohrers ist nur wenig dünner als D1, und die Spitze mit dem Anschnitt fährt 2,5 Gänge tiefer.
+ */
+function coreHoleCheck(program: Program, stepIndex: number, stock: StockProfile, tools: ToolCatalog): Issue[] {
+  const step = program.steps[stepIndex];
+  if (step?.kind !== 'gewindebohren') return [];
+  const tool = tools.get(step.tool);
+  if (tool?.kind !== 'gewindebohrer') return [];
+  const d = tool.diameter ?? 8;
+  const minimum = d - ISO_THREAD.coreInternal * step.P;
+  const tip = tapTipZ(step);
+  let narrow: number | null = null;
+  for (let z = step.Z0 - 0.05; z > tip; z -= 0.05) {
+    const inner = stock.innerRadiusAt(z);
+    if (inner === null) continue;
+    if (2 * inner < minimum - 0.12) {
+      narrow = z;
+      break;
+    }
+  }
+  if (narrow === null) return [];
+  const core = TAP_SIZES.find((t) => Math.abs(t.d - d) < 1e-9)?.coreDrill ?? Math.round((d - step.P) * 10) / 10;
+  const here = 2 * (stock.innerRadiusAt(narrow) ?? 0);
+  const shallow = here > minimum - 1;
+  return [{
+    severity: 'warnung',
+    step: stepIndex,
+    field: 'Z1',
+    message: `Schritt ${stepIndex + 1}: ${shallow ? `Das Kernloch ist zu flach: Bei Z ${fmt(narrow, 1)} ist es zu Ende` : here > 0.1 ? `Das Kernloch ist nur Ø ${fmt(here)}` : 'Es gibt kein Kernloch'}. ` +
+      `M${fmt(d)} braucht ein Kernloch Ø ${fmt(core)} (mindestens Ø ${fmt(minimum)}), mit vollem Ø bis Z ${fmt(tip)} und besser 0,5 × P tiefer. Sonst bricht der Gewindebohrer.`,
   }];
 }
 
@@ -284,6 +321,7 @@ export function simulateProgram(program: Program, options: SimulationOptions): S
       checkedStep = move.stepIndex;
       issues.push(...edgesInAir(program, checkedStep, stock, tools));
       issues.push(...startPlaneClearance(program, checkedStep, stock));
+      issues.push(...coreHoleCheck(program, checkedStep, stock, tools));
     }
     const shape = shapeFor(move.toolId);
     const where = move.stepIndex >= 0 ? `in Schritt ${move.stepIndex + 1}` : 'beim Rückweg zum Werkzeugwechselpunkt';
@@ -340,11 +378,11 @@ export function simulateProgram(program: Program, options: SimulationOptions): S
     }
 
     // Vorschubbewegung: Fahren Plattenrest oder Halter ins Material, ist die Schnitttiefe zu groß
-    const bodyHits = (t: number) => stock.sweep(move.from, lerp(move.from, move.to, t), shape, false).bodyContact > CRASH_DEPTH;
+    const bodyHits = (t: number) => sweepMove(stock, move, move.from, lerp(move.from, move.to, t), shape, false).bodyContact > CRASH_DEPTH;
     if (bodyHits(1)) {
       const t = findFirstContact(bodyHits);
       const point = lerp(move.from, move.to, t);
-      stock.sweep(move.from, point, shape, true);
+      sweepMove(stock, move, move.from, point, shape, true);
       const tool = move.toolId ? tools.get(move.toolId) : undefined;
       const ap = depthAhead(stock, move, point);
       crash = {
@@ -390,7 +428,7 @@ export function simulateProgram(program: Program, options: SimulationOptions): S
     const ra = cutter
       ? roughnessRa({ feed: move.feed, tool: cutter, material, toolOverhang: overhangFactor(cutter), vc: surfaceSpeed(move, (d) => effectiveRpm(move, d, h.S1, machine)) })
       : null;
-    const hit = stock.sweep(move.from, move.to, shape, true, ra);
+    const hit = sweepMove(stock, move, move.from, move.to, shape, true, ra);
     // beim Planen bleibt der Butzen vom Abstechen nicht in der Luft hängen
     if (hit.removedArea > 1e-6 && program.steps[move.stepIndex]?.kind === 'abspanen') stock.dropLoose();
     if (stats && ra !== null && hit.removedArea > 1e-6) stats.ra = Math.max(stats.ra ?? 0, ra);
@@ -591,6 +629,32 @@ function explainDepthCrash(
       explanation: `${head} Prüfe X1, X2 und die Schneidenbreite des Stechwerkzeugs.`,
     };
   }
+  if (step.kind === 'gewindebohren') {
+    return {
+      message: `Crash! Der Gewindebohrer ist abgebrochen ${where}.`,
+      explanation: `${tool.id} braucht ein Kernloch mit etwa D − P (M${fmt(tool.diameter ?? 0)}: Ø ${fmt(TAP_SIZES.find((t) => t.d === tool.diameter)?.coreDrill ?? 0)}), und das Loch muss tiefer sein als das Gewinde: Der Anschnitt fährt 2,5 Gänge weiter. Zu klein oder zu flach, und der Gewindebohrer klemmt und bricht.`,
+    };
+  }
+  if (step.kind === 'gewinde') {
+    return {
+      message: `Crash! Der Gewindedrehmeißel sitzt zu tief im Material ${where}.`,
+      explanation: `${head} Prüfe X0 (Nenn-Ø), H1 und die Zahl der Schnitte; vor dem Gewinde muss der Ø fertig gedreht sein.`,
+    };
+  }
+  if (step.kind === 'freistich') {
+    return {
+      message: `Crash! Zu viel Material am Freistich ${where}.`,
+      explanation: `${head} Der Freistich wird in einem Schnitt gedreht: Der Ø X0 muss vorher fertig sein, und Z0 ist die Planschulter.`,
+    };
+  }
+  if (step.kind === 'kontur') {
+    return {
+      message: step.machining === 'schlichten' ? `Crash! Zu viel Material zum Schlichten der Kontur ${where}.` : `Crash! Zustellung zu groß an der Kontur ${where}.`,
+      explanation: step.machining === 'schlichten'
+        ? `${head} Erst die Kontur schruppen und nur wenige Zehntel Aufmaß stehen lassen.`
+        : `${head} Prüfe XA (Rohteil-Ø) und die Zustellung D (höchstens ${fmt(tool.maxDepth)} mm für ${tool.id}).`,
+    };
+  }
   if (step.position === 'innen' && step.X0 + 1e-9 < boringBarGeometry(tool.diameter ?? 8).minBore) {
     return {
       message: `Crash! Der Schaft der Bohrstange stößt in der Bohrung an ${where}.`,
@@ -654,6 +718,15 @@ function explainRapidCrash(program: Program, stepIndex: number, afterFeed: boole
   }
   if (step.kind === 'stechen') {
     return 'Beim Zustellen des Abstechwerkzeugs lag noch Material im Weg. Prüfe X1, X2 und Z0.';
+  }
+  if (step.kind === 'gewindebohren') {
+    return 'Der Gewindebohrer fährt im Eilgang bis vor die Planfläche. Dort war noch Material: Erst plandrehen, und Z0 ist die Planfläche.';
+  }
+  if (step.kind === 'gewinde') {
+    return `Der Gewindedrehmeißel fährt im Eilgang auf den Startpunkt vor Z0 + 2 × P. Dort war noch Material: Ist der Ø X0 schon gedreht, und liegt Z0 an der Planfläche?`;
+  }
+  if (step.kind === 'freistich' || step.kind === 'kontur') {
+    return 'Beim Anfahren im Eilgang lag Material im Weg. Ist der Ø schon gedreht und liegt der Startpunkt außerhalb des Werkstücks (XA, X0, Z0)?';
   }
   if (step.kind === 'bohren') {
     const front = stock.materialFront();

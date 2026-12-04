@@ -1,5 +1,5 @@
 import { defaultOverhang, OVERHANG_RANGE } from './toolOverhang';
-import { boringBar, boringBarGeometry, drillTool, isDrillKind, TOOLS, type ToolCatalog, type ToolData, type ToolKind } from '../data/tools';
+import { boringBar, boringBarGeometry, drillTool, insertCorners, isDrillKind, isInnerKind, isThreadKind, ROUND_INSERT, roundTool, threadTool, TOOLS, type ToolCatalog, type ToolData, type ToolKind } from '../data/tools';
 
 /**
  * Werkzeugtabelle der Maschine (Konzept 10.1 „Werkzeugliste“ und 11 „Einrichten“):
@@ -29,6 +29,8 @@ export interface ToolEntry extends ToolData {
   overhang: number;
   /** Schneide gebrochen: erst eine neue Platte einsetzen */
   broken?: boolean;
+  /** Ecke der eingesetzten Platte (0 = erste); „Ecke drehen“ zählt hoch */
+  cornerNo?: number;
 }
 
 export interface ToolTable {
@@ -45,9 +47,10 @@ export type WorkOffsets = Record<WorkOffsetName, { X: number; Z: number }>;
 export type ToolResult = { ok: true; table: ToolTable } | { ok: false; message: string };
 
 /** Startlängen: grobe Schätzwerte, bis das Werkzeug vermessen ist */
-export const DEFAULT_LENGTHS: Record<'drehen-aussen' | 'abstecher', { X: number; Z: number }> = {
+export const DEFAULT_LENGTHS: Record<'drehen-aussen' | 'abstecher' | 'gewinde-aussen', { X: number; Z: number }> = {
   'drehen-aussen': { X: 60, Z: 30 },
   abstecher: { X: 70, Z: 25 },
+  'gewinde-aussen': { X: 62, Z: 28 },
 };
 
 /** So weit ragt die Spannzangenaufnahme der Bohrwerkzeuge vor die Revolverfläche (mm) */
@@ -60,15 +63,15 @@ const DRILL_MOUNT_Z = 48;
 export function defaultLengths(tool: Pick<ToolData, 'kind' | 'cuttingWidth'> & { diameter?: number | null; overhang?: number }): { X: number; Z: number } {
   if (isDrillKind(tool.kind)) return { X: 0, Z: DRILL_MOUNT_Z + (tool.overhang ?? defaultOverhang(tool)) };
   // Bohrstange: axial wie ein Bohrer, die Spitze steht um die Spitzenhöhe über der Achse (X ist ein Ø-Maß)
-  if (tool.kind === 'drehen-innen') {
+  if (isInnerKind(tool.kind)) {
     return { X: -2 * boringBarGeometry(tool.diameter ?? 8).tipHeight, Z: DRILL_MOUNT_Z + (tool.overhang ?? defaultOverhang(tool)) };
   }
-  return DEFAULT_LENGTHS[tool.kind];
+  return DEFAULT_LENGTHS[tool.kind as 'drehen-aussen' | 'abstecher' | 'gewinde-aussen'];
 }
 
 /** Steht das Werkzeug axial im Revolver (Bohrer, Bohrstange)? Dann ändert die Ausspannung die Länge Z, sonst X. */
 export function isAxialTool(kind: ToolKind): boolean {
-  return isDrillKind(kind) || kind === 'drehen-innen';
+  return isDrillKind(kind) || isInnerKind(kind);
 }
 
 export function toEntry(tool: ToolData, lengths = defaultLengths(tool), mountSeed = Math.random()): ToolEntry {
@@ -138,9 +141,9 @@ export function validateToolEntry(tool: ToolEntry): string[] {
   const finite = [tool.noseRadius, tool.lengthX, tool.lengthZ, tool.wearX, tool.wearZ];
   if (!finite.every(Number.isFinite)) problems.push('Alle Werte müssen gültige Zahlen sein.');
   // Bohrstangen: Die Schneide steht über der Achse der Aufnahme, Länge X ist dann negativ
-  const minX = tool.kind === 'drehen-innen' ? -100 : 0;
+  const minX = isInnerKind(tool.kind) ? -100 : 0;
   if (tool.lengthX < minX || tool.lengthZ < 0 || tool.lengthX > 300 || tool.lengthZ > 300) {
-    problems.push(tool.kind === 'drehen-innen' ? 'Länge X: −100 bis 300 mm, Länge Z: 0 bis 300 mm.' : 'Länge X und Länge Z müssen zwischen 0 und 300 mm liegen.');
+    problems.push(isInnerKind(tool.kind) ? 'Länge X: −100 bis 300 mm, Länge Z: 0 bis 300 mm.' : 'Länge X und Länge Z müssen zwischen 0 und 300 mm liegen.');
   }
   if (Math.abs(tool.wearX) > 1 || Math.abs(tool.wearZ) > 1) {
     problems.push('Verschleißkorrekturen über ±1 mm sind unrealistisch. Prüfe Maß und Werkzeug.');
@@ -148,7 +151,9 @@ export function validateToolEntry(tool: ToolEntry): string[] {
   if (!isDrillKind(tool.kind) && !(tool.overhang >= OVERHANG_RANGE.min && tool.overhang <= OVERHANG_RANGE.max)) {
     problems.push(`Ausspannung: ${OVERHANG_RANGE.min} bis ${OVERHANG_RANGE.max} mm.`);
   }
-  if (tool.kind === 'drehen-aussen') {
+  if (tool.kind === 'drehen-aussen' && tool.insertAngle === ROUND_INSERT) {
+    if (!(tool.noseRadius >= 3 && tool.noseRadius <= 8)) problems.push('Rundplatte: Ø 6 bis 16 mm.');
+  } else if (tool.kind === 'drehen-aussen') {
     if (tool.insertAngle === null || ![35, 55, 80].includes(tool.insertAngle)) problems.push('Plattenwinkel: 35°, 55° oder 80°.');
     if (!(tool.noseRadius >= 0.2 && tool.noseRadius <= 1.6)) problems.push('Eckenradius rε: 0,2 bis 1,6 mm.');
   } else if (tool.kind === 'drehen-innen') {
@@ -202,6 +207,8 @@ export function buildTool(input: {
     const d = input.diameter ?? 8;
     return withOverhang({ ...base, ...drillTool(input.kind, d, id) });
   }
+  if (isThreadKind(input.kind)) return withOverhang({ ...base, ...threadTool(input.kind === 'gewinde-innen', id) });
+  if (input.kind === 'drehen-aussen' && input.insertAngle === ROUND_INSERT) return withOverhang({ ...base, ...roundTool(2 * (input.noseRadius ?? 6), id) });
   if (input.kind === 'drehen-innen') {
     return withOverhang({ ...base, ...boringBar(input.diameter ?? 8, id, input.insertAngle ?? 55, input.noseRadius ?? 0.4) });
   }
@@ -263,11 +270,26 @@ export function setOverhang(table: ToolTable, id: string, overhang: number): Too
   return updateTool(table, { ...tool, overhang, measured: false });
 }
 
-/** Neue Schneidecke bzw. neue Platte: Verschleiß und Korrekturen zurück auf null, neu vermessen. */
+/** Neue Platte: Verschleiß und Korrekturen zurück auf null, erste Ecke, neu vermessen. */
 export function replaceCuttingEdge(table: ToolTable, id: string): ToolResult {
   const tool = findTool(table, id);
   if (!tool) return { ok: false, message: `Werkzeug „${id}“ gibt es nicht.` };
-  return updateTool(table, { ...tool, wear: 0, cuttingMinutes: 0, wearX: 0, wearZ: 0, measured: false, broken: false, plateNo: tool.plateNo + 1 });
+  return updateTool(table, { ...tool, wear: 0, cuttingMinutes: 0, wearX: 0, wearZ: 0, measured: false, broken: false, plateNo: tool.plateNo + 1, cornerNo: 0 });
+}
+
+/**
+ * Ecke drehen: dieselbe Platte, eine frische Ecke nach vorn. Kostet keine Platte, aber die Ecke sitzt
+ * wieder ein paar Hundertstel anders: neu vermessen. Eine gebrochene Platte lässt sich nicht drehen.
+ */
+export function rotateCorner(table: ToolTable, id: string): ToolResult {
+  const tool = findTool(table, id);
+  if (!tool) return { ok: false, message: `Werkzeug „${id}“ gibt es nicht.` };
+  const corners = insertCorners(tool);
+  if (corners === 0) return { ok: false, message: `${tool.id} ist ein Vollwerkzeug ohne Wendeplatte.` };
+  if (tool.broken) return { ok: false, message: 'Die Platte ist gebrochen. Da hilft kein Drehen, nur eine neue Platte.' };
+  const used = (tool.cornerNo ?? 0) + 1;
+  if (used >= corners) return { ok: false, message: `Alle ${corners} Ecken dieser Platte sind verbraucht. Setz eine neue Platte ein.` };
+  return updateTool(table, { ...tool, wear: 0, cuttingMinutes: 0, wearX: 0, wearZ: 0, measured: false, plateNo: tool.plateNo + 1, cornerNo: used });
 }
 
 export function createDefaultWorkOffsets(): WorkOffsets {
@@ -286,7 +308,7 @@ export function normalizeToolTable(value: unknown, slotCount: number): ToolTable
   const tools: ToolEntry[] = [];
   for (const raw of value.tools) {
     if (!isRecord(raw) || typeof raw.id !== 'string') continue;
-    if (raw.kind !== 'drehen-aussen' && raw.kind !== 'drehen-innen' && raw.kind !== 'abstecher' && !(typeof raw.kind === 'string' && isDrillKind(raw.kind as ToolKind))) continue;
+    if (raw.kind !== 'drehen-aussen' && raw.kind !== 'drehen-innen' && raw.kind !== 'abstecher' && !(typeof raw.kind === 'string' && (isDrillKind(raw.kind as ToolKind) || isThreadKind(raw.kind as ToolKind)))) continue;
     const numbers = ['noseRadius', 'cuttingWidth', 'cuttingEdgePosition', 'maxDepth', 'cuttingEdgeLength', 'lengthX', 'lengthZ', 'wearX', 'wearZ', 'wear', 'cuttingMinutes'];
     if (!numbers.every((key) => isNumber(raw[key]))) continue;
     const feed = raw.feedRange;

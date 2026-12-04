@@ -1,7 +1,7 @@
 import type { ProgramHeader } from './program';
 import type { PartOutlinePoint } from '../data/parts';
 import type { PathPoint } from './toolpath';
-import { chainAt, sweepPolygon, type Hull, type ToolShape } from './toolShape';
+import { chainAt, sweepPolygon, threadShapeFor, type Hull, type ToolShape } from './toolShape';
 
 /**
  * 2D-Materialmodell (Konzept Abschnitt 20, „Der CNC-Kern“ Punkt 3).
@@ -98,6 +98,20 @@ const NEEDLE = { radius: 0.6, length: 1 } as const;
 
 /** Gespeichertes Profil von vorne nach hinten: Ra vorne, Ra hinten, dann je Lauf Anzahl Scheiben, Außenradius, Ra */
 export type SavedProfile = number[];
+/** Kennung im gespeicherten Profil: Es folgen Läufe mit Innenradius (Bohrung) */
+const BORED = -4;
+
+/** Durchmesser einer Kontur bei z (null außerhalb). Senkrechte Stücke: der erste passende Wert. */
+export function outlineDiameter(outline: readonly PartOutlinePoint[], z: number): number | null {
+  for (let i = 0; i < outline.length - 1; i++) {
+    const a = outline[i]!;
+    const b = outline[i + 1]!;
+    if (z < Math.min(a.z, b.z) || z > Math.max(a.z, b.z)) continue;
+    if (Math.abs(b.z - a.z) < 1e-12) continue;
+    return a.diameter + ((b.diameter - a.diameter) * (z - a.z)) / (b.z - a.z);
+  }
+  return null;
+}
 
 /** Verlustfrei gespeichertes Profil: je Lauf Anzahl Scheiben, Ra, Zahl der Grenzen und die Grenzen selbst */
 export interface RawProfile {
@@ -135,22 +149,18 @@ export class StockProfile {
     return new StockProfile(header.ZI, header.ZA, header.XA / 2, inner, dz);
   }
 
-  static fromOutline(outline: readonly PartOutlinePoint[], dz = 0.01): StockProfile {
+  /** Profil aus einer Außenkontur; bore = Innenkontur (Bohrung), dort ist kein Material. */
+  static fromOutline(outline: readonly PartOutlinePoint[], dz = 0.01, bore: readonly PartOutlinePoint[] = []): StockProfile {
     if (outline.length < 2) throw new Error('Ein Rohteilprofil braucht mindestens zwei Konturpunkte.');
     const zStart = Math.min(...outline.map((point) => point.z));
     const zEnd = Math.max(...outline.map((point) => point.z));
     const stock = new StockProfile(zStart, zEnd, 0, 0, dz);
     stock.segs = Array.from({ length: stock.count }, (_, index) => {
       const z = stock.zAt(index);
-      for (let pointIndex = 0; pointIndex < outline.length - 1; pointIndex++) {
-        const a = outline[pointIndex]!;
-        const b = outline[pointIndex + 1]!;
-        if (z < Math.min(a.z, b.z) || z > Math.max(a.z, b.z)) continue;
-        const fraction = (z - a.z) / (b.z - a.z);
-        const diameter = a.diameter + (b.diameter - a.diameter) * fraction;
-        return diameter > 0 ? [0, diameter / 2] : [];
-      }
-      return [];
+      const outer = outlineDiameter(outline, z);
+      if (outer === null || outer <= 0) return [];
+      const inner = Math.min(outer, outlineDiameter(bore, z) ?? 0);
+      return outer - inner > 1e-9 ? [inner / 2, outer / 2] : [];
     });
     stock.ra.fill(MACHINED_SURFACE);
     stock.frontRa = MACHINED_SURFACE;
@@ -293,25 +303,36 @@ export class StockProfile {
   private saveRange(front: number, back: number): SavedProfile {
     const cents = (v: number | null) => Math.round((v ?? RAW_SURFACE) * 100) / 100;
     const runs: SavedProfile = [cents(this.faceRa('vorne')), cents(this.faceRa('hinten'))];
+    let bored = false;
+    for (let i = front; i >= back && i >= 0; i--) bored ||= (this.segs[i]?.[0] ?? 0) > 1e-6;
+    // Mit Bohrung: Kennung BORED, dann je Lauf Anzahl, Außenradius, Ra und Innenradius
+    if (bored) runs.push(BORED);
+    const width = bored ? 4 : 3;
     for (let i = front; i >= back && i >= 0; i--) {
       const r = Math.round(this.segs[i]!.at(-1)! * 1000) / 1000;
       const ra = Math.round(this.ra[i]! * 100) / 100;
+      const inner = Math.round((this.segs[i]![0] ?? 0) * 1000) / 1000;
       const n = runs.length;
-      if (n > 4 && runs[n - 2] === r && runs[n - 1] === ra) runs[n - 3]!++;
-      else runs.push(1, r, ra);
+      const same = n > 2 + width && runs[n - width + 1] === r && runs[n - width + 2] === ra && (!bored || runs[n - 1] === inner);
+      if (same) runs[n - width]!++;
+      else runs.push(1, r, ra, ...(bored ? [inner] : []));
     }
     return runs;
   }
 
   /** Gegenstück zu saveEnd und saveWhole: eigenes Profil mit Planfläche bei z = 0 */
   static loadEnd(saved: SavedProfile, dz = 0.01): StockProfile | null {
-    const count = saved.slice(2).reduce((sum, v, i) => (i % 3 === 0 ? sum + v : sum), 0);
+    const bored = saved[2] === BORED;
+    const first = bored ? 3 : 2;
+    const width = bored ? 4 : 3;
+    const count = saved.slice(first).reduce((sum, v, i) => (i % width === 0 ? sum + v : sum), 0);
     if (count < 1) return null;
     const segs: Intervals[] = [];
     const ra: number[] = [];
-    for (let k = 2; k + 2 < saved.length; k += 3) {
+    for (let k = first; k + width - 1 < saved.length; k += width) {
+      const inner = bored ? saved[k + 3]! : 0;
       for (let n = 0; n < saved[k]!; n++) {
-        segs.push([0, saved[k + 1]!]);
+        segs.push(saved[k + 1]! > inner ? [inner, saved[k + 1]!] : []);
         ra.push(saved[k + 2]!);
       }
     }
@@ -407,6 +428,8 @@ export class StockProfile {
   withBackNub(radius: number, length: number): StockProfile {
     let first = 0;
     while (first < this.count && this.segs[first]!.length === 0) first++;
+    // Durch eine Bohrung hindurch abgestochen: In der Mitte ist nichts, das abbrechen könnte
+    if ((this.segs[first]?.[0] ?? 0) > radius) return this.clone();
     const extra = Math.round(length / this.dz);
     const segs: Intervals[] = [...Array.from({ length: extra }, () => [0, radius]), ...this.segs.slice(first).map((s) => [...s])];
     const ra = new Float32Array(segs.length).fill(RAW_SURFACE);
@@ -441,6 +464,19 @@ export class StockProfile {
   /** Materialbereiche der Scheibe i als [von, bis, von, bis …] (Radien in mm) */
   intervalsAt(i: number): readonly number[] {
     return this.segs[i] ?? [];
+  }
+
+  /** Innenradius bei z (0 = voll, ohne Bohrung), oder null, wenn dort kein Material ist */
+  innerRadiusAt(z: number): number | null {
+    const segs = this.segs[this.indexAt(z)];
+    if (!segs || segs.length === 0) return null;
+    return segs[0]!;
+  }
+
+  /** Bohrungsdurchmesser bei z: 0 = Vollmaterial, null = kein Material */
+  boreDiameterAt(z: number): number | null {
+    const r = this.innerRadiusAt(z);
+    return r === null ? null : r * 2;
   }
 
   /** Außenradius bei z, oder null, wenn dort kein Material ist */
@@ -542,6 +578,36 @@ export class StockProfile {
     const touchedWidth = firstTouched < 0 ? 0 : (lastTouched - firstTouched + 1) * this.dz;
     return { maxDepth, removedArea, touchedWidth, bodyContact, blockContact };
   }
+}
+
+/**
+ * Abtrag einer Bewegung von a nach b. Beim Gewindeschnitt (pitch) dreht sich das Werkstück unter der Spitze
+ * weg: In der Schnittebene entsteht je Umdrehung eine Kerbe, im Abstand der Steigung ab dem Startpunkt start.
+ */
+export function sweepMove(stock: StockProfile, move: { from: PathPoint; pitch?: number }, a: PathPoint, b: PathPoint, shape: ToolShape, apply = true, ra: number | null = null): SweepResult {
+  const pitch = move.pitch;
+  if (!pitch || pitch <= 0) return stock.sweep(a, b, shape, apply, ra);
+  if (shape.threadInsert) shape = threadShapeFor(shape, pitch);
+  const result: SweepResult = { maxDepth: 0, removedArea: 0, touchedWidth: 0, bodyContact: 0, blockContact: 0 };
+  const dz = b.z - a.z;
+  if (Math.abs(dz) < 1e-12) return result;
+  const dir = Math.sign(dz);
+  // Kerben bei start + dir·k·P, die in (a, b] liegen (bzw. [a, b] ganz am Anfang)
+  const startK = Math.abs(a.z - move.from.z) < 1e-9 ? 0 : Math.floor((a.z - move.from.z) * dir / pitch + 1e-9) + 1;
+  for (let k = startK; ; k++) {
+    const z = move.from.z + dir * k * pitch;
+    if ((z - b.z) * dir > 1e-9) break;
+    if ((z - a.z) * dir < -1e-9) continue;
+    const t = (z - a.z) / dz;
+    const p = { z, r: a.r + (b.r - a.r) * t };
+    const hit = stock.sweep(p, p, shape, apply, ra);
+    result.maxDepth = Math.max(result.maxDepth, hit.maxDepth);
+    result.removedArea += hit.removedArea;
+    result.touchedWidth += hit.touchedWidth;
+    result.bodyContact = Math.max(result.bodyContact, hit.bodyContact);
+    result.blockContact = Math.max(result.blockContact, hit.blockContact);
+  }
+  return result;
 }
 
 /**

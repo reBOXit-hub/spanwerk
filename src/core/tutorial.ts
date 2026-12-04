@@ -13,7 +13,7 @@ import { tutorialDone, type HeinzMood, type HelpLevel } from './tutorialState';
 
 export interface MaskView {
   context: 'kopf' | 'step';
-  kind: 'abspanen' | 'stechen' | 'bohren' | null;
+  kind: 'abspanen' | 'stechen' | 'bohren' | 'gewinde' | 'freistich' | 'kontur' | 'gewindebohren' | null;
   index: number;
   isNew: boolean;
   /** Eingaben, wie sie gerade in der Maske stehen */

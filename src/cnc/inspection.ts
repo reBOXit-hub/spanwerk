@@ -49,6 +49,8 @@ export interface FormError {
   z: number;
   actual: number;
   nominal: number;
+  /** Merkmal, z. B. „Bohrung“, „Radius R2“ oder „Freistich DIN 76“ (sonst die Außenkontur) */
+  label?: string;
 }
 
 /** So weit dürfen Schultern in Z und die Fläche im Radius von der Zeichnung weg sein, bevor die Form nicht stimmt (mm) */
@@ -81,20 +83,57 @@ export function findFormError(part: PartDefinition, stock: StockProfile, full: b
   const back = Math.min(...part.outline.map((p) => p.z));
   let worst: FormError | null = null;
   let size = 0;
+  // Gewinde prüft die Lehre, die Gänge sind kein Formfehler
+  const threads = (part.threadLines ?? []).filter((t) => !t.inner);
+  const inThread = (z: number) => threads.some((t) => z <= Math.max(t.zFrom, t.zTo) + FORM_LIMIT.z && z >= Math.min(t.zFrom, t.zTo) - FORM_LIMIT.z);
   for (let z = -FORM_LIMIT.z; z > back + FORM_LIMIT.z; z -= 0.1) {
     const r = stock.outerRadiusAt(z);
-    if (r === null) continue;
+    if (r === null || inThread(z)) continue;
     const [min, max] = outlineRadii(part.outline, z);
     const off = r < min - FORM_LIMIT.r ? min - r : full && r > max + FORM_LIMIT.r ? r - max : 0;
     if (off <= size) continue;
     size = off;
     worst = { z: Math.round(z * 10) / 10, actual: Math.round(r * 20) / 10, nominal: Math.round((r < min ? min : max) * 20) / 10 };
   }
+  if (worst) return worst;
+  return boreFormError(part, stock, back) ?? pointFormError(part, stock, full);
+}
+
+/** Bohrung: Die Innenkontur entsteht in Seite 1 und muss dann schon stimmen. */
+function boreFormError(part: PartDefinition, stock: StockProfile, back: number): FormError | null {
+  const bore = part.bore ?? [];
+  let worst: FormError | null = null;
+  let size = 0;
+  const threads = (part.threadLines ?? []).filter((t) => t.inner);
+  const inThread = (z: number) => threads.some((t) => z <= Math.max(t.zFrom, t.zTo) + FORM_LIMIT.z && z >= Math.min(t.zFrom, t.zTo) - FORM_LIMIT.z);
+  for (let z = -FORM_LIMIT.z; z > back + FORM_LIMIT.z; z -= 0.1) {
+    const r = stock.innerRadiusAt(z);
+    if (r === null || inThread(z)) continue;
+    let [min, max] = outlineRadii(bore, z);
+    if (!Number.isFinite(min)) [min, max] = [0, 0];
+    const off = r > max + FORM_LIMIT.r ? r - max : r < min - FORM_LIMIT.r ? min - r : 0;
+    if (off <= size) continue;
+    size = off;
+    worst = { z: Math.round(z * 10) / 10, actual: Math.round(r * 20) / 10, nominal: Math.round((r > max ? max : min) * 20) / 10, label: 'Bohrung' };
+  }
   return worst;
 }
 
+/** Radien und Freistiche: an einzelnen Punkten genauer als die allgemeine Formprüfung */
+function pointFormError(part: PartDefinition, stock: StockProfile, full: boolean): FormError | null {
+  for (const p of part.formPoints ?? []) {
+    if (!full && p.setup === 2) continue;
+    const d = stock.diameterAt(p.z);
+    if (d === null || Math.abs(d - p.diameter) <= p.tolerance + 1e-9) continue;
+    return { z: p.z, actual: Math.round(d * 100) / 100, nominal: p.diameter, label: p.label };
+  }
+  return null;
+}
+
 export function describeForm(e: FormError): string {
-  return `bei Z ${formatDecimal(e.z, 1)} ist das Teil Ø ${formatDecimal(e.actual, 1)} statt Ø ${formatDecimal(e.nominal, 1)}`;
+  const digits = e.label && e.label !== 'Bohrung' ? 2 : 1;
+  const where = `bei Z ${formatDecimal(e.z, 1)} ist ${e.label === 'Bohrung' ? 'die Bohrung' : 'das Teil'} Ø ${formatDecimal(e.actual, digits)} statt Ø ${formatDecimal(e.nominal, digits)}`;
+  return e.label && e.label !== 'Bohrung' ? `${e.label} stimmt nicht: ${where}` : where;
 }
 
 /** Ist das Teil der Form nach fertig, oder braucht es noch eine Spannung? */
@@ -191,9 +230,22 @@ export interface PartIssue {
 }
 
 /** Beanstandungen am fertigen Teil mit Ist und Soll, wie sie der Kunde bei der Abnahme nennt */
+/** Was die Gewindelehre sagt */
+export function gaugeText(inner: boolean, status: MeasurementStatus | null): string {
+  if (status === 'passend') return 'Gut-Seite geht, Ausschuss-Seite nicht';
+  if (status === 'nicht messbar' || status === null) return 'nicht prüfbar';
+  const tooTight = inner ? status === 'untermaß' : status === 'uebermass';
+  return tooTight ? 'Gut-Seite geht nicht' : 'Ausschuss-Seite geht';
+}
+
 export function describeIssues(inspection: PartInspection, part: PartDefinition): PartIssue[] {
   const issues: PartIssue[] = [];
   for (const t of measured(part, true, inspection.stock)) {
+    if (t.dimension.kind === 'thread') {
+      const status = t.actual === null ? 'nicht messbar' : judge(t.actual, t.lowerLimit, t.upperLimit);
+      if (status !== 'passend') issues.push({ text: `${t.dimension.label}: Lehre: ${gaugeText(t.dimension.inner === true, status)}`, cause: status === 'uebermass' ? 'uebermass' : status === 'untermaß' ? 'untermass' : 'fehlt' });
+      continue;
+    }
     const prefix = t.dimension.kind === 'length' ? 'Länge ' : t.dimension.kind === 'chamfer' ? 'Fase ' : '';
     const name = `${prefix}${t.dimension.label}`;
     const reading = t.actual === null ? null : caliperReading(t.actual);
@@ -218,6 +270,10 @@ export function partProblems(inspection: PartInspection, part: PartDefinition): 
   for (const t of measured(part, inspection.full, inspection.stock)) {
     if (!inspection.trulyBad.includes(t.dimension.id)) continue;
     const name = t.dimension.kind === 'length' ? `die Länge ${t.dimension.label}` : t.dimension.kind === 'chamfer' ? `die Fase ${t.dimension.label}` : t.dimension.label;
+    if (t.dimension.kind === 'thread') {
+      problems.push(`beim Gewinde ${t.dimension.label}: ${gaugeText(t.dimension.inner === true, t.actual === null ? 'nicht messbar' : judge(t.actual, t.lowerLimit, t.upperLimit))}`);
+      continue;
+    }
     if (t.actual === null || (t.dimension.kind === 'chamfer' && t.actual < 0.05)) problems.push(`${name} fehlt`);
     else problems.push(`${name} ist ${formatDecimal(caliperReading(t.actual), 2)} mm`);
   }
@@ -243,6 +299,31 @@ export function measureFeature(inspection: PartInspection, part: PartDefinition,
 /** Welches Prüfmaß gehört zur angeklickten Stelle? z und r am Teil (Planfläche bei z = 0). */
 export function featureAt(inspection: PartInspection, z: number, r: number): string | null {
   const { stock, rows } = inspection;
+  // In der Bohrung: am Grund die Tiefe, sonst der Bohrungs-Ø an dieser Stelle
+  const inner = stock.innerRadiusAt(z) ?? 0;
+  if (inner > 0.2 && Math.abs(r) < inner) {
+    const depth = rows.find((row) => row.dimension.kind === 'depth' && Math.abs(z - (row.dimension.zTo ?? 0)) < 1.5);
+    if (depth) return depth.dimension.id;
+    const bores = rows.filter((row) => row.dimension.kind === 'bore' && row.dimension.z !== undefined);
+    const here = 2 * inner;
+    const fit = bores
+      .filter((row) => Math.abs((stock.boreDiameterAt(row.dimension.z!) ?? 0) - here) < 0.5)
+      .sort((a, b) => Math.abs(a.dimension.z! - z) - Math.abs(b.dimension.z! - z))[0];
+    if (fit) return fit.dimension.id;
+  }
+  // Innenfasen an der Öffnung der Bohrung
+  for (const row of rows) {
+    const d = row.dimension;
+    if (d.kind !== 'chamfer' || !d.inner || d.z === undefined) continue;
+    const at = stock.innerRadiusAt(d.z) ?? 0;
+    if (Math.abs(z - d.z) <= d.nominal / 2 + 0.7 && Math.abs(Math.abs(r) - at) < 1.2) return d.id;
+  }
+  // Gewinde: der ganze Gewindebereich
+  for (const row of rows) {
+    const d = row.dimension;
+    if (d.kind !== 'thread') continue;
+    if (z <= Math.max(d.zFrom ?? 0, d.zTo ?? 0) && z >= Math.min(d.zFrom ?? 0, d.zTo ?? 0)) return d.id;
+  }
   const front = stock.materialFront() ?? 0;
   const back = stock.materialBack() ?? 0;
   const maxR = stock.maxRadius();

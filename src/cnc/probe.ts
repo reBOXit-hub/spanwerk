@@ -28,7 +28,7 @@ export const PROBE_RETRACT = 2;
 export const PROBE_WINDOW = { side: 2, min: 0.2, max: 15 } as const;
 
 /** Innenwerkzeuge (kommen mit M7) tasten von unten an */
-const INTERNAL: readonly string[] = ['drehen-innen'];
+const INTERNAL: readonly string[] = ['drehen-innen', 'gewinde-innen'];
 
 export function buttonFor(tool: ToolEntry, axis: ProbeAxis): ProbeButton {
   if (axis === 'Z') return 'seite';
@@ -66,10 +66,10 @@ export interface ProbeReach {
  * ragen dagegen von der Schneide nach oben (null).
  */
 export function probeReach(tool: ToolEntry, shape: ToolShape): ProbeReach | null {
-  if (!isDrillKind(tool.kind) && tool.kind !== 'drehen-innen') return null;
+  if (!isDrillKind(tool.kind) && !INTERNAL.includes(tool.kind)) return null;
   const pts = [...shape.cutting, ...shape.body, ...(shape.block ?? [])];
   const length = pts.reduce((m, p) => Math.max(m, p.z), 0);
-  if (tool.kind === 'drehen-innen') {
+  if (INTERNAL.includes(tool.kind)) {
     const bottom = [...shape.body].reduce((m, p) => Math.min(m, p.r), 0);
     return { up: tool.noseRadius, down: -bottom, left: tool.noseRadius, length };
   }

@@ -92,6 +92,8 @@ Ein neues Spiel beginnt mit einer kurzen, überspringbaren Startsequenz: Brief d
 | 6 Zwei Spannungen | Distanzbolzen: Zyklen kopieren, Fase, Halbteil umspannen, ankratzen, Nullpunkt G54 neu setzen | beide Seiten fertigen |
 | 7 Ein ganzer Auftrag | zwei Zaunpfosten-Kappen: E-Mail, ERP, Material, Serie, Weggehen, Versand, Abnahme | Geld verdienen, bekannt werden |
 | 8 Betrieb | Werkzeughändler, Säge, Plattenwechsel, Einstich, Übungszeichnungen, KSS, Störung, Crash, Feierabend | den Betrieb am Laufen halten |
+| 9 Bohren und Innendrehen | Buchse: Bohren mittig mit Entspänen, Bohrstange innen schruppen und schlichten, Innenfase, Abstich durch die Bohrung | Bohrungen fertigen |
+| 10 Konturdrehen | Kegelzapfen: Kontur aus Elementen, Konturrechner, Freiwinkel; Gewinde und Freistich, Ecke drehen | schräge und runde Formen |
 
 - **Hilfestufen** (beim neuen Spiel gewählt, jederzeit änderbar): „Schritt für Schritt“ erklärt jeden Handgriff, markiert die passende Taste und zeigt alle Werte; „Normal“ nennt Ziel und Grund, der genaue Tipp kommt auf Wunsch oder nach 60 Sekunden; „Wenig“ nennt nur die Aufgaben. „Kein Tutorial“ legt gleich los, die Übungsprogramme T2 und T3 liegen dann fertig da.
 - **Heinz** läuft in der Werkstatt mit und wartet dort, wo es weitergeht. An PC, Steuerung und Maschine spricht er als kleiner Avatar aus einer Sprechblase (höchstens drei Sätze). Wer zu arbeiten anfängt, sieht nur noch Aufgabe und nächsten Hinweis. Eine Taste (Vorgabe H) klappt ihn ein, an seinem Bild lässt sich die Blase verschieben.
@@ -102,7 +104,7 @@ Ein neues Spiel beginnt mit einer kurzen, überspringbaren Startsequenz: Brief d
 - **Unterbrechen:** Verlässt man das Tutorial beim ersten Durchgang, steht am rechten Rand eine Karte wie bei einem Auftrag, und Heinz wartet in der Werkstatt: Ansprechen setzt die Lektion fort. Ist das Tutorial geschafft oder wiederholt man eine Lektion, ist er nicht mehr da.
 - **Schonzeit:** Bis Lektion 7 kommen keine Anfragen, und Zeitreisen nach einem Crash sind frei.
 - Nach allen Lektionen überreicht Heinz den „Spanführerschein“.
-- Zentrieren, Bohren und Konturdrehen kommen mit M7 als weitere Lektionen dazu (früher T4 und T5).
+- Seit M7 gibt es zwei weitere Lektionen (früher T4 und T5): 9 „Bohren und Innendrehen“ (Buchse: Bohren mittig, Bohrstange, Innenfase) und 10 „Konturdrehen“ (Kegelzapfen: Kontur, Konturrechner, Freiwinkel; dazu Gewinde, Freistich und Ecke drehen). Der Spanführerschein kommt nach Lektion 10.
 
 ## 5. Aufträge & Kunden
 
@@ -267,7 +269,7 @@ Werkzeuge sind dein wichtigstes Kapital: Ohne passendes Werkzeug ist ein Merkmal
 | Drehen außen | weitere Plattenformen (55°, 80°, rund), Eckenradien 0,2–1,2 mm | Start |
 | Drehen innen | Bohrstangen zum Innendrehen | Start |
 | Stechen und Abstechen | Stechdrehmeißel 3 mm, einfacher Abstich ab M2; erweiterte Abstich-/Stangenfunktionen | M2 sowie Kapitel 1 und 3 |
-| Gewinde | Gewindedrehmeißel außen und innen, Gewindebohrer | Kapitel 1 und 2 |
+| Gewinde | Gewindedrehmeißel außen und innen, Maschinengewindebohrer M5–M12 | Kapitel 1 |
 | Bohren | NC-Anbohrer 90°, HSS-Spiralbohrer 118° (Ø 5–12), Kegelsenker 90° (Ø 16, 20); später Hartmetallbohrer mit Innenkühlung, Reibahle | Start bis Kapitel 3 |
 | Angetriebene Werkzeuge | Schaftfräser, Bohrer axial und radial, Gravierstichel | Kapitel 4 |
 | Messmittel | siehe Abschnitt 11 | Start bis Kapitel 5 |
@@ -382,10 +384,10 @@ Das Programmende kann „Wiederholen“ auslösen; damit läuft im Stangenbetrie
 | Drehen → Abspannen | Planen, Längsdrehen, außen oder innen | Planflächen und zylindrische Absätze schruppen oder schlichten, innen mit der Bohrstange in einer vorgebohrten Bohrung; Fasen/Radien an drei Stellen (Umschalten durch Klick auf Fase/Radius, 0 = keine) | Lage (außen/innen), Bearbeitung, Richtung, X0, Z0, X1, Z1, Zustellung, Aufmaß, drei Fasen-/Radiusstellen | T2, innen M7 |
 | Drehen → Abstich | Abstechen | Teil abtrennen; X1, X2 und Z0 genügen, Z1 wird nicht eingegeben; zwei Fasen-/Radiusstellen. Üblich ist konstante vc (etwa 70 % der Drehwerte); ab dem Ø XR dreht die Spindel nur noch mit SR, damit sie zur Mitte hin nicht hochdreht und das Teil nicht weggeschleudert wird (Tutorial: vc 150, XR 3, SR 500). XR = 0 heißt keine Reduzierung. | X1, X2, Z0, XR, SR, Vorschub, Schnittgeschwindigkeit oder Drehzahl | M2 |
 | Drehen → Einstich | Einstechen | Nut mit definierter Breite B; vier Fasen-/Radiusstellen. B darf nicht kleiner als die Schneidenbreite sein. | X1, X2, Z0, B, Vorschub, Schnittgeschwindigkeit oder Drehzahl | M2 |
-| Drehen → Gewinde | Gewinde | Längs-, Kegel- und Plangewinde | Steigung P, Gewindetiefe, Zahl der Schnitte, Zustellart, Leerschnitte | Kapitel 1 |
-| Drehen → Freistich | Freistich | Form E und F, Gewindefreistich DIN 76 | Form, Größe | Kapitel 1 |
-| Konturdrehen | Konturzyklen | Schräge Konturen und komplexe Übergänge; einfache Fasen/Radien bleiben Teil des Abspanzyklus | Startpunkt, Elemente, Übergänge | T5 |
-| Bohren | Bohren mittig (mit Anbohrer, Spiralbohrer oder Senker); später Zentrieren, Tieflochbohren, Reiben, Gewinde mittig | Bohrungen und Fasen in der Drehachse | Z0, Tiefe Z1 (Bezug Spitze oder Schaft) oder Fasen-Ø, Zustellung D, Entspänen oder Spanbruch | M7 bis Kapitel 2 |
+| Drehen → Gewinde | Gewinde | metrische Längsgewinde außen und innen (Kegel- und Plangewinde später); nur feste Drehzahl | Steigung P, Nenn-Ø X0, Z0/Z1, Gewindetiefe H1, Zahl der Schnitte NR, Zustellung degressiv/linear, Leerschnitte NN | M7 |
+| Drehen → Freistich | Freistich | DIN 509 Form E und F, Gewindefreistich DIN 76-A; Maße aus der Norm | Form, Ø X0, Planschulter Z0, bei DIN 76 die Steigung | M7 |
+| Konturdrehen | Kontur | Kegel, Radien und Absätze in einem Zyklus; außen mit dem Drehmeißel oder innen mit der Bohrstange, ohne Hinterschnitt | Rohteil-Ø XA, Start X0/Z0, Elemente (Gerade mit Winkel A, Kreis konvex/konkav mit R), Fase/Radius als Übergang, D, UX, UZ | M7 |
+| Bohren | Bohren mittig (mit Anbohrer, Spiralbohrer oder Senker); Gewinde mittig (Gewindebohrer); später Zentrieren, Tieflochbohren, Reiben | Bohrungen, Fasen und Innengewinde bis M12 in der Drehachse | Bohren: Z0, Tiefe Z1 (Bezug Spitze oder Schaft) oder Fasen-Ø, Zustellung D, Entspänen oder Spanbruch. Gewinde mittig: Gewindebohrer, S, P, Z0, Z1 (Ende des vollen Gewindes) | M7 bis Kapitel 2 |
 | Fräsen | Tasche, Zapfen, Mehrkant, Nut, Gravur, Konturfräsen | Fräsen mit angetriebenen Werkzeugen | Lage, Maße, Zustellung, Gleich- oder Gegenlauf | Kapitel 4 |
 | Simulation | Programm prüfen (auch vor der Maschine erreichbar) | Werkzeugbahn und Spannmittel vor dem Fertigen kontrollieren | Aufspannung, Werkzeug, Schnittdaten | T2 |
 | Diverses | Unterprogramm, Wiederholen, Gegenspindel, Stangenvorschub | Ablauf und Automation | je Funktion | Kapitel 3 und 4 |
@@ -877,7 +879,7 @@ Gebaut wird in elf Meilensteinen; nach M5 gibt es eine spielbare Demo mit Tutori
 | M4 Werkstatt | Draufsicht, Spielfigur, Zeit, Aufträge per E-Mail, ERP, Lager, Einkauf, Geld, Versand, Maschinenpflege | ein Auftrag von der E-Mail bis zur Lieferung durchläuft |
 | M5 Menüs, Speichern, Tutorial | Startmenü, Pausenmenü, Einstellungen, Speicherplätze, Autosave, Export und Import, Startsequenz, Tutorial in acht Lektionen | Speichern, Neuladen und Import ohne Verlust klappen und das Tutorial ohne Vorwissen durchspielbar ist (Demo-Stand) |
 | M6 Sound & Musik | Synth-Geräusche, Musik-Sequenzer, Lautstärke-Kanäle | jedes Ereignis aus Abschnitt 17 hörbar ist |
-| M7 Mehr Zyklen | Kontur, Bohren, Einstich, Freistich, Gewinde, Verschleiß, weiche Backen | Tutorial T1–T6 und Kapitel 1 komplett spielbar sind |
+| M7 Mehr Zyklen | Kontur, Bohren, Einstich, Freistich, Gewinde, Verschleiß (Ecke drehen); weiche Backen gestrichen | Tutorial (10 Lektionen) und Kapitel 1 komplett spielbar sind |
 | M8 Serie & Automation | Mitarbeiter, Abstich, Teilefänger, Stangenlader, mehrere Maschinen, Bau-Modus | eine Serie von 500 Teilen mannlos durchläuft |
 | M9 Fräsen & Gegenspindel | angetriebene Werkzeuge, C- und Y-Achse, Fräszyklen, Doppelspindel | der Hydraulik-Nippel komplett fertigbar ist |
 | M10 Feinschliff | Balancing, Kapitel 2–5, Erfolge, Optik, optional Desktop-Version | ein Testspieler die Kampagne ohne Hilfe durchspielt |
@@ -920,6 +922,20 @@ Wo was steht: Aufträge `src/core/orders.ts`, Zusammenspiel `src/core/game.ts`, 
 **Überarbeitung nach dem ersten Durchspielen (30.11.2026):** Bild füllt das Fenster, Tastenbelegung, neues Spiel in Schritten, Marktstellung statt Ruf, Messtaster mit drei Knöpfen (`src/cnc/probe.ts`), größere Anzeige für S und F, sichtbar drehendes Werkstück, Bedientasten, Formprüfung (`src/cnc/inspection.ts`), zehn Kunden mit 40 Teilen, Lektionen 2 bis 7 überarbeitet. Beim Planen knapp über die Mitte bleibt keine lange Nadel mehr stehen; bis zur Mitte gilt kein Aufmaß UX. Fertige Programme im Tutorial müssen genau die verlangten Zyklen haben, die Reihenfolge ist nur dort vorgeschrieben, wo sie zählt (schruppen vor schlichten derselben Fläche, abstechen zuletzt).
 
 **Korrekturen 03.12.2026:** Im Tutorial wird erst die Planfläche fertig gedreht (schruppen, schlichten), dann längs; so nimmt das Planen einen zu weit ausgespannten Überstand weg. 0,2 mm Aufmaß für die 2. Spannung, Distanzbolzen dort nur 10 mm ausgespannt (ZB −10), immer Nullpunkt G54. Erledigt der Spieler eine Aufgabe schon während eines Lesetexts oder vorher, geht das Tutorial von selbst weiter. Einstich und Abstich sind zwei eigene Zyklen mit eigenen Softkeys; der Abstich hat die Drehzahlreduzierung XR/SR. Im Programm-Manager gibt es Kopieren, Ausschneiden, Einfügen und Löschen; ein doppelter Name schlägt wie im Explorer „NAME(1)“ vor.
+
+### Stand M7 (05.12.2026)
+
+**M7 ist fertig** (ohne weiche Backen, die hat der Entwickler gestrichen). Schritte 1–4 (Bohrwerkzeuge, Bohren mittig, Auswahllisten, Innendrehen) kamen vorher; am Stück danach:
+
+- **Bohrungen in Teilen:** Teile haben eine Innenkontur (`bore`), Prüfmaße Bohrungs-Ø, Tiefe und Innenfase. Die Zeichnung zeigt sie im Halbschnitt (oben schraffiert). Gemessen wird mit Innenschnäbeln und Tiefenstange (Tiefe auf der Bodenfläche, nicht in der Eckenrundung). Durch eine Bohrung abgestochen bleibt kein Butzen. Formprüfung auch innen.
+- **Konturdrehen** (`src/cnc/contour.ts`): Elemente Gerade, Kreis konvex/konkav, Fase oder Radius zwischen zwei Geraden; Konturrechner ergänzt X oder Z aus dem Winkel A. Schruppen achsparallel mit Aufmaß und einem Schnitt entlang der Kontur, Schlichten mit Schneidenradiuskorrektur. Freiwinkel: Abfall Richtung Futter höchstens 87° − Plattenwinkel − 2° (Rundplatte 40°), sonst Fehler. Rundplatte Ø 12 im Shop.
+- **Freistich** DIN 509 Form E/F (bis Ø 18 R0,6 × 0,2, darüber R1 × 0,2) und Gewindefreistich DIN 76-A (Maße je Steigung), Werte in `src/data/norms.ts`.
+- **Gewinde** metrisch 60°, außen und innen, längs: Steigung P, Tiefe H1 (Norm 0,613 · P bzw. 0,541 · P), Schnitte degressiv oder linear, Leerschnitte, nur feste Drehzahl. Die Vollprofilplatte hat den Normradius plus so viel, dass die Normtiefe den Flanken-Ø in die Mitte von 6g legt (wie bei den Herstellern). In der Simulation kerbt die Spitze das Profil je Umdrehung einmal (Abstand = Steigung). Geprüft wird mit dem Lehrring: Ist ist der Flanken-Ø, eine falsche Steigung lässt die Lehre nicht drauf.
+- **Ecke drehen** (OFS → Werkzeugverschleiß): 80°/55° 4 Ecken, 35° 2, Rundplatte 6, Stech- und Gewindeplatten 2. Kostet keine Platte, danach neu vermessen.
+- **Tutorial:** Lektion 9 „Bohren und Innendrehen“ (Buchse, Heinz schenkt die Bohrstange Ø 8), Lektion 10 „Konturdrehen“ (Kegelzapfen) mit Freiwinkel, Gewinde/Freistich und Ecke drehen. Der Spanführerschein kommt nach Lektion 10.
+- **Kapitel 0/1:** Anzeige oben („Kapitel 1 · 3/10 Aufträge“). Kapitel 1 ist geschafft mit 10 gelieferten Aufträgen und „Gefragter Zulieferer“; Heinz gratuliert per E-Mail. Kunden fragen Bohrungen ab Tag 3 an, Gewinde mit Freistich ab Tag 4, Konturen ab Tag 5, innen gedrehte Absätze ab Tag 6 (`src/data/chapters.ts`); der erste Auftrag jeder Art kommt garantiert. Neue Kundenteile und Merkmale im Teilegenerator (Kennung `gen:Stufe:Startwert:bgk`).
+- **Klang:** eigenes Profil „gewinde“.
+- **Nachtrag (Wunsch des Entwicklers):** Maschinengewindebohrer M5–M12 (HSS-E, Sackloch, Anschnitt 2,5 Gänge) und Kernlochbohrer Ø 4,2 / 6,8 / 8,5 / 10,2 im Shop. Zyklus **„Bohren → Gewinde mittig“**: synchron mit der Steigung bis Z1 (Ende des vollen Gewindes; die Spitze fährt den Anschnitt tiefer), mit Spindelumkehr heraus, nur feste Drehzahl, P muss zum Gewindebohrer passen. Vorher prüft die Simulation das Kernloch (mindestens D1 = D − 1,0825 · P, voller Ø bis zur Spitze); sonst Warnung und beim Lauf Bruch des Gewindebohrers. Teile mit Innengewinde (Zeichnung: Kernloch breit, Nenn-Ø schmal im Schnitt, „M8, 12 tief“) werden mit dem **Gewindelehrdorn** (6H) geprüft. **Konturdrehen innen** mit der Bohrstange (gespiegelt gerechnet, XA = vorhandene Bohrung, Freiwinkel wie außen); Teile mit Innenkegel. Kunden: gebohrte Innengewinde ab Tag 5, Innenkonturen ab Tag 7, gedrehte Innengewinde (z. B. M16 × 1,5) ab Tag 8. Teilegenerator-Merkmal `t` = Gewindebohrung.
 
 ### Stand M6 (30.11.2026)
 

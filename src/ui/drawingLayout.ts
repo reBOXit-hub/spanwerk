@@ -66,6 +66,12 @@ export interface DrawingLayout {
   outline: DPoint[];
   /** sichtbare Körperkanten an Absätzen und Fasen (durchgezogen) */
   edges: DLine[];
+  /** Halbschnitt bei Bohrungen: geschnittene Fläche oben (schraffiert), sonst null */
+  section: DPoint[] | null;
+  /** schmale Volllinien: Kern-Ø von Gewinden */
+  thin: DLine[];
+  /** Hinweise mit Hinweislinie (Radien, Freistiche) */
+  notes: { id: string; lines: DLine[]; arrows: DArrow[]; text: DText }[];
   centerline: DLine;
   dimensions: DrawingDimension[];
   /** Oberflächenangaben: Haken (Linien) mit Text */
@@ -104,9 +110,9 @@ export function toleranceText(lower: number, upper: number): string {
 
 /** Maßtext wie auf der Zeichnung, z. B. „Ø20 ±0,2“, „40 ±0,3“ oder „1 × 45°“. */
 export function dimensionText(dimension: PartDimension): string {
-  if (dimension.kind === 'chamfer') return dimension.label;
+  if (dimension.kind === 'chamfer' || dimension.kind === 'thread') return dimension.label;
   const tolerance = toleranceText(dimension.lowerDeviation, dimension.upperDeviation);
-  const nominal = dimension.kind === 'diameter' ? `Ø${fmt(dimension.nominal)}` : fmt(dimension.nominal);
+  const nominal = dimension.kind === 'diameter' || dimension.kind === 'bore' ? `Ø${fmt(dimension.nominal)}` : fmt(dimension.nominal);
   return tolerance ? `${nominal} ${tolerance}` : nominal;
 }
 
@@ -203,7 +209,9 @@ export function layoutDrawing(part: PartDefinition): DrawingLayout {
   const length = zFront - zBack;
   const maxDiameter = Math.max(...outline.map((p) => p.diameter));
   const lengthDims = part.dimensions.filter((d) => d.kind === 'length' || d.kind === 'groove');
-  const diameterDims = part.dimensions.filter((d) => d.kind === 'diameter');
+  const diameterDims = part.dimensions.filter((d) => d.kind === 'diameter' || (d.kind === 'thread' && !d.inner));
+  const bore = part.bore ?? [];
+  const sectioned = bore.length > 1;
   /** Länge des zylindrischen Stücks an der Messstelle */
   const flatAt = (z: number): number => {
     const d = outlineDiameterAt(outline, z);
@@ -246,7 +254,40 @@ export function layoutDrawing(part: PartDefinition): DrawingLayout {
     if (seen.has(key)) continue;
     seen.add(key);
     const d = outlineDiameterAt(outline, p.z);
-    edges.push({ x1: x(p.z), y1: yTop(d), x2: x(p.z), y2: yBottom(d) });
+    edges.push({ x1: x(p.z), y1: sectioned ? axisY : yTop(d), x2: x(p.z), y2: yBottom(d) });
+  }
+  // Halbschnitt: oben die Schnittfläche zwischen Bohrung und Außenkontur, an den Bohrungsabsätzen Kanten bis zur Achse
+  let section: DPoint[] | null = null;
+  if (sectioned) {
+    const back = bore.at(-1)!;
+    const blind = back.z > zBack + 1e-6;
+    section = [
+      ...top,
+      ...(blind ? [{ x: x(zBack), y: axisY }] : [{ x: x(zBack), y: yTop(outlineDiameterAt(bore, zBack)) }]),
+      ...[...bore].reverse().map((p) => ({ x: x(p.z), y: yTop(p.diameter) })),
+    ];
+    const seenBore = new Set<string>();
+    for (const p of bore) {
+      if (Math.abs(p.z - zFront) < 1e-9 || Math.abs(p.z - zBack) < 1e-9 || p.diameter <= 0) continue;
+      const key = p.z.toFixed(4);
+      if (seenBore.has(key)) continue;
+      seenBore.add(key);
+      edges.push({ x1: x(p.z), y1: yTop(outlineDiameterAt(bore, p.z)), x2: x(p.z), y2: axisY });
+    }
+  }
+  // Gewinde: Kern-Ø als schmale Linie, Gewindeende als breite Linie
+  const thin: DLine[] = [];
+  for (const t of part.threadLines ?? []) {
+    if (t.inner) {
+      // Muttergewinde im Schnitt: Nenn-Ø als schmale Linie, Gewindeende als breite Linie bis zum Kernloch
+      thin.push({ x1: x(t.zFrom), y1: yTop(t.diameter), x2: x(t.zTo), y2: yTop(t.diameter) });
+      edges.push({ x1: x(t.zTo), y1: yTop(t.diameter), x2: x(t.zTo), y2: yTop(outlineDiameterAt(bore, t.zTo)) });
+      continue;
+    }
+    thin.push({ x1: x(t.zFrom), y1: yTop(t.diameter), x2: x(t.zTo), y2: yTop(t.diameter) });
+    thin.push({ x1: x(t.zFrom), y1: yBottom(t.diameter), x2: x(t.zTo), y2: yBottom(t.diameter) });
+    const d = outlineDiameterAt(outline, t.zTo);
+    edges.push({ x1: x(t.zTo), y1: sectioned ? axisY : yTop(d), x2: x(t.zTo), y2: yBottom(d) });
   }
 
   const centerline: DLine = { x1: x(zBack) - 6, y1: axisY, x2: x(zFront) + 6, y2: axisY };
@@ -321,7 +362,7 @@ export function layoutDrawing(part: PartDefinition): DrawingLayout {
   });
 
   // Fasen: Hinweislinie mit Pfeil auf die Fase, unter 45° nach außen, dann waagerecht mit Text
-  for (const dimension of part.dimensions.filter((d) => d.kind === 'chamfer')) {
+  for (const dimension of part.dimensions.filter((d) => d.kind === 'chamfer' && !d.inner)) {
     const segment = chamferSegment(outline, dimension.z ?? zFront);
     if (!segment) continue;
     const [a, b] = segment;
@@ -344,6 +385,94 @@ export function layoutDrawing(part: PartDefinition): DrawingLayout {
       text: { x: (knee.x + end.x) / 2, y: knee.y - 1.5, text, rotate: 0, anchor: 'middle' },
     });
     grow(end.x, end.y - DIM_FONT);
+  }
+
+  // Bohrungs-Ø im Halbschnitt: Maßlinie mit einem Pfeil, über die Mittellinie hinaus
+  const taken = dimensions.filter((dd) => dd.kind === 'diameter' || dd.kind === 'thread').map((dd) => dd.lines[0]!.x1);
+  for (const dimension of part.dimensions.filter((d) => d.kind === 'bore' || (d.kind === 'thread' && d.inner))) {
+    const z = dimension.z ?? zFront;
+    let lx = x(z);
+    while (taken.some((t) => Math.abs(t - lx) < 7)) lx += 7;
+    taken.push(lx);
+    const y1 = yTop(dimension.nominalDiameter ?? dimension.nominal);
+    const y2 = axisY + 5;
+    dimensions.push({
+      id: dimension.id,
+      kind: 'bore',
+      lines: [{ x1: lx, y1, x2: lx, y2 }],
+      arrows: [{ x: lx, y: y1, angle: -Math.PI / 2 }],
+      text: { x: lx - 2, y: (y1 + y2) / 2, text: dimensionText(dimension), rotate: -90, anchor: 'middle' },
+    });
+  }
+  // Bohrungstiefe: in der Bohrung, wenn Platz ist, sonst über dem Teil
+  let above = 0;
+  for (const dimension of part.dimensions.filter((d) => d.kind === 'depth')) {
+    const zTo = dimension.zTo ?? zFront - dimension.nominal;
+    const x1 = x(zFront);
+    const x2 = x(zTo);
+    const d = outlineDiameterAt(bore, zTo + 0.5);
+    const label = dimensionText(dimension);
+    const inside = d * scale >= DIM_FONT * 2 + 4 && (x1 - x2) >= label.length * CHAR_WIDTH + 6;
+    const lineY = inside ? axisY - (d * scale) / 4 : yTop(maxDiameter) - TOP_SPACE + 4 + above++ * 9;
+    const lines: DLine[] = [{ x1: x2, y1: lineY, x2: x1, y2: lineY }];
+    if (!inside) {
+      lines.push({ x1, y1: yTop(outlineDiameterAt(outline, zFront)) - 1.5, x2: x1, y2: lineY - 2 });
+      lines.push({ x1: x2, y1: yTop(d) - 1.5, x2: x2, y2: lineY - 2 });
+    }
+    dimensions.push({
+      id: dimension.id,
+      kind: 'depth',
+      lines,
+      arrows: [
+        { x: x2, y: lineY, angle: Math.PI },
+        { x: x1, y: lineY, angle: 0 },
+      ],
+      text: { x: (x1 + x2) / 2, y: lineY - 1.5, text: label, rotate: 0, anchor: 'middle' },
+    });
+    grow(x1, lineY - DIM_FONT);
+  }
+  // Innenfasen: Hinweislinie von der Fase an der Bohrung schräg nach außen über das Teil
+  for (const dimension of part.dimensions.filter((d) => d.kind === 'chamfer' && d.inner)) {
+    const segment = chamferSegment(bore, dimension.z ?? zFront);
+    if (!segment) continue;
+    const [a, b] = segment;
+    const tip = { x: (x(a.z) + x(b.z)) / 2, y: (yTop(a.diameter) + yTop(b.diameter)) / 2 };
+    const towardsFront = (a.z + b.z) / 2 > (zFront + zBack) / 2;
+    const dir = towardsFront ? 1 : -1;
+    const knee = { x: tip.x + dir * 6, y: Math.min(tip.y - 6, yTop(maxDiameter) - 4) };
+    const text = dimensionText(dimension);
+    const shelf = text.length * CHAR_WIDTH + 2;
+    const endPoint = { x: knee.x + dir * shelf, y: knee.y };
+    dimensions.push({
+      id: dimension.id,
+      kind: 'chamfer',
+      lines: [
+        { x1: tip.x, y1: tip.y, x2: knee.x, y2: knee.y },
+        { x1: knee.x, y1: knee.y, x2: endPoint.x, y2: endPoint.y },
+      ],
+      arrows: [{ x: tip.x, y: tip.y, angle: Math.atan2(tip.y - knee.y, tip.x - knee.x) }],
+      text: { x: (knee.x + endPoint.x) / 2, y: knee.y - 1.5, text, rotate: 0, anchor: 'middle' },
+    });
+    grow(endPoint.x, endPoint.y - DIM_FONT);
+  }
+  // Hinweise (Radius, Freistich): Hinweislinie nach unten links bzw. rechts mit Text
+  const notes: DrawingLayout['notes'] = [];
+  for (const note of part.notes ?? []) {
+    const tip = { x: x(note.z), y: yBottom(note.diameter) };
+    const dir = note.z > (zFront + zBack) / 2 ? 1 : -1;
+    const knee = { x: tip.x + dir * 8, y: yBottom(maxDiameter) + 6 };
+    const shelf = note.text.length * CHAR_WIDTH * 0.85 + 2;
+    const endPoint = { x: knee.x + dir * shelf, y: knee.y };
+    notes.push({
+      id: note.id,
+      lines: [
+        { x1: tip.x, y1: tip.y, x2: knee.x, y2: knee.y },
+        { x1: knee.x, y1: knee.y, x2: endPoint.x, y2: endPoint.y },
+      ],
+      arrows: [{ x: tip.x, y: tip.y, angle: Math.atan2(tip.y - knee.y, tip.x - knee.x) }],
+      text: { x: Math.min(knee.x, endPoint.x) + 1, y: knee.y - 1.5, text: note.text, rotate: 0, anchor: 'start' },
+    });
+    grow(endPoint.x, endPoint.y);
   }
 
   // Oberflächen: Haken auf der oberen Mantellinie, allgemeine Angabe links unten
@@ -412,6 +541,9 @@ export function layoutDrawing(part: PartDefinition): DrawingLayout {
     scaleLabel: scaleLabel(scale),
     outline: outlinePoints,
     edges,
+    section,
+    thin,
+    notes,
     centerline,
     dimensions,
     surfaces,

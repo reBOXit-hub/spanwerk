@@ -1,5 +1,8 @@
-import { TOOL_CATALOG, type ToolCatalog, type ToolData } from '../data/tools';
-import { drillTipZ, type AbspanenStep, type BohrenStep, type EdgeTreatment, type Program, type ProgramHeader, type SpeedMode, type StechenStep } from './program';
+import { TAP_CHAMFER_PITCHES, TOOL_CATALOG, type ToolCatalog, type ToolData } from '../data/tools';
+import { drillTipZ, type AbspanenStep, type BohrenStep, type EdgeTreatment, type FreistichStep, type GewindeBohrenStep, type GewindeStep, type KonturStep, type Program, type ProgramHeader, type SpeedMode, type StechenStep } from './program';
+import { offsetPath, resolveContour, roughPasses, type Pt } from './contour';
+import { shoulderProfile } from './partBuilder';
+import { threadInsertRadius } from '../data/norms';
 import { activeTreatment, cornerContour, edgeCorners, type EdgeCorner } from './edges';
 
 /**
@@ -42,6 +45,8 @@ export interface Move {
   toolDiameter?: number;
   /** Abstechen: unterhalb dieses Ø dreht die Spindel nur mit rpm (XR/SR im Zyklus) */
   reduce?: { diameter: number; rpm: number };
+  /** Gewindeschnitt: Steigung in mm. Die Spitze kerbt das Profil je Umdrehung einmal, Abstand = Steigung */
+  pitch?: number;
   /** Bohren: Tiefe in mm, die seit dem letzten Entspänen am Stück gebohrt wurde (Anfang und Ende der Bewegung; vor der Planfläche negativ) */
   chipsFrom?: number;
   chipsTo?: number;
@@ -73,6 +78,7 @@ class PathBuilder {
   speed = 0;
   toolDiameter: number | undefined = undefined;
   reduce: { diameter: number; rpm: number } | undefined = undefined;
+  pitch: number | undefined = undefined;
   /** −1 bei Innenwerkzeugen: Die Schneide liegt über dem Rundungsmittelpunkt */
   noseSign: 1 | -1 = 1;
   /**
@@ -101,6 +107,7 @@ class PathBuilder {
       speed: this.speed,
       ...(this.toolDiameter !== undefined ? { toolDiameter: this.toolDiameter } : {}),
       ...(this.reduce ? { reduce: { ...this.reduce } } : {}),
+      ...(this.pitch !== undefined && type === 'vorschub' ? { pitch: this.pitch } : {}),
       ...(this.drill && type === 'vorschub'
         ? {
             // vor der Planfläche negativ, damit die Tiefe entlang der Bewegung gleichmäßig wächst
@@ -165,6 +172,91 @@ function retract(b: PathBuilder, h: ProgramHeader): void {
 function retractInner(b: PathBuilder, h: ProgramHeader): void {
   b.rapid(Math.max(b.pos.z, h.ZRA), b.pos.r);
   b.rapid(b.pos.z, Math.max(b.pos.r, h.XRA / 2));
+}
+
+/** Zustellungen eines Gewindes: degressiv mit gleichem Spanquerschnitt (H1·√(k/NR)) oder linear, dann Leerschnitte */
+export function threadInfeeds(s: Pick<GewindeStep, 'H1' | 'cuts' | 'infeedMode' | 'idle'>): number[] {
+  const cuts = Math.max(1, Math.round(s.cuts));
+  const depths = Array.from({ length: cuts }, (_, i) => (s.infeedMode === 'degressiv' ? s.H1 * Math.sqrt((i + 1) / cuts) : (s.H1 * (i + 1)) / cuts));
+  for (let i = 0; i < Math.max(0, Math.round(s.idle)); i++) depths.push(s.H1);
+  return depths;
+}
+
+/**
+ * Gewinde längs: radial zustellen, im Gewindevorschub (Steigung) bis Z1, abheben, im Eilgang zurück.
+ * Jeder Schnitt beginnt am selben Punkt vor Z0 (Anlauf 2 × P), so trifft die Spitze immer dieselbe Lücke.
+ * Innen rechnet derselbe Ablauf im gespiegelten Rahmen.
+ */
+function gewinde(b: PathBuilder, h: ProgramHeader, s: GewindeStep): void {
+  const inner = s.position === 'innen';
+  // Vollprofilplatte: Spitzenradius nach Norm, passend zur Steigung
+  const rho = threadInsertRadius(s.P, inner);
+  b.frame = inner ? -1 : 1;
+  const surface = inner ? -(s.X0 / 2 - s.H1) : s.X0 / 2;
+  const zStart = s.Z0 + Math.max(2 * s.P, h.SC);
+  const clear = surface + h.SC;
+  b.approach(zStart, clear);
+  for (const depth of threadInfeeds(s)) {
+    const r = surface - depth + rho;
+    b.rapid(zStart, r);
+    b.pitch = s.P;
+    b.cut(s.Z1, r);
+    b.pitch = undefined;
+    b.rapid(s.Z1, clear);
+    b.rapid(zStart, clear);
+  }
+  b.frame = 1;
+}
+
+/** Freistich: Form aus der Norm, als Kontur einmal mit Schneidenradiuskorrektur abgefahren */
+function freistich(b: PathBuilder, h: ProgramHeader, s: FreistichStep, rho: number): void {
+  const profile = shoulderProfile({ diameter: s.X0, length: 0, undercut: s.form, ...(s.form === 'DIN76' ? { thread: { pitch: s.P } } : {}) });
+  const first = profile[0]!;
+  const last = profile.at(-1)!;
+  const points: Pt[] = [
+    { z: s.Z0 + first.u + 1, r: s.X0 / 2 },
+    ...profile.map((p) => ({ z: s.Z0 + p.u, r: p.r })),
+    // ein Stück die Planschulter hinauf, damit der Übergang sauber ist
+    { z: s.Z0 + Math.max(0, last.u), r: last.r + 0.3 },
+  ];
+  const path = offsetPath(points, rho);
+  const start = path[0]!;
+  b.approach(start.z + h.SC, start.r + h.SC);
+  b.rapid(start.z + h.SC, start.r);
+  for (const p of path) b.cut(p.z, p.r);
+  b.rapid(b.pos.z + 0.3, b.pos.r);
+}
+
+/** Konturdrehen außen: achsparallel schruppen mit Aufmaß, dann ein Schnitt entlang der Kontur; schlichten nur entlang der Kontur */
+function kontur(b: PathBuilder, h: ProgramHeader, s: KonturStep, rho: number): void {
+  const inner = s.position === 'innen';
+  // innen alles im gespiegelten Rahmen: Rohteil ist die Bohrung, das Material liegt wieder „unten“
+  const contour = resolveContour(s.X0, s.Z0, s.elements, inner);
+  if (contour.error) return;
+  b.frame = inner ? -1 : 1;
+  const raw = inner ? -s.XA / 2 : s.XA / 2;
+  const top = raw + h.SC + rho;
+  if (s.machining === 'schruppen') {
+    for (const pass of roughPasses(contour.points, raw, s.infeed, s.UX, s.UZ, rho)) {
+      if (pass.plunge) {
+        b.approach(pass.from.z, top);
+        b.cut(pass.from.z, pass.from.r);
+      } else {
+        b.approach(pass.from.z + h.SC, pass.from.r);
+      }
+      b.cut(pass.to.z, pass.to.r);
+      // unter 45° abheben, dann im Eilgang nach oben
+      b.cut(pass.to.z + 0.5, pass.to.r + 0.5);
+      b.rapid(b.pos.z, top);
+    }
+  }
+  const allowance = s.machining === 'schruppen' ? Math.max(s.UX, s.UZ) : 0;
+  const path = offsetPath(contour.points, rho + allowance);
+  const start = path[0]!;
+  b.approach(start.z + h.SC, start.r);
+  for (const p of path) b.cut(p.z, p.r);
+  b.rapid(b.pos.z + 0.3, b.fpos.r + 0.3);
+  b.frame = 1;
 }
 
 /** Teilt eine Strecke in gleich große Schnitte, keiner größer als maxStep. */
@@ -548,6 +640,26 @@ export const DRILL_REENTRY = 0.5;
  * wird in gleich großen Stücken gebohrt; dazwischen fährt der Bohrer ganz heraus (Entspänen,
  * die Späne fallen heraus) oder nur kurz zurück (Spanbruch, die Späne brechen, bleiben aber im Loch).
  */
+/** Spitze des Gewindebohrers am Ende: Der Anschnitt (2,5 Gänge) reicht tiefer als das volle Gewinde */
+export function tapTipZ(s: Pick<GewindeBohrenStep, 'Z1' | 'P'>): number {
+  return s.Z1 - TAP_CHAMFER_PITCHES * s.P;
+}
+
+/**
+ * Gewinde mittig: synchron mit der Steigung bis zur Spitzenlage, mit Spindelumkehr ebenso heraus. Der Start
+ * liegt ganze Steigungen über der Spitzenlage, damit hin und zurück dieselben Gänge getroffen werden.
+ */
+function gewindebohren(b: PathBuilder, h: ProgramHeader, s: GewindeBohrenStep): void {
+  const tip = tapTipZ(s);
+  const turns = Math.ceil((s.Z0 + h.SC - tip) / s.P - 1e-9);
+  const start = tip + turns * s.P;
+  b.approach(start, 0);
+  b.pitch = s.P;
+  b.cut(tip, 0);
+  b.cut(start, 0);
+  b.pitch = undefined;
+}
+
 function bohren(b: PathBuilder, h: ProgramHeader, s: BohrenStep, tool: ToolData): void {
   const start = s.Z0 + h.SC;
   const depth = s.Z0 - drillTipZ(s, tool);
@@ -582,10 +694,10 @@ export function generateToolpath(program: Program, tools: ToolCatalog = TOOL_CAT
     }
     if (b.toolId !== tool.id) {
       goToToolChangePoint(b, h);
-      b.changeTool(tool.id, tool.noseRadius, tool.kind === 'drehen-innen');
+      b.changeTool(tool.id, tool.noseRadius, tool.kind === 'drehen-innen' || tool.kind === 'gewinde-innen');
     }
-    const inner = step.kind === 'abspanen' && step.position === 'innen';
-    b.feed = step.F;
+    const inner = (step.kind === 'abspanen' || step.kind === 'gewinde' || step.kind === 'kontur') && step.position === 'innen';
+    b.feed = step.kind === 'gewinde' || step.kind === 'gewindebohren' ? step.P : step.F;
     b.speedMode = step.speedMode;
     b.speed = step.speed;
     b.toolDiameter = step.kind === 'bohren' ? (tool.diameter ?? undefined) : undefined;
@@ -600,6 +712,14 @@ export function generateToolpath(program: Program, tools: ToolCatalog = TOOL_CAT
       b.frame = 1;
     } else if (step.kind === 'stechen') {
       stechen(b, h, step, tool.cuttingWidth);
+    } else if (step.kind === 'gewinde') {
+      gewinde(b, h, step);
+    } else if (step.kind === 'freistich') {
+      freistich(b, h, step, tool.noseRadius);
+    } else if (step.kind === 'kontur') {
+      kontur(b, h, step, tool.noseRadius);
+    } else if (step.kind === 'gewindebohren') {
+      gewindebohren(b, h, step);
     } else {
       bohren(b, h, step, tool);
     }

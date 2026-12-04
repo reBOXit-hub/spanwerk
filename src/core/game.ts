@@ -19,9 +19,11 @@ import { createTutorialData, type HelpLevel, type TutorialData } from './tutoria
 import { findDifficulty, type DifficultyData, type DifficultyId } from '../data/difficulty';
 import { FIRST_LESSON } from '../data/lessonIds';
 import { addProduct, plateType, startPlates, type Plates, type PlateType } from './toolStore';
-import { findTool, replaceCuttingEdge } from '../cnc/toolTable';
+import { findTool, replaceCuttingEdge, rotateCorner } from '../cnc/toolTable';
+import { insertCorners } from '../data/tools';
 import { ACTION_MINUTES } from '../data/setupCosts';
 import { findProduct } from '../data/toolShop';
+import { congratulate } from './chapters';
 import { findPart } from '../data/parts';
 import { MIN_PIECE } from '../cnc/supply';
 import { partMaxDiameter } from './orders';
@@ -238,6 +240,7 @@ export class Game {
   /** Morgens um 6: Lieferungen einlagern */
   private newDay(): void {
     for (; this.lastDay < this.clock.day; this.lastDay++) this.orders.startDay(this.lastDay + 1, this.teaching);
+    congratulate(this.tutorial, this.orders, this.clock.day);
     this.arrivals.push(...this.materials.receive(this.clock.day));
   }
 
@@ -454,6 +457,17 @@ export class Game {
     return { ok: true, message: `${result.id} liegt im Werkzeugwagen. An der Maschine lädst du es unter OFS in den Revolver.` };
   }
 
+  /** Geschenk (Tutorial): Werkzeug ohne Bezahlung in den Werkzeugwagen, wenn es noch keins gibt */
+  giftTool(productId: string): boolean {
+    const product = findProduct(productId);
+    if (!product || findTool(this.session.toolTable, productId)) return false;
+    const result = addProduct(this.session.toolTable, product);
+    if (!result.ok) return false;
+    this.session.setTables(result.table, this.session.workOffsets);
+    this.session.onTablesChanged(this.session.toolTable, this.session.workOffsets);
+    return true;
+  }
+
   buyPlates(type: PlateType, count: number): StoreResult {
     if (!Number.isInteger(count) || count < 1) return { ok: false, message: 'Die Stückzahl muss eine ganze Zahl ab 1 sein.' };
     const total = type.price * count;
@@ -483,6 +497,18 @@ export class Game {
     this.session.onTablesChanged(this.session.toolTable, this.session.workOffsets);
     this.session.onTime(ACTION_MINUTES.platteWechseln);
     return { ok: true, message: `${toolId}: neue Platte eingesetzt (noch ${this.plateCount(type.key)} im Lager). Vermiss das Werkzeug neu.` };
+  }
+
+  /** Ecke drehen: dieselbe Platte, frische Ecke; kostet keine Platte, aber Zeit, und es muss neu vermessen werden. */
+  rotateCorner(toolId: string): StoreResult {
+    const result = rotateCorner(this.session.toolTable, toolId);
+    if (!result.ok) return result;
+    const tool = findTool(result.table, toolId)!;
+    this.track('ecke-gedreht');
+    this.session.setTables(result.table, this.session.workOffsets);
+    this.session.onTablesChanged(this.session.toolTable, this.session.workOffsets);
+    this.session.onTime(ACTION_MINUTES.platteWechseln / 2);
+    return { ok: true, message: `${toolId}: Ecke ${(tool.cornerNo ?? 0) + 1} von ${insertCorners(tool)} vorn. Vermiss das Werkzeug neu.` };
   }
 
   /** Material zersägen; die Zeit läuft auf der Uhr. */

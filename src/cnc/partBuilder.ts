@@ -50,9 +50,17 @@ export interface GrooveSpec {
   section: number;
   /** Abstand der vorderen Kante vom Anfang des Absatzes */
   offset: number;
+  /** Breite oben (am Außen-Ø) */
   width: number;
   /** Durchmesser am Grund */
   diameter: number;
+  /** Flankenwinkel zur Senkrechten in Grad: schräge Flanken, die Nut wird zum Grund hin schmaler (Konturstechen) */
+  flank?: number;
+}
+
+/** Wie weit eine schräge Flanke in Z einrückt (mm) */
+export function flankRun(groove: GrooveSpec, outer: number): number {
+  return groove.flank ? ((outer - groove.diameter) / 2) * Math.tan((groove.flank * Math.PI) / 180) : 0;
 }
 
 export interface PartSpec {
@@ -201,9 +209,10 @@ export function buildPart(spec: PartSpec): PartDefinition {
     }
     if (groove?.section === i) {
       const g0 = starts[i]! - groove.offset;
+      const run = flankRun(groove, s.diameter);
       add(g0, s.diameter);
-      add(g0, groove.diameter);
-      add(g0 - groove.width, groove.diameter);
+      add(round(g0 - run), groove.diameter);
+      add(round(g0 - groove.width + run), groove.diameter);
       add(g0 - groove.width, s.diameter);
     }
     if (i < collar) {
@@ -328,7 +337,7 @@ export function buildPart(spec: PartSpec): PartDefinition {
     const position = groove.section > collar ? length('groove-position', round(g0 - groove.width), -total) : length('groove-position', 0, g0);
     return [
       position,
-      { id: 'groove-width', label: `Einstich ${fmt(groove.width)}`, kind: 'groove', nominal: groove.width, lowerDeviation: -0.1, upperDeviation: 0.1, z: center, zFrom: round(center + groove.width / 2), zTo: round(center - groove.width / 2), recommendedInstrument: 'Messschieber' },
+      { id: 'groove-width', label: groove.flank ? `Nut ${fmt(groove.width)} oben` : `Einstich ${fmt(groove.width)}`, kind: 'groove', nominal: groove.width, lowerDeviation: -0.1, upperDeviation: 0.1, z: center, zFrom: round(center + groove.width / 2), zTo: round(center - groove.width / 2), ...(groove.flank ? { atTop: true } : {}), recommendedInstrument: 'Messschieber' },
       { id: 'groove-diameter', label: `Ø ${fmt(groove.diameter)}`, kind: 'diameter', nominal: groove.diameter, lowerDeviation: -0.1, upperDeviation: 0.1, z: center, recommendedInstrument: 'Messschieber' },
     ];
   };
@@ -391,6 +400,16 @@ export function buildPart(spec: PartSpec): PartDefinition {
   const notes: PartNote[] = [];
   const threadLines: { zFrom: number; zTo: number; diameter: number; inner?: boolean }[] = [];
   if (bore?.thread) threadLines.push({ zFrom: 0, zTo: round(-bore.thread.depth), diameter: bore.thread.diameter, inner: true });
+  if (groove?.flank) {
+    const s = sections[groove.section]!;
+    const g0 = starts[groove.section]! - groove.offset;
+    const run = flankRun(groove, s.diameter);
+    const mid = round((s.diameter + groove.diameter) / 2);
+    const setup: 1 | 2 = groove.section <= collar ? 1 : 2;
+    formPoints.push({ z: round(g0 - run / 2), diameter: mid, tolerance: 0.15, label: 'Nutflanke rechts', setup });
+    formPoints.push({ z: round(g0 - groove.width + run / 2), diameter: mid, tolerance: 0.15, label: 'Nutflanke links', setup });
+    notes.push({ id: 'nut-flanken', text: `Flanken ${fmt(groove.flank)}°`, z: round(g0 - groove.width / 2), diameter: groove.diameter });
+  }
   sections.forEach((s, i) => {
     const sh = shoulder(i);
     const setup: 1 | 2 = i <= collar ? 1 : 2;
@@ -442,6 +461,7 @@ export function buildPart(spec: PartSpec): PartDefinition {
     if (bore.thread) features.add(bore.thread.diameter <= 12 ? 'gewindebohren' : 'gewinde-innen');
   }
   if (sections.some((s) => s.toDiameter !== undefined || s.radius)) features.add('kontur');
+  if (groove?.flank) features.add('konturnut');
   if (sections.some((s) => s.thread)) features.add('gewinde');
   if (sections.some((s) => s.undercut)) features.add('freistich');
   // Die übliche Stange passt nicht durch den Spindeldurchlass: Es wird ein Stück abgesägt
@@ -459,7 +479,8 @@ export function buildPart(spec: PartSpec): PartDefinition {
     dimensions,
     surfaces: [front, ...shellsRated, back],
     generalRa,
-    grooveWidth: groove?.width ?? null,
+    // so schmal muss das Stechwerkzeug sein: bei schrägen Flanken zählt der Grund
+    grooveWidth: groove ? round(groove.width - 2 * flankRun(groove, sections[groove.section]!.diameter)) : null,
     tutorialHint: spec.hint ?? '',
     ...(boreOutline ? { bore: boreOutline } : {}),
     ...(features.size > 0 ? { features: [...features] } : {}),

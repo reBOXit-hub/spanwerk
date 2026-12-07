@@ -19,7 +19,7 @@ import { LESSON_IDS, NEED_LESSON_IDS } from '../src/data/lessonIds';
 import { LESSONS, MAIN_LESSONS, NEED_LESSONS } from '../src/data/lessons';
 import { faceMove, probeMove, scratchRange } from '../src/data/lessons/helpers';
 import { PROBE_MID } from '../src/cnc/probe';
-import { BOLT, BUSH, CAP_1, CAP_2, CONE, GROOVE, SPACER_1, SPACER_2, THREAD_BOLT } from '../src/data/lessons/tasks';
+import { BOLT, BUSH, CAP_1, CAP_2, CONE, CONTOUR_GROOVE, GROOVE, SPACER_1, SPACER_2, THREAD_BOLT } from '../src/data/lessons/tasks';
 import { BAUER_DL180 } from '../src/data/machines';
 import { MECHANICS } from '../src/data/mechanics';
 import { findPart } from '../src/data/parts';
@@ -421,7 +421,7 @@ const ACTIONS: Readonly<Record<string, (b: Bot) => void>> = {
     b.plan();
   },
   'kontur/kopf': (b) => b.fill(CONE, 0),
-  ...Object.fromEntries([1, 2, 3, 4, 5].map((n) => [`zyklus-kegelzapfen-${n}`, (b: Bot) => b.fill(CONE, n)])),
+  ...Object.fromEntries([1, 2, 3, 4, 5, 6].map((n) => [`zyklus-kegelzapfen-${n}`, (b: Bot) => b.fill(CONE, n)])),
   simulation: (b) => b.simulate(),
   // Lektion 5
   'einfahren/spannen': (b) => b.clamp(),
@@ -696,6 +696,11 @@ const ACTIONS: Readonly<Record<string, (b: Bot) => void>> = {
     b.plan();
   },
   'zyklus--1': (b) => b.fill(GROOVE),
+  'konturnut/neu': (b) => {
+    b.newProgram('KNUT', '');
+    b.plan();
+  },
+  ...Object.fromEntries([1, 2, 3].map((n) => [`konturnut/zyklus--${n}`, (b: Bot) => b.fill(CONTOUR_GROOVE, n)])),
   'werkzeuge-laden': (b) => {
     b.toControl();
     b.control({ mode: 'offset', offset: { tab: 'liste', row: 'P1', form: null } });

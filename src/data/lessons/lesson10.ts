@@ -8,21 +8,22 @@ import { CONE } from './tasks';
 export const LESSON_10: Lesson = {
   id: 'kontur',
   title: 'Konturdrehen',
-  summary: 'Kontur aus Elementen, Konturrechner, Freiwinkel',
+  summary: 'Kontur mit Namen, Abspanen an der Kontur, Konturrechner, Freiwinkel',
   need: {
     when: (game) => orderWithFeature(game, 'kontur'),
     offer: 'Ein Kunde will ein Teil mit Kegel und Radius. Das geht mit einer Kontur, ich zeig es dir am Kegelzapfen.',
   },
   learned: [
-    'Eine Kontur besteht aus Geraden und Kreisbögen; Fasen und Radien sitzen an den Ecken.',
+    'Eine Kontur ist ein eigener Satz mit Namen: Geraden und Kreisbögen, Fasen und Radien an den Ecken.',
+    'Abspanen und Stechen an der Kontur stehen direkt darunter und beziehen sich auf sie.',
     'Fällt die Kontur Richtung Futter ab, braucht es eine spitze Platte, sonst fehlt der Freiwinkel.',
     'Den Kegel gibst du mit Endpunkt oder Winkel an; den Rest rechnet der Konturrechner.',
   ],
   steps: [
     {
       id: 'ziel', goal: 'Schräg und rund: Konturen', place: 'steuerung', mood: 'freut', teaches: ['kontur'],
-      voll: 'Bisher waren alle Absätze gerade. Jetzt drehst du einen Kegelzapfen mit Kegel, Hohlkehle und Schulter in einem einzigen Zyklus. Dafür beschreibst du die Kontur Stück für Stück.',
-      normal: 'Ein Kegelzapfen: Kegel, Radius und Schulter als eine Kontur.',
+      voll: 'Bisher waren alle Absätze gerade. Jetzt drehst du einen Kegelzapfen mit Kegel, Radius und Schulter. Erst beschreibst du die Kontur Stück für Stück, dann sagen Zyklen darunter, wie sie gedreht wird.',
+      normal: 'Ein Kegelzapfen: erst die Kontur, dann Abspanen an ihr.',
     },
     loadToolsStep(taskTools(CONE)),
     {
@@ -56,22 +57,28 @@ export const LESSON_10: Lesson = {
       teaches: ['planen'],
     }),
     cycleStep(CONE, 1, {
-      voll: 'Drück im Hauptmenü „Kontur drehen“. Die Kontur beginnt bei X0 12, Z0 0; dann vier Geraden: Kegel auf Ø 16 bei Z −10, Zylinder bis Z −18 mit R2 als Übergang, Schulter auf Ø 22, Absatz bis Z −31. Mit „Element neu“ kommt eine Zeile dazu; lässt du X oder Z leer, rechnet der Konturrechner es aus dem Winkel A.',
-      normal: 'Kontur drehen, schruppen: Start Ø 12 an der Planfläche, Kegel auf Ø 16, Zylinder mit R2 in der Ecke, Schulter Ø 22, Absatz bis Z −31.',
-      tip: 'Den Kegel könntest du auch mit Z −10 und A 11,31° angeben: tan 11,31° × 10 mm = 2 mm Radius mehr.',
-      teaches: ['kontur', 'konturrechner', 'aufmass'],
+      voll: 'Jetzt die Kontur selbst: „Kontur drehen“, dann „Neue Kontur“. Sie bekommt einen Namen, beginnt bei X0 12, Z0 0 und hat vier Geraden: Kegel auf Ø 16 bei Z −10, Zylinder bis Z −18 mit R2, Schulter auf Ø 22, Absatz bis Z −31.',
+      normal: 'Neue Kontur: Start Ø 12 an der Planfläche, Kegel auf Ø 16, Zylinder mit R2, Schulter Ø 22, Absatz bis Z −31.',
+      tip: 'Mit „Element neu“ kommt eine Zeile dazu. Lässt du X oder Z leer, rechnet der Konturrechner es aus dem Winkel A.',
+      teaches: ['kontur', 'konturrechner'],
     }),
     cycleStep(CONE, 2, {
-      voll: 'Alles geschruppt: jetzt die Planfläche schlichten. Ob du sie vor oder nach der Kontur schlichtest, ist egal.',
-      normal: 'Planfläche schlichten.',
-      teaches: ['planen'],
+      voll: 'Die Kontur allein dreht noch nichts. Direkt darunter kommt „Abspanen“ aus demselben Menü: Er bezieht sich auf die Kontur darüber, die Klammer links zeigt das.',
+      normal: 'Darunter „Kontur drehen → Abspanen“, Schruppen mit Aufmaß.',
+      tip: 'Steht ein anderer Zyklus zwischen Kontur und Abspanen, fehlt die Konturreferenz.',
+      teaches: ['kontur', 'aufmass'],
     }),
     cycleStep(CONE, 3, {
-      voll: 'Dieselbe Kontur noch einmal mit dem Schlichter, Bearbeitung „Schlichten“. Der Schlichtschnitt fährt die Kontur entlang; die Steuerung rechnet den Schneidenradius selbst heraus.',
-      normal: 'Die Kontur schlichten, dieselben Elemente.',
+      voll: 'Gleich darunter noch einmal „Abspanen“, jetzt mit dem Schlichter und „Schlichten“. Er hängt an derselben Kontur, die musst du nicht noch einmal eingeben.',
+      normal: 'Darunter noch ein Abspanen: Schlichten mit dem Schlichter.',
       teaches: ['kontur', 'schruppen-schlichten'],
     }),
     cycleStep(CONE, 4, {
+      voll: 'Jetzt die Planfläche schlichten. Setz sie unter die Kontur-Zyklen, nicht dazwischen.',
+      normal: 'Planfläche schlichten, unter den Kontur-Zyklen.',
+      teaches: ['planen'],
+    }),
+    cycleStep(CONE, 5, {
       voll: 'Zum Schluss abstechen bei Z −28.',
       normal: 'Abstechen bei Z −28.',
       teaches: ['abstechen'],

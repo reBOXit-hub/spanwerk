@@ -18,7 +18,7 @@ import { CONDITION_LOW, COOLANT_LOW } from '../data/upkeep';
 import { createInspection, judgeFinished, measuredAllowance, readingsOf, type PartInspection } from './inspection';
 import { loadInspection, saveInspection, type SavedHalf, type SavedMachine } from './machineState';
 import { BUTTON, buttonFor, hitsProbe, leftReach, PROBE, PROBE_FEED, PROBE_RETRACT, probePosition, probeRadius, probeReach, type ProbeAxis, type ProbeButton, type ProbePosition } from './probe';
-import { describeStep, hasErrors, validateProgram, type Program } from './program';
+import { describeStep, hasErrors, machiningSteps, validateProgram, type Program } from './program';
 import { ProgramRun, cutLoad, mayTouch, type CrashKind, type CutInfo, type Overload, type SingleBlock } from './programRun';
 import { CRASH_DEPTH, explainJam, simulateProgram, type SimulationResult } from './simulator';
 import { collides, StockProfile } from './stock';
@@ -1488,7 +1488,7 @@ export class MachineSession {
     const note = (step: number, stock: StockProfile) => expected.set(step, { front: stock.faceFront() ?? 0, maxR: stock.maxRadius() });
     note(0, result.blank);
     let last: string | null = null;
-    job.program.steps.forEach((step, index) => {
+    machiningSteps(job.program).forEach(({ step, index }) => {
       if (index > 0 && step.tool !== last) {
         const before = simulateProgram({ ...job.program, steps: job.program.steps.slice(0, index) }, {
           materialId: job.materialId, tools: toolCatalog(this.toolTable),
@@ -1569,7 +1569,7 @@ export class MachineSession {
     if (this.supply && this.supply.diameter !== job.program.header.XA && this.clamp?.kind !== 'halbfertig') {
       items.push({ ok: false, text: `XA ${fmt(job.program.header.XA)} im Programm, das Material hat Ø ${fmt(this.supply.diameter)}` });
     }
-    const used = [...new Set(job.program.steps.map((s) => s.tool))];
+    const used = [...new Set(machiningSteps(job.program).map(({ step }) => step.tool))];
     for (const id of used) {
       const tool = findTool(this.toolTable, id);
       if (!tool) items.push({ ok: false, text: `${id} gibt es nicht` });
@@ -1617,7 +1617,7 @@ export class MachineSession {
     if (hasErrors(issues)) return { ok: false, message: `Programmfehler: ${issues.find((i) => i.severity === 'fehler')!.message}` };
     if (job.program.steps.length === 0) return { ok: false, message: 'Das Programm hat keine Arbeitsschritte.' };
 
-    const broken = job.program.steps.find((s) => findTool(this.toolTable, s.tool)?.broken);
+    const broken = machiningSteps(job.program).find(({ step }) => findTool(this.toolTable, step.tool)?.broken)?.step;
     if (broken) return { ok: false, message: `Die Schneide von ${broken.tool} ist gebrochen. Setz unter OFS → Werkzeugverschleiß eine neue Platte ein.` };
 
     const open = this.checklist().filter((c) => !c.ok).map((c) => c.text);

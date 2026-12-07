@@ -32,6 +32,8 @@ export interface PartDimension {
   zFrom?: number;
   zTo?: number;
   recommendedInstrument: string;
+  /** Nut mit schrägen Flanken: die Breite gilt oben am Außen-Ø, nicht auf halber Tiefe */
+  atTop?: boolean;
   /** Zwischenmaß: Darin steckt noch Aufmaß für die zweite Seite; fertig wird es dieses Maß. */
   finishedNominal?: number;
 }
@@ -87,7 +89,7 @@ export interface PartDefinition {
 }
 
 /** Was das Teil an Bearbeitung verlangt */
-export type PartFeature = 'bohrung' | 'innendrehen' | 'kontur' | 'gewinde' | 'gewinde-innen' | 'freistich' | 'gewindebohren' | 'innenkontur' | 'dick';
+export type PartFeature = 'bohrung' | 'innendrehen' | 'kontur' | 'gewinde' | 'gewinde-innen' | 'freistich' | 'gewindebohren' | 'innenkontur' | 'dick' | 'konturnut';
 
 /** Prüfpunkt der Form: Bei z muss der Außen-Ø (bzw. Bohrungs-Ø) auf ± tolerance stimmen */
 export interface FormPoint {

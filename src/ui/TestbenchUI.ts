@@ -8,13 +8,20 @@ import {
   createDefaultGewinde,
   createDefaultGewindeBohren,
   createDefaultKontur,
+  createDefaultKonturAbspanen,
+  createDefaultKonturStechen,
   createDefaultStechen,
+  contourFor,
+  contourLinks,
+  nextContourName,
   threadDepth,
   describeStep,
   validateProgram,
+  type ContourLink,
   type EdgeMode,
   type EdgeTreatment,
   type Issue,
+  type KonturStep,
   type Program,
   type ProgramHeader,
   type ProgramStep,
@@ -29,7 +36,7 @@ import { measureSurfaces, surfacesForSetup } from '../cnc/surface';
 import { backDimensions, dimensionsForSetup, partedPart, turnAround } from '../cnc/workpiece';
 import { BAUER_DL180, JAW_DEPTH } from '../data/machines';
 import { findMaterial } from '../data/materials';
-import { ABSPANEN_HELP, ABSPANEN_INNEN_HELP, BOHREN_HELP, FREISTICH_HELP, GEWINDE_HELP, GEWINDEBOHREN_HELP, HEADER_HELP, KONTUR_HELP, KONTUR_INNEN_HELP } from '../data/texts';
+import { ABSPANEN_HELP, ABSPANEN_INNEN_HELP, BOHREN_HELP, FREISTICH_HELP, GEWINDE_HELP, GEWINDEBOHREN_HELP, HEADER_HELP, KONTUR_ABSPANEN_HELP, KONTUR_ABSPANEN_INNEN_HELP, KONTUR_HELP, KONTUR_STECHEN_HELP, KONTUR_INNEN_HELP } from '../data/texts';
 import { DRILL_KINDS, isDrillKind, type ToolCatalog, type ToolData, type ToolKind } from '../data/tools';
 import { findTool, loadedToolIds, toolCatalog } from '../cnc/toolTable';
 import { copySteps, insertSteps, markedRange, removeSteps } from '../cnc/programEdit';
@@ -325,18 +332,26 @@ const FREISTICH_FIELDS: readonly FieldSpec[] = [
   { key: 'P', label: 'P', title: 'Gewindesteigung', kind: 'number', unit: 'mm (nur DIN 76)' },
 ];
 
+/** Kontur: Name, Lage, Startpunkt; die Elemente stehen darunter in einer Tabelle */
 const KONTUR_FIELDS: readonly FieldSpec[] = [
-  { key: 'tool', label: 'T', title: 'Drehmeißel', kind: 'tool' },
+  { key: 'name', label: 'Name', title: 'der Kontur', kind: 'text' },
   {
     key: 'position',
     label: 'Lage',
     title: '',
     kind: 'select',
     options: [
-      { value: 'aussen', label: 'außen: Drehmeißel am Außen-Ø', short: 'außen' },
-      { value: 'innen', label: 'innen: Bohrstange in der Bohrung', short: 'innen' },
+      { value: 'aussen', label: 'außen: am Außen-Ø', short: 'außen' },
+      { value: 'innen', label: 'innen: in der Bohrung', short: 'innen' },
     ],
   },
+  { key: 'X0', label: 'X0', title: 'Start-Ø', kind: 'number', unit: 'mm Ø' },
+  { key: 'Z0', label: 'Z0', title: 'Start Z', kind: 'number', unit: 'mm' },
+];
+
+/** Abspanen Kontur: Werkzeug und Schnittwerte; die Kontur kommt aus dem Satz darüber */
+const KONTUR_ABSPANEN_FIELDS: readonly FieldSpec[] = [
+  { key: 'tool', label: 'T', title: 'Drehmeißel', kind: 'tool' },
   ...STECHEN_START.slice(1, 5),
   {
     key: 'machining',
@@ -349,11 +364,17 @@ const KONTUR_FIELDS: readonly FieldSpec[] = [
     ],
   },
   { key: 'XA', label: 'XA', title: 'Rohteil-Ø', kind: 'number', unit: 'mm Ø' },
-  { key: 'X0', label: 'X0', title: 'Start-Ø', kind: 'number', unit: 'mm Ø' },
-  { key: 'Z0', label: 'Z0', title: 'Start Z', kind: 'number', unit: 'mm' },
   { key: 'infeed', label: 'D', title: 'Zustellung', kind: 'number', unit: 'mm (Radius)' },
   { key: 'UX', label: 'UX', title: 'Aufmaß X', kind: 'number', unit: 'mm (Radius)' },
   { key: 'UZ', label: 'UZ', title: 'Aufmaß Z', kind: 'number', unit: 'mm' },
+];
+
+/** Stechen Kontur: Stechmeißel und Schnittwerte; die Kontur kommt aus dem Satz darüber */
+const KONTUR_STECHEN_FIELDS: readonly FieldSpec[] = [
+  { key: 'tool', label: 'T', title: 'Stechmeißel', kind: 'tool' },
+  ...KONTUR_ABSPANEN_FIELDS.slice(1, 7),
+  { key: 'infeed', label: 'D', title: 'Tiefe je Stich', kind: 'number', unit: 'mm (0 = in einem Zug)' },
+  ...KONTUR_ABSPANEN_FIELDS.slice(8),
 ];
 
 /** Kontur-Elemente in der Maske: höchstens so viele */
@@ -503,7 +524,7 @@ export class TestbenchUI {
   private activeProgramId: string;
   private managerPrograms: ManagedProgram[];
   private folders: string[];
-  private cycleMenu: 'main' | 'drehen' | 'bohren' = 'main';
+  private cycleMenu: 'main' | 'drehen' | 'kontur' | 'bohren' = 'main';
   /** −1 = Programmkopf, 0…n−1 = Schritte, n = Programmende */
   private selected = -1;
   private mode: 'plan' | 'mask' | 'sim' | 'manager' | 'offset' | 'machine' = 'plan';
@@ -1236,8 +1257,10 @@ export class TestbenchUI {
     }
     const marked = new Set(this.markAnchor === null ? [] : this.targetIndices());
     const list = el('div', 'dt-list');
-    const addRow = (index: number, nr: string, title: string, sub: string, issues: Issue[]) => {
+    const addRow = (index: number, nr: string, title: string, sub: string, issues: Issue[], link?: ContourLink) => {
       const row = el('div', 'dt-row');
+      // Klammer links: Kontur und die Zyklen, die sich auf sie beziehen
+      if (link) row.classList.add('dt-link', `dt-link-${link}`);
       row.dataset.row = nr;
       if (index === this.selected) row.classList.add('dt-selected');
       if (marked.has(index)) row.classList.add('dt-marked');
@@ -1261,7 +1284,14 @@ export class TestbenchUI {
     const blankText = h.blank === 'rohr' ? `Rohr Ø${num(h.XA)}/Ø${num(h.XI)}` : `Zylinder Ø${num(h.XA)}`;
     addRow(-1, 'P', 'Programmkopf', `${h.workOffset} · ${blankText} · ZA ${num(h.ZA)} · ZI ${num(h.ZI)} · ZB ${num(h.ZB)}`,
       result.issues.filter((i) => i.step === 'kopf'));
+    const links = contourLinks(this.program.steps);
     this.program.steps.forEach((step, i) => {
+      if (step.kind === 'kontur') {
+        addRow(i, `N${i + 1}`, describeStep(step),
+          `${step.position === 'innen' ? 'innen' : 'außen'} · X0 ${num(step.X0)} Z0 ${num(step.Z0)} · ${step.elements.length} ${step.elements.length === 1 ? 'Element' : 'Elemente'}`,
+          result.issues.filter((iss) => iss.step === i), links[i]);
+        return;
+      }
       const speed = `${step.speedMode}${num(step.speed)}`;
       const measures =
         step.kind === 'abspanen'
@@ -1272,8 +1302,8 @@ export class TestbenchUI {
             ? `${threadName(step.X0, step.P)} · Z0 ${num(step.Z0)} → Z1 ${num(step.Z1)} · H1 ${num(step.H1)} · ${num(step.cuts)} Schnitte`
           : step.kind === 'freistich'
             ? `X0 ${num(step.X0)} · Z0 ${num(step.Z0)}${step.form === 'DIN76' ? ` · P ${num(step.P)}` : ''}`
-          : step.kind === 'kontur'
-            ? `${step.position === 'innen' ? 'innen · ' : ''}X0 ${num(step.X0)} Z0 ${num(step.Z0)} · ${step.elements.length} Elemente${step.machining === 'schruppen' ? ` · D ${num(step.infeed)}` : ''}`
+          : step.kind === 'konturabspanen' || step.kind === 'konturstechen'
+            ? `${contourFor(this.program.steps, i)?.name ?? 'Konturreferenz fehlt'}${step.machining === 'schruppen' ? ` · XA ${num(step.XA)}${step.kind === 'konturabspanen' || step.infeed > 0 ? ` D ${num(step.infeed)}` : ''}` : ''}`
           : step.kind === 'gewindebohren'
             ? `P ${num(step.P)} · Z0 ${num(step.Z0)} → Z1 ${num(step.Z1)}`
           : step.operation === 'abstechen'
@@ -1281,7 +1311,7 @@ export class TestbenchUI {
             : `X1 ${num(step.X1)} → X2 ${num(step.X2)} · Z0 ${num(step.Z0)} · B ${num(step.B)}`;
       addRow(i, `N${i + 1}`, describeStep(step),
         `${step.tool} F${num(step.F)} ${speed} · ${measures}`,
-        result.issues.filter((iss) => iss.step === i));
+        result.issues.filter((iss) => iss.step === i), links[i]);
     });
     addRow(this.program.steps.length, 'E', 'Programmende', '', []);
 
@@ -1317,7 +1347,7 @@ export class TestbenchUI {
     const groupKeys: Record<typeof this.cycleMenu, Softkey[]> = {
       main: [
         { label: 'Drehen', action: () => this.openCycleGroup('drehen') },
-        { label: 'Kontur\ndrehen', action: () => this.newKonturCycle(), disabled: marking },
+        { label: 'Kontur\ndrehen', action: () => this.openCycleGroup('kontur') },
         { label: 'Bohren', action: () => this.openCycleGroup('bohren') },
         { label: 'Fräsen', disabled: true },
         simulation,
@@ -1329,6 +1359,14 @@ export class TestbenchUI {
         { label: 'Freistich', action: () => this.newFreistichCycle(), disabled: marking },
         { label: 'Gewinde', action: () => this.newGewindeCycle(), disabled: marking },
         { label: 'Abstich', action: () => this.newStechenCycle('abstechen'), disabled: marking },
+        simulation,
+        { label: 'Zurück', action: () => this.closeCycleGroup() },
+      ],
+      kontur: [
+        { label: 'Neue\nKontur', action: () => this.newContour(), disabled: marking },
+        { label: 'Abspanen', action: () => this.newContourCycle(), disabled: marking },
+        { label: 'Stechen', action: () => this.newContourGroove(), disabled: marking },
+        EMPTY,
         simulation,
         { label: 'Zurück', action: () => this.closeCycleGroup() },
       ],
@@ -1365,7 +1403,7 @@ export class TestbenchUI {
     this.setSoftkeys([{ label: 'Programm-\nManager', action: () => this.openProgramManager() }]);
   }
 
-  private openCycleGroup(group: 'drehen' | 'bohren'): void {
+  private openCycleGroup(group: 'drehen' | 'kontur' | 'bohren'): void {
     this.cycleMenu = group;
     this.renderPlan();
   }
@@ -1551,27 +1589,56 @@ export class TestbenchUI {
     this.openMask({ context: 'step', index, isNew: true, kind: 'freistich' }, step);
   }
 
-  private newKonturCycle(): void {
+  /** Neue Kontur: erst der Name, dann die Elemente */
+  private newContour(): void {
     const index = Math.min(Math.max(this.selected + 1, 0), this.program.steps.length);
-    const step = createDefaultKontur(this.program.header);
-    step.tool = this.toolOfKind(['drehen-aussen'], (t) => (t.insertAngle ?? 80) >= 55 && t.noseRadius >= 0.8) ?? step.tool;
-    this.openMask({ context: 'step', index, isNew: true, kind: 'kontur' }, step);
+    this.openMask({ context: 'step', index, isNew: true, kind: 'kontur' }, createDefaultKontur(this.program.header, nextContourName(this.program.steps)));
   }
 
-  /** Kontur außen/innen gewechselt: Bohrstange bzw. Drehmeißel, XA ist innen die vorhandene Bohrung */
-  private switchContourPosition(inner: boolean): void {
-    const id = this.toolOfKind([inner ? 'drehen-innen' : 'drehen-aussen']);
-    if (id) this.draft.tool = id;
+  /**
+   * Abspanen an der Kontur darüber. Steht dort schon ein Schruppzyklus, ist der nächste das Schlichten,
+   * mit einer spitzen Schlichtplatte.
+   */
+  private newContourCycle(): void {
+    const index = Math.min(Math.max(this.selected + 1, 0), this.program.steps.length);
+    const ref = contourFor(this.program.steps, index);
+    const inner = ref?.position === 'innen';
+    const step = createDefaultKonturAbspanen(this.program.header, inner);
+    const previous = this.program.steps[index - 1];
+    if (previous?.kind === 'konturabspanen' && previous.machining === 'schruppen') {
+      step.machining = 'schlichten';
+      step.F = inner ? 0.08 : 0.1;
+      step.speed = inner ? 180 : 240;
+      step.tool = this.toolOfKind([inner ? 'drehen-innen' : 'drehen-aussen'], (t) => (t.insertAngle ?? 80) <= 55) ?? step.tool;
+    } else {
+      step.tool = this.toolOfKind([inner ? 'drehen-innen' : 'drehen-aussen'], (t) => inner || ((t.insertAngle ?? 80) >= 55 && t.noseRadius >= 0.8)) ?? step.tool;
+    }
     if (inner) {
       const drill = this.program.steps.find((st) => st.kind === 'bohren');
-      const bore = drill ? (findTool(this.machineSetup.toolTable, drill.tool)?.diameter ?? 10) : 10;
-      this.draft.XA = num(bore, 3);
-      this.draft.infeed = '1';
-      this.draft.F = '0,1';
-      this.draft.speed = '200';
-    } else {
-      this.draft.XA = num(this.program.header.XA, 3);
+      step.XA = drill ? (findTool(this.machineSetup.toolTable, drill.tool)?.diameter ?? 10) : 10;
     }
+    this.openMask({ context: 'step', index, isNew: true, kind: 'konturabspanen' }, step);
+  }
+
+  /** Stechen an der Kontur darüber: nach dem Schruppen kommt das Schlichten */
+  private newContourGroove(): void {
+    const index = Math.min(Math.max(this.selected + 1, 0), this.program.steps.length);
+    const step = createDefaultKonturStechen(this.program.header);
+    step.tool = this.toolOfKind(['abstecher']) ?? step.tool;
+    const previous = this.program.steps[index - 1];
+    if (previous?.kind === 'konturstechen' && previous.machining === 'schruppen') {
+      step.machining = 'schlichten';
+      step.tool = previous.tool;
+      step.F = 0.05;
+    }
+    this.openMask({ context: 'step', index, isNew: true, kind: 'konturstechen' }, step);
+  }
+
+  /** Kontur, auf die sich der Zyklus in der Maske bezieht */
+  private maskContour(): KonturStep | null {
+    const state = this.mask;
+    if (state?.context !== 'step') return null;
+    return contourFor(this.program.steps, state.index);
   }
 
   /** Gewinde außen/innen gewechselt: passendes Werkzeug und Normtiefe */
@@ -1662,8 +1729,8 @@ export class TestbenchUI {
     const bohren = this.mask.kind === 'bohren';
     const gewinde = this.mask.kind === 'gewinde';
     const innen = (this.mask.kind === 'abspanen' || gewinde) && this.draft.position === 'innen';
-    const allowedKinds: ToolKind[] = this.mask.kind === 'gewindebohren' ? ['gewindebohrer'] : this.mask.kind === 'kontur' && this.draft.position === 'innen' ? ['drehen-innen'] : gewinde ? [innen ? 'gewinde-innen' : 'gewinde-aussen'] : stechen ? ['abstecher'] : bohren ? [...DRILL_KINDS] : innen ? ['drehen-innen'] : ['drehen-aussen'];
-    const names: Partial<Record<ProgramStep['kind'], string>> = { gewinde: innen ? 'Gewinde innen' : 'Gewinde außen', freistich: 'Freistich', kontur: this.draft.position === 'innen' ? 'Kontur innen' : 'Kontur', gewindebohren: 'Gewinde mittig' };
+    const allowedKinds: ToolKind[] = this.mask.kind === 'gewindebohren' ? ['gewindebohrer'] : this.mask.kind === 'konturstechen' ? ['abstecher'] : this.mask.kind === 'konturabspanen' ? [this.maskContour()?.position === 'innen' ? 'drehen-innen' : 'drehen-aussen'] : gewinde ? [innen ? 'gewinde-innen' : 'gewinde-aussen'] : stechen ? ['abstecher'] : bohren ? [...DRILL_KINDS] : innen ? ['drehen-innen'] : ['drehen-aussen'];
+    const names: Partial<Record<ProgramStep['kind'], string>> = { gewinde: innen ? 'Gewinde innen' : 'Gewinde außen', freistich: 'Freistich', konturabspanen: `Abspanen Kontur${this.maskContour()?.position === 'innen' ? ' innen' : ''}`, konturstechen: 'Stechen Kontur', gewindebohren: 'Gewinde mittig' };
     this.closeToolPicker();
     this.toolPicker = new ToolPicker(this.windowHost, {
       table: this.machineSetup.toolTable,
@@ -1785,7 +1852,10 @@ export class TestbenchUI {
     if (source.kind === 'stechen') this.draft.operation = String(source.operation);
     // Gewinde immer mit fester Drehzahl
     if (source.kind === 'gewinde' || source.kind === 'gewindebohren') this.draft.speedMode = 'S';
-    if (source.kind === 'kontur') this.loadElements(source.elements as ContourElement[]);
+    if (source.kind === 'kontur') {
+      this.loadElements(source.elements as ContourElement[]);
+      if (!source.position) source.position = 'aussen';
+    }
     const fields = state.context === 'kopf' ? HEADER_FIELDS : this.currentFields();
     for (const f of fields) {
       const value = source[f.key];
@@ -1811,7 +1881,9 @@ export class TestbenchUI {
     if (kind === 'gewinde') return createDefaultGewinde(this.draft.position === 'innen' ? 'innen' : 'aussen');
     if (kind === 'gewindebohren') return createDefaultGewindeBohren();
     if (kind === 'freistich') return createDefaultFreistich(this.program.header);
-    if (kind === 'kontur') return createDefaultKontur(this.program.header);
+    if (kind === 'kontur') return createDefaultKontur(this.program.header, nextContourName(this.program.steps));
+    if (kind === 'konturabspanen') return createDefaultKonturAbspanen(this.program.header);
+    if (kind === 'konturstechen') return createDefaultKonturStechen(this.program.header);
     return createDefaultStechen(this.program.header, this.draft.operation === 'einstechen' ? 'einstechen' : 'abstechen');
   }
 
@@ -1822,6 +1894,8 @@ export class TestbenchUI {
     if (this.mask.kind === 'gewindebohren') return GEWINDEBOHREN_FIELDS;
     if (this.mask.kind === 'freistich') return FREISTICH_FIELDS;
     if (this.mask.kind === 'kontur') return KONTUR_FIELDS;
+    if (this.mask.kind === 'konturabspanen') return KONTUR_ABSPANEN_FIELDS;
+    if (this.mask.kind === 'konturstechen') return KONTUR_STECHEN_FIELDS;
     if (this.mask.kind === 'stechen') return this.draft.operation === 'einstechen' ? EINSTICH_FIELDS : ABSTICH_FIELDS;
     return STEP_FIELDS;
   }
@@ -1837,7 +1911,8 @@ export class TestbenchUI {
     if (this.mask?.context === 'kopf') return key === 'XI' && this.draft.blank !== 'rohr';
     if (this.mask?.context === 'step' && (this.mask.kind === 'stechen' || this.mask.kind === 'gewinde' || this.mask.kind === 'gewindebohren')) return false;
     if (this.mask?.context === 'step' && this.mask.kind === 'freistich') return key === 'P' && this.draft.form !== 'DIN76';
-    if (this.mask?.context === 'step' && this.mask.kind === 'kontur') return (key === 'infeed' || key === 'UX' || key === 'UZ' || key === 'XA') && this.draft.machining === 'schlichten';
+    if (this.mask?.context === 'step' && this.mask.kind === 'kontur') return false;
+    if (this.mask?.context === 'step' && (this.mask.kind === 'konturabspanen' || this.mask.kind === 'konturstechen')) return (key === 'infeed' || key === 'UX' || key === 'UZ' || key === 'XA') && this.draft.machining === 'schlichten';
     if (this.mask?.context === 'step' && this.mask.kind === 'bohren') {
       const spiral = findTool(this.machineSetup.toolTable, this.draft.tool ?? '')?.kind === 'bohrer';
       const byDiameter = this.draft.depthMode === 'durchmesser' && !spiral;
@@ -1870,8 +1945,10 @@ export class TestbenchUI {
         } else {
           target[f.key] = value;
         }
-      } else if (f.key === 'name') {
+      } else if (f.key === 'name' && state?.context === 'kopf') {
         program.name = text.trim().toUpperCase().replace(/[^A-Z0-9_]/g, '_') || 'OHNE_NAME';
+      } else if (f.key === 'name') {
+        target.name = text.trim().toUpperCase();
       } else {
         target[f.key] = text;
       }
@@ -1915,10 +1992,11 @@ export class TestbenchUI {
     for (const f of fields) {
       const label = el('label');
       const shownLabel = f.key === 'speed' ? (this.draft.speedMode === 'S' ? 'S' : 'V') : f.label;
-      const innerTitles: Record<string, string> = state.context === 'step' && state.kind === 'kontur' ? { tool: 'Bohrstange', XA: 'Bohrungs-Ø' } : { tool: 'Bohrstange', X0: 'Bohrungs-Ø', X1: 'Innen-Ø' };
+      const contourCycle = state.context === 'step' && state.kind === 'konturabspanen';
+      const innerTitles: Record<string, string> = contourCycle ? { tool: 'Bohrstange', XA: 'Bohrungs-Ø' } : { tool: 'Bohrstange', X0: 'Bohrungs-Ø', X1: 'Innen-Ø' };
       const shownTitle = f.key === 'speed'
         ? (this.draft.speedMode === 'S' ? 'Drehzahl' : 'Schnittgeschw.')
-        : state.context === 'step' && (state.kind === 'abspanen' || state.kind === 'kontur') && this.draft.position === 'innen'
+        : state.context === 'step' && ((state.kind === 'abspanen' && this.draft.position === 'innen') || (contourCycle && this.maskContour()?.position === 'innen'))
           ? (innerTitles[f.key] ?? f.title)
           : f.title;
       label.append(el('b', undefined, shownLabel), document.createTextNode(shownTitle ? ` ${shownTitle}` : ''));
@@ -1938,7 +2016,7 @@ export class TestbenchUI {
         input = dropdown(f.options ?? [], this.draft[f.key] ?? '', (value) => {
           this.draft[f.key] = value;
           if (f.key === 'position' && state.context === 'step' && state.kind === 'gewinde') this.switchThreadPosition(value === 'innen');
-          else if (f.key === 'position' && state.context === 'step' && state.kind === 'kontur') this.switchContourPosition(value === 'innen');
+          else if (f.key === 'position' && state.context === 'step' && state.kind === 'kontur') { /* nur die Lage der Kontur */ }
           else if (f.key === 'position') this.switchPosition(value === 'innen');
           // Auswahl kann andere Felder (de)aktivieren oder Beschriftungen ändern
           this.renderMask(f.key);
@@ -1984,7 +2062,7 @@ export class TestbenchUI {
     const title =
       state.context === 'kopf'
         ? 'Programmkopf'
-        : `${state.isNew ? 'Neuer Zyklus' : `Schritt N${state.index + 1}`}: ${state.kind === 'bohren' ? 'Bohren mittig' : state.kind === 'gewindebohren' ? 'Gewinde mittig' : state.kind === 'gewinde' ? `Gewinde ${this.draft.position === 'innen' ? 'innen' : 'außen'}` : state.kind === 'freistich' ? 'Freistich' : state.kind === 'kontur' ? `Kontur ${this.draft.position === 'innen' ? 'innen' : 'außen'} · ${this.draft.machining === 'schlichten' ? 'Schlichten' : 'Schruppen'}` : state.kind === 'stechen' ? (this.draft.operation === 'einstechen' ? 'Einstechen' : 'Abstechen') : `Abspannen ${this.draft.position === 'innen' ? 'innen' : 'außen'} · ${this.draft.direction === 'plan' ? 'Planen' : 'Längsdrehen'}`}`;
+        : `${state.isNew ? 'Neuer Zyklus' : `Schritt N${state.index + 1}`}: ${state.kind === 'bohren' ? 'Bohren mittig' : state.kind === 'gewindebohren' ? 'Gewinde mittig' : state.kind === 'gewinde' ? `Gewinde ${this.draft.position === 'innen' ? 'innen' : 'außen'}` : state.kind === 'freistich' ? 'Freistich' : state.kind === 'kontur' ? `Kontur ${this.draft.name ?? ''} ${this.draft.position === 'innen' ? 'innen' : 'außen'}` : state.kind === 'konturabspanen' || state.kind === 'konturstechen' ? `${state.kind === 'konturstechen' ? 'Stechen' : 'Abspanen'} Kontur ${this.maskContour()?.name ?? '(Konturreferenz fehlt)'} · ${this.draft.machining === 'schlichten' ? 'Schlichten' : 'Schruppen'}` : state.kind === 'stechen' ? (this.draft.operation === 'einstechen' ? 'Einstechen' : 'Abstechen') : `Abspannen ${this.draft.position === 'innen' ? 'innen' : 'außen'} · ${this.draft.direction === 'plan' ? 'Planen' : 'Längsdrehen'}`}`;
     this.left.replaceChildren(el('div', 'dt-title', title), form, el('div', 'dt-issues'));
     this.renderStatus();
     // Wie an der Steuerung: Abbrechen und Übernehmen unten in der rechten Leiste
@@ -1996,7 +2074,7 @@ export class TestbenchUI {
           this.renderMask(this.focusField);
         },
       },
-      state.context === 'step' ? { label: 'Werkzeug\nwählen', action: () => this.openToolPicker() } : EMPTY,
+      state.context === 'step' && state.kind !== 'kontur' ? { label: 'Werkzeug\nwählen', action: () => this.openToolPicker() } : EMPTY,
       state.context === 'step' && (state.kind === 'abspanen' || state.kind === 'stechen')
         ? { label: 'Fase /\nRadius', action: () => this.toggleFocusedEdge() }
         : state.context === 'step' && state.kind === 'kontur'
@@ -2221,7 +2299,11 @@ export class TestbenchUI {
           : this.mask?.context === 'step' && this.mask.kind === 'freistich'
             ? (FREISTICH_HELP[key] ?? ABSPANEN_HELP[helpKey])
           : this.mask?.context === 'step' && this.mask.kind === 'kontur'
-            ? ((this.draft.position === 'innen' ? KONTUR_INNEN_HELP[key] : undefined) ?? KONTUR_HELP[contourHelpKey(key)] ?? ABSPANEN_HELP[helpKey])
+            ? ((this.draft.position === 'innen' ? KONTUR_INNEN_HELP[key] : undefined) ?? KONTUR_HELP[contourHelpKey(key)])
+          : this.mask?.context === 'step' && this.mask.kind === 'konturstechen'
+            ? (KONTUR_STECHEN_HELP[key] ?? ABSPANEN_HELP[helpKey])
+          : this.mask?.context === 'step' && this.mask.kind === 'konturabspanen'
+            ? ((this.maskContour()?.position === 'innen' ? KONTUR_ABSPANEN_INNEN_HELP[key] : undefined) ?? KONTUR_ABSPANEN_HELP[key] ?? ABSPANEN_HELP[helpKey])
           : this.mask?.context === 'step' && this.mask.kind === 'stechen'
             ? ({
                 tool: 'Abstechmeißel (T). Klick oder Softkey „Werkzeug wählen“ öffnet die Werkzeugliste.',

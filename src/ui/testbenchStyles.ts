@@ -76,6 +76,11 @@ export const TESTBENCH_CSS = `
 .dt-row.dt-selected { background:${P.coolant}; color:${P.night}; }
 .dt-row .dt-sub { grid-column:2 / 4; color:${P.screenDim}; overflow:hidden; text-overflow:ellipsis; }
 .dt-row.dt-selected .dt-sub { color:${P.screenBg}; }
+.dt-row.dt-link { position:relative; padding-left:7px; }
+.dt-row.dt-link::before { content:''; position:absolute; left:2px; top:0; bottom:0; width:3px; border-left:1px solid ${P.coolant}; }
+.dt-row.dt-link-first::before { top:4px; border-top:1px solid ${P.coolant}; }
+.dt-row.dt-link-last::before { bottom:auto; height:4px; border-bottom:1px solid ${P.coolant}; }
+.dt-row.dt-link.dt-selected::before { border-color:${P.night}; }
 .dt-mark-fehler { color:${P.alarm}; }
 .dt-mark-warnung { color:${P.warnYellow}; }
 .dt-row.dt-selected .dt-mark-fehler, .dt-row.dt-selected .dt-mark-warnung { color:${P.night}; }

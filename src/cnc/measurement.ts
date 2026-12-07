@@ -256,7 +256,8 @@ function grooveWidth(stock: StockProfile, dimension: PartDimension): number | nu
   const right = stock.diameterAt(z + wallZ);
   const left = stock.diameterAt(z - wallZ);
   if (bottom === null || right === null || left === null) return null;
-  const middle = (bottom + Math.min(right, left)) / 2;
+  // schräge Flanken: gemessen wird oben an der Kante, sonst auf halber Tiefe
+  const middle = dimension.atTop ? Math.min(right, left) - 0.1 : (bottom + Math.min(right, left)) / 2;
   if (Math.min(right, left) - bottom < 0.2) return null;
   let a = z;
   let b = z;

@@ -5,7 +5,7 @@ import type { Lesson, StepContext } from '../../core/tutorial';
 import { CONDITION_LOW, COOLANT_LOW } from '../upkeep';
 import { programDone } from '../../core/programTasks';
 import { activeProgram, cycleStep, programAdvice, loadToolsStep, taskTools } from './helpers';
-import { GROOVE } from './tasks';
+import { CONTOUR_GROOVE, GROOVE } from './tasks';
 import { openOrder, orderWithFeature, orderWithoutMaterial } from './needHelpers';
 
 /** Lektionen bei Bedarf: Material, Säge, neue Merkmale an Teilen, Pflege und Crash */
@@ -219,24 +219,96 @@ export const LESSON_TAP: Lesson = {
 export const LESSON_INNER_CONTOUR: Lesson = {
   id: 'innenkontur',
   title: 'Konturen innen',
-  summary: 'Kontur drehen mit Lage innen und Bohrstange',
+  summary: 'Kontur mit Lage innen, Abspanen mit der Bohrstange',
   need: {
     when: (game) => orderWithFeature(game, 'innenkontur'),
     offer: 'Jetzt will ein Kunde eine Kontur in der Bohrung. Das kennst du fast schon, nur gespiegelt.',
   },
   learned: [
-    'Konturen gehen auch innen: „Kontur drehen“ mit Lage „innen“ und der Bohrstange.',
+    'Konturen gehen auch innen: „Neue Kontur“ mit Lage „innen“, darunter „Abspanen“ mit der Bohrstange.',
     'Innen ist XA die vorhandene Bohrung; geschruppt wird von dort nach außen.',
     'Die Bohrstange braucht eine Mindestbohrung, sonst passt sie nicht hinein.',
   ],
   steps: [
     {
       id: 'innenkontur', goal: 'Konturen gibt es auch innen', mood: 'zeigt', teaches: ['innenkontur'],
-      voll: 'Dieselbe Kontur geht auch in einer Bohrung: Lage „innen“ und die Bohrstange. XA ist dann die vorhandene Bohrung, von der aus nach außen geschruppt wird.',
+      voll: 'Eine Kontur geht auch in einer Bohrung: „Neue Kontur“ mit Lage „innen“, darunter „Abspanen“ mit der Bohrstange. XA ist dann die vorhandene Bohrung, von der aus nach außen geschruppt wird.',
     },
     {
       id: 'vorbohren', goal: 'Erst Platz für die Bohrstange', mood: 'zeigt', teaches: ['innenkontur', 'bohren'],
-      voll: 'Die Bohrstange passt erst ab einer Mindestbohrung. Bohr also vorher groß genug vor, dann wird ein Innenkegel in einem Zyklus fertig.',
+      voll: 'Die Bohrstange passt erst ab einer Mindestbohrung. Bohr also vorher groß genug vor, dann wird ein Innenkegel mit Kontur und Abspanen fertig.',
+    },
+  ],
+};
+
+export const LESSON_CONTOUR_GROOVE: Lesson = {
+  id: 'konturnut',
+  title: 'Stechen an der Kontur',
+  summary: 'Nut mit schrägen Flanken: Kontur, darunter Stechen schruppen und schlichten',
+  need: {
+    when: (game) => orderWithFeature(game, 'konturnut'),
+    offer: 'Die neue Nut hat schräge Flanken, das schafft der Einstich nicht. Dafür sticht man an einer Kontur entlang, ich zeig es dir.',
+  },
+  learned: [
+    'Eine Nut mit schrägen Flanken oder Radien ist eine Kontur: „Neue Kontur“ entlang der Nut.',
+    'Darunter „Stechen“ aus „Kontur drehen“: Schruppen sticht nebeneinander ein und lässt Aufmaß, Schlichten fährt die Flanken nach.',
+    'Der Stechmeißel darf nicht breiter sein als die Nut an ihrem Grund.',
+  ],
+  steps: [
+    {
+      id: 'ziel', goal: 'Eine Nut mit schrägen Flanken', place: 'steuerung', mood: 'zeigt', teaches: ['konturstechen'],
+      voll: 'Der Einstich kann nur gerade Wände. Für schräge Flanken beschreibst du die Nut als Kontur, und der Stechmeißel sticht daran entlang. Wir üben das in einem freien Programm.',
+      normal: 'Schräge Flanken: Kontur der Nut, darunter Stechen.',
+    },
+    loadToolsStep(taskTools(CONTOUR_GROOVE)),
+    {
+      id: 'pm', goal: 'Öffne den Programm-Manager', place: 'steuerung', teaches: ['programm-manager'],
+      voll: 'Drück PM unten rechts.',
+      marks: ['mode:PM'],
+      done: (c) => c.ui.control?.mode === 'manager' || freeProgram(c),
+    },
+    {
+      id: 'neu', goal: 'Leg ein freies Programm „KNUT“ an', place: 'manager', teaches: ['neues-programm'],
+      voll: 'Drück „Neu“ und gib als Namen KNUT ein. Die Zeichnung bleibt leer; zum Schluss „Übernehmen“.',
+      normal: '„Neu“, Name KNUT, keine Zeichnung, „Übernehmen“.',
+      values: () => [['Name', 'KNUT'], ['Zeichnung', 'keine']],
+      advice: (c) => (c.ui.control?.manager?.form && c.ui.control.manager.partId ? 'Für ein freies Programm bleibt die Zeichnung leer.' : null),
+      marks: (c) => {
+        const m = c.ui.control?.manager;
+        if (c.ui.control?.mode !== 'manager') return ['mode:PM'];
+        if (!m?.form) return ['soft:Neu'];
+        return m.directory ? ['soft:Abbrechen'] : ['sel:.dt-manager-form input', 'soft:Übernehmen'];
+      },
+      start: (c) => {
+        c.memo.set('programme', c.game.library.managerPrograms.length);
+      },
+      done: (c) => freeProgram(c) && c.game.library.managerPrograms.length > (c.memo.get('programme') ?? 0) && (c.ui.control?.mode === 'plan' || c.ui.control?.mode === 'mask'),
+    },
+    cycleStep(CONTOUR_GROOVE, 0, {
+      goal: 'Beschreib die Nut als Kontur',
+      voll: '„Kontur drehen“, dann „Neue Kontur“. Sie beginnt oben rechts an der Nut bei X0 25, Z0 −8; dann drei Geraden: hinab auf Ø 19 bei Z −11, Grund bis Z −15, hinauf auf Ø 25 bei Z −18.',
+      normal: 'Neue Kontur: Start Ø 25 bei Z −8, Flanke auf Ø 19, Grund bis Z −15, Flanke hoch auf Ø 25 bei Z −18.',
+      teaches: ['kontur', 'konturstechen'],
+    }),
+    cycleStep(CONTOUR_GROOVE, 1, {
+      goal: 'Stech die Nut vor',
+      voll: 'Direkt darunter „Stechen“ aus demselben Menü, Bearbeitung „Schruppen“. Der Meißel sticht nebeneinander bis kurz vor die Kontur und lässt das Aufmaß stehen.',
+      normal: 'Darunter „Stechen“, Schruppen mit Aufmaß.',
+      tip: 'D ist die Tiefe je Stich; 0 heißt in einem Zug bis zum Grund.',
+      teaches: ['konturstechen', 'aufmass'],
+    }),
+    cycleStep(CONTOUR_GROOVE, 2, {
+      goal: 'Schlicht die Flanken',
+      voll: 'Noch einmal „Stechen“, jetzt „Schlichten“. Der Meißel fährt von beiden Seiten an den Flanken hinab zum Grund.',
+      normal: 'Noch ein „Stechen“: Schlichten.',
+      teaches: ['konturstechen', 'schruppen-schlichten'],
+    }),
+    {
+      id: 'simulation', goal: 'Simuliere die Nut', place: 'programm', teaches: ['simulation', 'konturstechen'],
+      voll: 'Drück „Simulation“. Erst die Stiche nebeneinander, dann die Flanken mit Aufmaß, zuletzt der Schlichtschnitt.',
+      advice: (c, exact) => programAdvice(c, CONTOUR_GROOVE, exact),
+      marks: (c) => (c.ui.control?.mode === 'sim' ? [] : c.ui.control?.mode === 'plan' ? ['soft:Simulation'] : ['mode:PRG']),
+      done: (c) => c.since('sim-gut') > 0 && freeProgram(c) && programDone(activeProgram(c), CONTOUR_GROOVE),
     },
   ],
 };
@@ -246,7 +318,7 @@ export const LESSON_GROOVE: Lesson = {
   title: 'Einstich',
   summary: 'freies Programm, Nut am Umfang mit dem Einstichzyklus',
   need: {
-    when: (game) => openOrder(game, (part) => (part.grooveWidth ?? 0) > 0) !== null,
+    when: (game) => openOrder(game, (part) => (part.grooveWidth ?? 0) > 0 && !(part.features ?? []).includes('konturnut')) !== null,
     offer: 'An dem neuen Teil ist eine Nut am Umfang. Dafür gibt es einen eigenen Zyklus, den üben wir kurz.',
   },
   learned: [

@@ -58,6 +58,7 @@ const LIST = [
   ['bohren', 'Bohren mittig', true],
   ['innendrehen', 'Innendrehen mit der Bohrstange', true],
   ['kontur', 'Konturdrehen', true],
+  ['konturstechen', 'Stechen an der Kontur', true],
   ['konturrechner', 'Konturrechner', false],
   ['freiwinkel', 'Freiwinkel der Platte', false],
   ['gewinde', 'Gewinde drehen und mit der Lehre prüfen', false],

@@ -14,7 +14,7 @@ import {
   type PartDecision,
 } from '../cnc/machineSession';
 import { PROBE_FEED } from '../cnc/probe';
-import { describeStep } from '../cnc/program';
+import { describeStep, isMachining, machiningSteps } from '../cnc/program';
 import { COOLANT_LOW } from '../data/upkeep';
 import { findTool } from '../cnc/toolTable';
 import { BLANK_LABEL, type BlankKind } from '../cnc/workpiece';
@@ -631,7 +631,7 @@ export class MachineUI {
     if (s.crash || !s.job) return '';
     if (s.emergency) return 'Not-Aus ist gedrückt. Reset löst ihn.';
     if (s.upkeep.broken) return 'Die Maschine hat eine Störung. Geh in die Werkstatt und beheb sie an der Werkbank, danach läuft das Programm weiter.';
-    const missing = s.job.program.steps.map((step) => step.tool).find((id) => !findTool(s.toolTable, id)?.measured);
+    const missing = machiningSteps(s.job.program).map(({ step }) => step.tool).find((id) => !findTool(s.toolTable, id)?.measured);
     const zeroOk = s.zeroState === 'ok';
     const load = 'Öffne die Tür und klick aufs Futter, um ein Rohteil zu spannen.';
     if (this.rulerOn && s.canUseRuler) return 'Halt das Lineal oben auf das Teil (X) und rechts an die Planfläche (Z). Vergleich mit dem Wert der Steuerung.';
@@ -753,7 +753,7 @@ export class MachineUI {
 
   private openTsm(): void {
     const s = this.session;
-    const wanted = s.job?.program.steps.map((step) => step.tool).find((id) => !findTool(s.toolTable, id)?.measured);
+    const wanted = s.job ? machiningSteps(s.job.program).map(({ step }) => step.tool).find((id) => !findTool(s.toolTable, id)?.measured) : undefined;
     this.tsmDraft = {
       tool: wanted && s.toolTable.slots.includes(wanted) ? wanted : s.toolId ?? s.toolTable.slots.find((id) => id !== null) ?? '',
       rpm: s.spindle.on ? String(Math.round(s.spindle.rpm)) : '',
@@ -912,7 +912,7 @@ export class MachineUI {
     shown.forEach((step, k) => {
       const i = from + k;
       const over = run?.overloads.has(i) ?? false;
-      steps.append(el('div', `mc-step${i === current ? ' on' : ''}${over ? ' over' : ''}`, `${over ? '! ' : ''}N${i + 1} ${describeStep(step).replace('Abspanen ', '')} · ${step.tool}`));
+      steps.append(el('div', `mc-step${i === current ? ' on' : ''}${over ? ' over' : ''}`, `${over ? '! ' : ''}N${i + 1} ${describeStep(step).replace('Abspanen ', '')}${isMachining(step) ? ` · ${step.tool}` : ''}`));
     });
     const rest = all.length - from - shown.length;
     if (rest > 0) steps.append(el('div', 'mc-step mc-dim', `… noch ${rest} ${rest === 1 ? 'Satz' : 'Sätze'}`));

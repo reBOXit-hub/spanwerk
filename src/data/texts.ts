@@ -95,22 +95,28 @@ export const FREISTICH_HELP: Readonly<Record<string, string>> = {
   F: 'Vorschub in mm/U. Der Freistich wird in einem Schnitt gedreht, also eher fein, etwa 0,05 bis 0,1.',
 };
 
-/** Hilfe in der Maske „Kontur“ */
+/** Hilfe in der Maske „Kontur“ (nur die Geometrie, ohne Werkzeug) */
 export const KONTUR_HELP: Readonly<Record<string, string>> = {
-  tool: 'Drehmeißel außen (T). Fällt die Kontur Richtung Futter ab, braucht es eine spitze Platte (35°, 55°) oder die Rundplatte, sonst schneidet die Nebenschneide hinein.',
-  machining: '▽ Schruppen: Schnitte parallel zur Achse mit Zustellung D, Aufmaß UX/UZ bleibt stehen, zuletzt ein Schnitt entlang der Kontur. ▽▽▽ Schlichten: ein Schnitt entlang der Kontur.',
-  XA: 'Rohteil-Ø an dieser Stelle: Von hier aus wird geschruppt.',
+  name: 'Name der Kontur, im Programm einmalig, etwa KEGEL oder KONTUR_1. Die Zyklen darunter beziehen sich auf sie.',
+  position: 'Außen am Werkstück oder innen in der Bohrung. Danach richtet sich, welches Werkzeug die Zyklen darunter brauchen.',
   X0: 'Startpunkt der Kontur (Ø), meist an der Planfläche. Von hier fahren die Elemente Richtung Futter.',
   Z0: 'Startpunkt der Kontur in Z, meist 0 an der Planfläche.',
-  infeed: 'Zustellung D je Schruppschnitt als Radiusmaß.',
-  UX: 'Schlichtaufmaß in X (Radiusmaß), bleibt fürs Schlichten stehen.',
-  UZ: 'Schlichtaufmaß in Z.',
   elementKind: 'Gerade oder Kreisbogen. Konvex: nach außen gewölbt (Kuppe). Konkav: Hohlkehle.',
   elementX: 'Endpunkt des Elements als Ø. Leer lassen, wenn der Konturrechner ihn aus Z und dem Winkel A ausrechnen soll.',
   elementZ: 'Endpunkt in Z. Leer lassen, wenn er aus X und dem Winkel A folgt.',
   elementA: 'Gerade: Winkel zur Z-Achse in Grad, positiv wenn der Ø Richtung Futter größer wird. Kegel 1:10 sind 2,86°. Leer lassen, wenn X und Z bekannt sind.',
   elementR: 'Kreisbogen: Radius in mm.',
   elementTransition: 'Übergang zum nächsten Element: Fase oder Radius an der Ecke (nur zwischen zwei Geraden), 0 = scharfe Ecke.',
+};
+
+/** Hilfe in der Maske „Abspanen Kontur“ */
+export const KONTUR_ABSPANEN_HELP: Readonly<Record<string, string>> = {
+  tool: 'Drehmeißel außen (T). Fällt die Kontur Richtung Futter ab, braucht es eine spitze Platte (35°, 55°) oder die Rundplatte, sonst schneidet die Nebenschneide hinein.',
+  machining: '▽ Schruppen: Schnitte parallel zur Achse mit Zustellung D, Aufmaß UX/UZ bleibt stehen, zuletzt ein Schnitt entlang der Kontur. ▽▽▽ Schlichten: ein Schnitt entlang der Kontur.',
+  XA: 'Rohteil-Ø an dieser Stelle: Von hier aus wird geschruppt.',
+  infeed: 'Zustellung D je Schruppschnitt als Radiusmaß.',
+  UX: 'Schlichtaufmaß in X (Radiusmaß), bleibt fürs Schlichten stehen.',
+  UZ: 'Schlichtaufmaß in Z.',
 };
 
 /** Hilfe in der Maske „Gewinde mittig“ */
@@ -123,9 +129,24 @@ export const GEWINDEBOHREN_HELP: Readonly<Record<string, string>> = {
   Z1: 'Ende des vollen Gewindes. Die Spitze fährt mit dem Anschnitt 2,5 Gänge tiefer: Das Kernloch (Ø ≈ Nenn-Ø − P) muss mindestens so tief sein, besser noch einen halben Gang mehr.',
 };
 
-/** Hilfe in der Maske „Kontur“, wenn innen gedreht wird */
+/** Hilfe in der Maske „Stechen Kontur“ */
+export const KONTUR_STECHEN_HELP: Readonly<Record<string, string>> = {
+  tool: 'Stechmeißel (T). Er darf nicht breiter sein als die Nut an ihrem Grund. Schräge Flanken und Radien fährt er beim Schlichten mit den Ecken nach.',
+  machining: '▽ Schruppen: Einstiche nebeneinander bis zur Kontur, Aufmaß UX/UZ bleibt stehen, zuletzt die Flanken mit Aufmaß. ▽▽▽ Schlichten: die Kontur von beiden Seiten zum Grund hin.',
+  XA: 'Rohteil-Ø an der Nut: Von hier aus wird eingestochen.',
+  infeed: 'Größte Tiefe je Stich (Radiusmaß). Dazwischen zieht der Meißel kurz zurück, dann brechen die Späne. 0 = in einem Zug bis zum Grund.',
+  UX: 'Schlichtaufmaß in X (Radiusmaß), bleibt fürs Schlichten stehen.',
+  UZ: 'Schlichtaufmaß in Z an den Flanken.',
+  F: 'Vorschub in mm/U. Beim Stechen ist die ganze Schneide im Eingriff, darum wenig: etwa 0,05 bis 0,12.',
+};
+
+/** Hilfe in der Maske „Kontur“, wenn sie innen liegt */
 export const KONTUR_INNEN_HELP: Readonly<Record<string, string>> = {
+  X0: 'Startpunkt der Kontur an der Öffnung (Ø), meist der größte Ø innen.',
+};
+
+/** Hilfe in der Maske „Abspanen Kontur“ an einer Innenkontur */
+export const KONTUR_ABSPANEN_INNEN_HELP: Readonly<Record<string, string>> = {
   tool: 'Bohrstange (T). Sie passt erst ab ihrer Mindestbohrung, und fällt die Kontur zum Grund hin nach außen ab, braucht es Freiwinkel wie außen.',
   XA: 'Ø der vorhandenen Bohrung: Von hier aus wird nach außen geschruppt.',
-  X0: 'Startpunkt der Kontur an der Öffnung (Ø), meist der größte Ø innen.',
 };

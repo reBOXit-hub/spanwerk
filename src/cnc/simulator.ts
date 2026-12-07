@@ -4,7 +4,7 @@ import { findMaterial, type MaterialData } from '../data/materials';
 import { TOOL_CATALOG, type ToolCatalog, type ToolData } from '../data/tools';
 import { cuttingPower, cuttingSpeed, spindleSpeed, theoreticalRoughness } from './formulas';
 import { activeTreatment, edgeCorners } from './edges';
-import { hasErrors, validateProgram, type Issue, type Program } from './program';
+import { hasErrors, isMachining, machiningSteps, validateProgram, type Issue, type Program } from './program';
 import { collides, StockProfile, sweepMove } from './stock';
 import { ISO_THREAD } from '../data/norms';
 import { TAP_SIZES } from '../data/tools';
@@ -242,7 +242,7 @@ export function simulateProgram(program: Program, options: SimulationOptions): S
   const issues = validateProgram(program, tools, machine);
   const loaded = options.loadedTools;
   if (loaded) {
-    program.steps.forEach((step, index) => {
+    machiningSteps(program).forEach(({ step, index }) => {
       if (tools.has(step.tool) && !loaded.has(step.tool)) {
         // Wählen darf man es trotzdem: In AUTO hält das Programm erst beim Werkzeugwechsel an
         issues.push({
@@ -267,7 +267,7 @@ export function simulateProgram(program: Program, options: SimulationOptions): S
   const toolpath = generateToolpath(program, tools);
   const stock = blank.clone();
   const steps: StepStats[] = program.steps.map((step, stepIndex) => {
-    const tool = tools.get(step.tool);
+    const tool = isMachining(step) ? tools.get(step.tool) : undefined;
     return {
       stepIndex,
       cuttingTime: 0,
@@ -478,8 +478,9 @@ function addStepChecks(
 ): void {
   for (const stats of steps) {
     const step = program.steps[stats.stepIndex];
-    const tool = step ? tools.get(step.tool) : undefined;
-    if (!step || !tool) continue;
+    if (!step || !isMachining(step)) continue;
+    const tool = tools.get(step.tool);
+    if (!tool) continue;
     const nr = `Schritt ${stats.stepIndex + 1}`;
 
     if (step.kind === 'stechen') {
@@ -615,7 +616,7 @@ function explainDepthCrash(
     (ap > 0 ? `Hier hätte die Platte etwa ${fmt(ap, 1)} mm tief schneiden müssen. ` : '') +
     `${name} schafft mit ${fmt(edge, 1)} mm Schneidenlänge nur etwa ${fmt(cap, 1)} mm ${alongZ ? 'radial' : 'axial'}, dahinter kommen Plattenrest und Halter.`;
 
-  if (!step || !tool) {
+  if (!step || !tool || step.kind === 'kontur') {
     return { message: `Crash! Schnitttiefe zu groß ${where}.`, explanation: head };
   }
   if (step.kind === 'bohren') {
@@ -648,7 +649,15 @@ function explainDepthCrash(
       explanation: `${head} Der Freistich wird in einem Schnitt gedreht: Der Ø X0 muss vorher fertig sein, und Z0 ist die Planschulter.`,
     };
   }
-  if (step.kind === 'kontur') {
+  if (step.kind === 'konturstechen') {
+    return {
+      message: step.machining === 'schlichten' ? `Crash! Zu viel Material zum Schlichten der Nut ${where}.` : `Crash! Der Stechmeißel ist überlastet ${where}.`,
+      explanation: step.machining === 'schlichten'
+        ? `${head} Erst mit „Schruppen“ einstechen und nur wenige Zehntel Aufmaß stehen lassen; beim Schlichten fährt die Schneide auch seitlich an den Flanken.`
+        : `${head} Prüfe XA (Rohteil-Ø) und die Tiefe je Stich D; ein Stechmeißel verträgt seitlich kaum Last.`,
+    };
+  }
+  if (step.kind === 'konturabspanen') {
     return {
       message: step.machining === 'schlichten' ? `Crash! Zu viel Material zum Schlichten der Kontur ${where}.` : `Crash! Zustellung zu groß an der Kontur ${where}.`,
       explanation: step.machining === 'schlichten'
@@ -726,7 +735,7 @@ function explainRapidCrash(program: Program, stepIndex: number, afterFeed: boole
   if (step.kind === 'gewinde') {
     return `Der Gewindedrehmeißel fährt im Eilgang auf den Startpunkt vor Z0 + 2 × P. Dort war noch Material: Ist der Ø X0 schon gedreht, und liegt Z0 an der Planfläche?`;
   }
-  if (step.kind === 'freistich' || step.kind === 'kontur') {
+  if (step.kind === 'freistich' || step.kind === 'konturabspanen' || step.kind === 'konturstechen' || step.kind === 'kontur') {
     return 'Beim Anfahren im Eilgang lag Material im Weg. Ist der Ø schon gedreht und liegt der Startpunkt außerhalb des Werkstücks (XA, X0, Z0)?';
   }
   if (step.kind === 'bohren') {

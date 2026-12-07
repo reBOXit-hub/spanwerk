@@ -1,4 +1,4 @@
-import type { AbspanenStep, BohrenStep, EdgeTreatment, FreistichStep, GewindeStep, KonturStep, Program, ProgramHeader, ProgramStep, StechenStep } from '../cnc/program';
+import type { AbspanenStep, BohrenStep, EdgeTreatment, FreistichStep, GewindeStep, KonturAbspanenStep, KonturStechenStep, KonturStep, Program, ProgramHeader, ProgramStep, StechenStep } from '../cnc/program';
 import type { ContourElement } from '../cnc/contour';
 import { formatDecimal, parseDecimal } from './decimal';
 
@@ -23,7 +23,8 @@ export interface FieldTask {
 export interface StepTask {
   id: string;
   label: string;
-  kind: 'plan' | 'laengs' | 'abstechen' | 'einstechen' | 'bohren' | 'kontur' | 'freistich' | 'gewinde';
+  /** kontur = die Kontur selbst (Name, Startpunkt, Elemente), konturabspanen = Abspanen an ihr */
+  kind: 'plan' | 'laengs' | 'abstechen' | 'einstechen' | 'bohren' | 'kontur' | 'konturabspanen' | 'konturstechen' | 'freistich' | 'gewinde';
   machining: 'schruppen' | 'schlichten' | null;
   /** Abspanen innen (Bohrstange); fehlt = außen */
   position?: 'innen';
@@ -54,10 +55,11 @@ const DIRECTION_NAMES = { laengs: 'längs', plan: 'plan' } as const;
 /** Felder der Maske in ihrer Reihenfolge, samt Bearbeitung und Richtung */
 export function maskFields(task: StepTask): readonly FieldTask[] {
   // Stechen, Bohren, Freistich und Gewinde haben eigene Masken: keine Auswahl Bearbeitung/Richtung
-  if (task.kind === 'abstechen' || task.kind === 'einstechen' || task.kind === 'bohren' || task.kind === 'freistich' || task.kind === 'gewinde') return task.fields;
-  if (task.kind === 'kontur') {
+  if (task.kind === 'abstechen' || task.kind === 'einstechen' || task.kind === 'bohren' || task.kind === 'freistich' || task.kind === 'gewinde' || task.kind === 'kontur') return task.fields;
+  if (task.kind === 'konturabspanen' || task.kind === 'konturstechen') {
     const machining: FieldTask = { key: 'machining', label: 'Bearbeitung', value: task.machining ?? 'schruppen', why: task.machining === 'schlichten' ? 'jetzt entlang der Kontur auf Fertigmaß' : 'erst achsparallel grob, mit Aufmaß', names: MACHINING_NAMES };
-    const before = task.fields.findIndex((f) => f.key === 'XA' || f.key === 'X0');
+    const found = task.fields.findIndex((f) => f.key === 'XA' || f.key === 'infeed');
+    const before = found < 0 ? task.fields.length : found;
     return [...task.fields.slice(0, before), machining, ...task.fields.slice(before)];
   }
   const rough = task.machining === 'schruppen';
@@ -90,6 +92,7 @@ export function stepValues(step: ProgramStep): Record<string, string | number> {
     for (const [key, value] of Object.entries(step)) if (typeof value === 'string' || typeof value === 'number') values[key] = value;
     // Kontur: Elemente mit denselben Namen wie in der Maske (e1X, e2tValue …)
     if (step.kind === 'kontur') {
+      values.position = step.position ?? 'aussen';
       step.elements.forEach((e, i) => {
         const k = i + 1;
         values[`e${k}kind`] = e.kind;
@@ -117,7 +120,8 @@ function sameKind(step: ProgramStep, task: StepTask): boolean {
   if (task.kind === 'abstechen' || task.kind === 'einstechen') return step.kind === 'stechen' && step.operation === task.kind;
   if (task.kind === 'freistich' || task.kind === 'gewinde') return step.kind === task.kind;
   if (task.kind === 'bohren') return step.kind === 'bohren' && step.tool === task.fields.find((f) => f.key === 'tool')?.value;
-  if (task.kind === 'kontur') return step.kind === 'kontur' && step.machining === task.machining;
+  if (task.kind === 'kontur') return step.kind === 'kontur';
+  if (task.kind === 'konturabspanen' || task.kind === 'konturstechen') return step.kind === task.kind && step.machining === task.machining;
   const inner = (step.kind === 'abspanen' && step.position === 'innen') === (task.position === 'innen');
   return step.kind === 'abspanen' && inner && step.direction === task.kind && step.machining === task.machining;
 }
@@ -161,8 +165,11 @@ export function orderProblem(program: Program, task: ProgramTask): { later: numb
     for (const b of places) {
       const inner = (t: StepTask) => t.position === 'innen';
       // außen gedreht: plan, längs oder Kontur
-      const outer = (t: StepTask) => (t.kind === 'plan' || t.kind === 'laengs' || t.kind === 'kontur') && !inner(t);
+      const outer = (t: StepTask) => (t.kind === 'plan' || t.kind === 'laengs' || t.kind === 'konturabspanen') && !inner(t);
       const before =
+        // erst die Kontur, dann die Zyklen, die sich auf sie beziehen
+        (a.t.kind === 'kontur' && (b.t.kind === 'konturabspanen' || b.t.kind === 'konturstechen')) ||
+        (a.t.kind === 'konturstechen' && a.t.machining === 'schruppen' && b.t.kind === 'konturstechen' && b.t.machining === 'schlichten') ||
         (b.t.kind === 'abstechen' && a.t.kind !== 'abstechen') ||
         // beim Schruppen die Planfläche vor dem Mantel
         (a.t.kind === 'plan' && a.t.machining === 'schruppen' && outer(b.t) && b.t.kind !== 'plan' && b.t.machining === 'schruppen') ||
@@ -232,10 +239,23 @@ export function buildProgram(name: string, header: ProgramHeader, task: ProgramT
           transition: value > 0 ? { mode: field('tMode') === 'radius' ? 'radius' : 'chamfer', value } : none,
         };
       });
+      const name = t.fields.find((f) => f.key === 'name')?.value;
       return {
-        kind: 'kontur', tool: String(tool), edge: 1, F: get('F', 0.2), speedMode: mode, speed: get('speed', 200), machining: t.machining ?? 'schruppen',
-        XA: get('XA', header.XA), X0: get('X0', 0), Z0: get('Z0', 0), elements, infeed: get('infeed', 1.5), UX: get('UX', 0.2), UZ: get('UZ', 0.1),
+        kind: 'kontur', name: typeof name === 'string' ? name : 'KONTUR_1', ...(t.position === 'innen' ? { position: 'innen' as const } : {}),
+        X0: get('X0', 0), Z0: get('Z0', 0), elements,
       } satisfies KonturStep;
+    }
+    if (t.kind === 'konturstechen') {
+      return {
+        kind: 'konturstechen', tool: String(tool), edge: 1, F: get('F', 0.08), speedMode: mode, speed: get('speed', 120), machining: t.machining ?? 'schruppen',
+        XA: get('XA', header.XA), infeed: get('infeed', 0), UX: get('UX', 0.1), UZ: get('UZ', 0.1),
+      } satisfies KonturStechenStep;
+    }
+    if (t.kind === 'konturabspanen') {
+      return {
+        kind: 'konturabspanen', tool: String(tool), edge: 1, F: get('F', 0.2), speedMode: mode, speed: get('speed', 200), machining: t.machining ?? 'schruppen',
+        XA: get('XA', header.XA), infeed: get('infeed', 1.5), UX: get('UX', 0.2), UZ: get('UZ', 0.1),
+      } satisfies KonturAbspanenStep;
     }
     if (t.kind === 'einstechen') {
       return { kind: 'stechen', operation: 'einstechen', tool: String(tool), edge: 1, F: get('F', 0.12), speedMode: mode, speed: get('speed', 1200), X1: get('X1', 0), X2: get('X2', 0), Z0: get('Z0', 0), B: get('B', 3), XR: 0, SR: 0, edges: [none, none, none, none] } satisfies StechenStep;

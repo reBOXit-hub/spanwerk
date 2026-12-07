@@ -283,7 +283,7 @@ function coneElements(): FieldTask[] {
   ];
 }
 
-/** Lektion 10: Kegelzapfen, Kontur geschruppt und geschlichtet */
+/** Lektion Konturdrehen: Kegelzapfen, eine Kontur, daran geschruppt und geschlichtet */
 export const CONE: ProgramTask = {
   partId: 'kegelzapfen',
   header: [
@@ -294,34 +294,36 @@ export const CONE: ProgramTask = {
   steps: [
     faceRough(25, 1),
     {
-      id: 'kontur-schruppen', label: 'Kontur schruppen', kind: 'kontur', machining: 'schruppen',
+      id: 'kontur', label: 'Kontur', kind: 'kontur', machining: null,
+      fields: [
+        f('X0', 'X0 (Start-Ø)', 12, 'die Kontur beginnt an der Planfläche mit dem kleinen Kegel-Ø 12'),
+        f('Z0', 'Z0 (Start Z)', 0, 'die Kontur beginnt an der fertigen Planfläche'),
+        ...coneElements(),
+      ],
+    },
+    {
+      id: 'kontur-schruppen', label: 'Abspanen Kontur schruppen', kind: 'konturabspanen', machining: 'schruppen',
       fields: [
         ROUGH,
         f('F', 'F (Vorschub)', 0.25, 'zum Schruppen sind 0,15 bis 0,35 mm je Umdrehung üblich', 0.15, 0.35),
         CONST_V,
         f('speed', 'V (Schnittgeschwindigkeit)', 220, 'für diesen Stahl passen etwa 180 bis 280 m/min', 150, 280),
         f('XA', 'XA (Rohteil-Ø)', 25, 'von der Stange Ø 25 aus wird geschruppt'),
-        f('X0', 'X0 (Start-Ø)', 12, 'die Kontur beginnt an der Planfläche mit dem kleinen Kegel-Ø 12'),
-        f('Z0', 'Z0 (Start Z)', 0, 'die Kontur beginnt an der fertigen Planfläche'),
-        ...coneElements(),
         f('infeed', 'D (Zustellung)', 1.5, 'so tief geht ein Schnitt, gemessen am Radius', 0.5, 3),
         f('UX', 'UX (Aufmaß X)', 0.2, 'das bleibt fürs Schlichten stehen', 0.1, 0.4),
         f('UZ', 'UZ (Aufmaß Z)', 0.1, 'das bleibt fürs Schlichten stehen', 0.05, 0.3),
       ],
     },
-    faceFine(25, 1),
     {
-      id: 'kontur-schlichten', label: 'Kontur schlichten', kind: 'kontur', machining: 'schlichten',
+      id: 'kontur-schlichten', label: 'Abspanen Kontur schlichten', kind: 'konturabspanen', machining: 'schlichten',
       fields: [
         FINE,
         f('F', 'F (Vorschub)', 0.1, 'kleiner Vorschub, glatte Fläche', 0.05, 0.16),
         CONST_V,
         f('speed', 'V (Schnittgeschwindigkeit)', 240, 'beim Schlichten darf es schneller drehen', 160, 290),
-        f('X0', 'X0 (Start-Ø)', 12, 'dieselbe Kontur wie beim Schruppen'),
-        f('Z0', 'Z0 (Start Z)', 0, 'dieselbe Kontur wie beim Schruppen'),
-        ...coneElements(),
       ],
     },
+    faceFine(25, 1),
     partOff(25, -28, 'der Zapfen ist 28 mm lang, hier ist seine Rückseite'),
   ],
 };
@@ -340,6 +342,42 @@ export const GROOVE: ProgramTask = {
         f('X2', 'X2 (Grund-Ø)', 20, 'so tief geht die Nut, X ist immer ein Durchmesser'),
         f('Z0', 'Z0 (Kante)', -10, 'die rechte Kante der Nut liegt 10 mm hinter der Planfläche'),
         f('B', 'B (Breite)', 4, 'die Nut ist 4 mm breit und damit breiter als die 3-mm-Schneide'),
+      ],
+    },
+  ],
+};
+
+/** Lektion „Stechen an der Kontur“: Nut mit 45°-Flanken in einem freien Programm (Rohteil Ø 25) */
+export const CONTOUR_GROOVE: ProgramTask = {
+  partId: '',
+  header: [],
+  steps: [
+    {
+      id: 'kontur', label: 'Kontur der Nut', kind: 'kontur', machining: null,
+      fields: [
+        f('X0', 'X0 (Start-Ø)', 25, 'die Nut beginnt oben am Rohteil-Ø 25'),
+        f('Z0', 'Z0 (Start Z)', -8, 'die rechte obere Kante der Nut liegt 8 mm hinter der Planfläche'),
+        f('elementCount', 'Elemente', 3, 'rechte Flanke, Grund und linke Flanke: drei Geraden'),
+        ...element(1, 19, -11, 'die rechte Flanke fällt unter 45° auf den Grund Ø 19: 3 mm tief, 3 mm nach links'),
+        ...element(2, 19, -15, 'der Grund ist 4 mm breit'),
+        ...element(3, 25, -18, 'die linke Flanke steigt unter 45° wieder auf Ø 25'),
+      ],
+    },
+    {
+      id: 'stechen-schruppen', label: 'Stechen Kontur schruppen', kind: 'konturstechen', machining: 'schruppen',
+      fields: [
+        tool('ABSTECHER_3', 'der Stechmeißel ist 3 mm breit und passt in den 4 mm breiten Grund'),
+        f('F', 'F (Vorschub)', 0.08, 'beim Stechen ist die ganze Schneide im Eingriff, darum wenig Vorschub', 0.04, 0.12),
+        f('XA', 'XA (Rohteil-Ø)', 25, 'eingestochen wird vom Rohteil-Ø 25 aus'),
+        f('UX', 'UX (Aufmaß X)', 0.1, 'das bleibt am Grund fürs Schlichten stehen', 0.05, 0.3),
+        f('UZ', 'UZ (Aufmaß Z)', 0.1, 'das bleibt an den Flanken fürs Schlichten stehen', 0.05, 0.3),
+      ],
+    },
+    {
+      id: 'stechen-schlichten', label: 'Stechen Kontur schlichten', kind: 'konturstechen', machining: 'schlichten',
+      fields: [
+        tool('ABSTECHER_3', 'derselbe Stechmeißel fährt die Flanken mit seinen Ecken nach'),
+        f('F', 'F (Vorschub)', 0.05, 'zum Schlichten noch feiner', 0.03, 0.08),
       ],
     },
   ],

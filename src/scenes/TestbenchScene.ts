@@ -1,6 +1,7 @@
 import * as Phaser from 'phaser';
 import { PALETTE, toColorNumber } from '../art/palette';
-import { describeStep, drillTipZ, type BohrenStep, type Program, type ProgramHeader, type ProgramStep } from '../cnc/program';
+import { contourFor, describeStep, drillTipZ, isContourCycle, type BohrenStep, type KonturStep, type Program, type ProgramHeader, type ProgramStep } from '../cnc/program';
+import { resolveContour } from '../cnc/contour';
 import { activeTreatment, cornerContour, edgeCorners } from '../cnc/edges';
 import { cuttingSpeed, spindleSpeed } from '../cnc/formulas';
 import { cuttingDiameter, effectiveRpm, feedRateAt, rapidMoveTime, simulateProgram, type SimulationResult } from '../cnc/simulator';
@@ -264,7 +265,7 @@ export class TestbenchScene extends Phaser.Scene {
   private makeView(h: ProgramHeader, program: Program): ViewTransform {
     const ok = [h.ZI, h.ZA, h.XA].every(Number.isFinite) && h.ZA > h.ZI && h.XA > 0;
     if (!ok) return new ViewTransform(this.viewRect, -50, 10, 20);
-    const z0s = program.steps.map((s) => s.Z0).filter(Number.isFinite);
+    const z0s = program.steps.flatMap((s) => ('Z0' in s ? [s.Z0] : [])).filter(Number.isFinite);
     const zMax = Math.max(h.ZA, ...z0s) + 6;
     // links noch ein Stück Spindelrohr hinter den Backen zeigen
     const zMin = (Number.isFinite(h.ZB) ? h.ZB : h.ZI) - CHUCK.jawLength - 6;
@@ -307,6 +308,14 @@ export class TestbenchScene extends Phaser.Scene {
 
     const focusStep = request.focusStep;
     const edgeStep = typeof focusStep === 'number' ? program.steps[focusStep] : undefined;
+    // Kontur und ihre Zyklen: die Kontur am Werkstück, beim Zyklus dazu seine Schnittbahnen
+    if (typeof focusStep === 'number' && edgeStep) {
+      const ref = edgeStep.kind === 'kontur' ? edgeStep : isContourCycle(edgeStep) ? contourFor(program.steps, focusStep) : null;
+      if (isContourCycle(edgeStep) && !request.tutorial) {
+        for (const move of result.toolpath?.moves ?? []) if (move.stepIndex === focusStep) this.drawMove(move, 0.8);
+      }
+      if (ref) this.drawContour(ref, labels);
+    }
     if (edgeStep) this.drawEdgeMarkers(edgeStep, request.focusField, labels);
     if (edgeStep?.kind === 'bohren' && !result.crash) this.drawDrillTarget(edgeStep, labels);
 
@@ -570,6 +579,23 @@ export class TestbenchScene extends Phaser.Scene {
     const y2 = v.y(b.r - rho);
     if (move.type === 'eilgang') this.dashed(x1, y1, x2, y2, C.rapid, alpha);
     else this.line(x1, y1, x2, y2, C.feed, alpha);
+  }
+
+  /** Programmierte Kontur als Linie über dem Werkstück, mit Startpunkt und Namen */
+  private drawContour(step: KonturStep, labels: ViewLabel[]): void {
+    const inner = step.position === 'innen';
+    const resolved = resolveContour(step.X0, step.Z0, step.elements, inner);
+    const points = (resolved.error ? resolved.corners : resolved.points).map((p) => ({ z: p.z, r: inner ? -p.r : p.r }));
+    if (points.length === 0 || !points.every((p) => Number.isFinite(p.z) && Number.isFinite(p.r))) return;
+    const v = this.view;
+    for (let i = 1; i < points.length; i++) {
+      const a = points[i - 1]!;
+      const b = points[i]!;
+      this.line(v.x(a.z), v.y(a.r), v.x(b.z), v.y(b.r), C.focus, 1);
+    }
+    const start = points[0]!;
+    this.gfx.fillStyle(C.focus, 1).fillRect(Math.round(v.x(start.z)) - 1, Math.round(v.y(start.r)) - 1, 3, 3);
+    labels.push({ x: v.x(start.z) + 3, y: v.y(start.r) - 9, text: step.name, color: PALETTE.warnYellow });
   }
 
   private drawStepRegion(X0: number, Z0: number, X1: number, Z1: number): void {

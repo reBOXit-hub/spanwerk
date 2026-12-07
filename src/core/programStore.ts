@@ -1,5 +1,5 @@
 import type { ContourElement } from '../cnc/contour';
-import { createDefaultHeader, type AbspanenStep, type EdgeTreatment, type Program, type ProgramHeader, type ProgramStep, type StechenStep } from '../cnc/program';
+import { createDefaultHeader, nextContourName, type AbspanenStep, type EdgeTreatment, type KonturAbspanenStep, type KonturStep, type Program, type ProgramHeader, type ProgramStep, type SpeedMode, type StechenStep } from '../cnc/program';
 import {
   createTutorialT2,
   createTutorialT3Setup1,
@@ -84,7 +84,17 @@ function normalizeElements(value: unknown): ContourElement[] | null {
   return list;
 }
 
-function normalizeNewStep(value: Record<string, unknown>): ProgramStep | null | undefined {
+function normalizeContourCycle(value: Record<string, unknown>, speedMode: SpeedMode | null): KonturAbspanenStep | null {
+  const keys = ['edge', 'F', 'speed', 'XA', 'infeed', 'UX', 'UZ'];
+  if (typeof value.tool !== 'string' || !speedMode || !keys.every((k) => num(value[k]))) return null;
+  return {
+    kind: 'konturabspanen', tool: value.tool, edge: value.edge as number, F: value.F as number, speedMode, speed: value.speed as number,
+    machining: value.machining === 'schlichten' ? 'schlichten' : 'schruppen', XA: value.XA as number,
+    infeed: value.infeed as number, UX: value.UX as number, UZ: value.UZ as number,
+  };
+}
+
+function normalizeNewStep(value: Record<string, unknown>): ProgramStep | ProgramStep[] | null | undefined {
   const speedMode = value.speedMode === 'S' ? 'S' : value.speedMode === 'V' ? 'V' : null;
   if (value.kind === 'gewinde') {
     const keys = ['edge', 'speed', 'P', 'X0', 'Z0', 'Z1', 'H1', 'cuts', 'idle'];
@@ -107,19 +117,26 @@ function normalizeNewStep(value: Record<string, unknown>): ProgramStep | null | 
     return { kind: 'freistich', form: value.form, tool: value.tool, edge: value.edge as number, F: value.F as number, speedMode, speed: value.speed as number, X0: value.X0 as number, Z0: value.Z0 as number, P: value.P as number };
   }
   if (value.kind === 'kontur') {
-    const keys = ['edge', 'F', 'speed', 'XA', 'X0', 'Z0', 'infeed', 'UX', 'UZ'];
     const elements = normalizeElements(value.elements);
-    if (typeof value.tool !== 'string' || !speedMode || !elements || !keys.every((k) => num(value[k]))) return null;
-    return {
-      kind: 'kontur', ...(value.position === 'innen' ? { position: 'innen' as const } : {}), tool: value.tool, edge: value.edge as number, F: value.F as number, speedMode, speed: value.speed as number,
-      machining: value.machining === 'schlichten' ? 'schlichten' : 'schruppen', XA: value.XA as number, X0: value.X0 as number, Z0: value.Z0 as number,
-      elements, infeed: value.infeed as number, UX: value.UX as number, UZ: value.UZ as number,
+    if (!elements || !num(value.X0) || !num(value.Z0)) return null;
+    const contour: KonturStep = {
+      kind: 'kontur', name: typeof value.name === 'string' ? value.name : 'KONTUR_1', ...(value.position === 'innen' ? { position: 'innen' as const } : {}),
+      X0: value.X0, Z0: value.Z0, elements,
     };
+    // Früher war die Kontur ein Zyklus mit Werkzeug: Dann wird daraus Kontur + Abspanen Kontur
+    if (typeof value.tool !== 'string') return contour;
+    const cycle = normalizeContourCycle({ ...value, kind: 'konturabspanen' }, speedMode);
+    return cycle ? [contour, cycle] : null;
+  }
+  if (value.kind === 'konturabspanen') return normalizeContourCycle(value, speedMode);
+  if (value.kind === 'konturstechen') {
+    const cycle = normalizeContourCycle(value, speedMode);
+    return cycle ? { ...cycle, kind: 'konturstechen' } : null;
   }
   return undefined;
 }
 
-function normalizeStep(value: unknown): ProgramStep | null {
+function normalizeStep(value: unknown): ProgramStep | ProgramStep[] | null {
   if (!isRecord(value)) return null;
   const newer = normalizeNewStep(value);
   if (newer !== undefined) return newer;
@@ -221,7 +238,15 @@ function normalizeProgram(value: unknown): Program | null {
   if (!HEADER_NUMBERS.every((key) => typeof header[key] === 'number')) return null;
   const steps = value.steps.map(normalizeStep);
   if (steps.some((step) => step === null)) return null;
-  return { name: value.name, header: header as unknown as ProgramHeader, steps: steps as ProgramStep[] };
+  const flat = (steps as (ProgramStep | ProgramStep[])[]).flat();
+  // Alte Konturen hießen alle KONTUR_1: beim Umwandeln durchzählen
+  const names = new Set<string>();
+  for (const step of flat) {
+    if (step.kind !== 'kontur') continue;
+    if (names.has(step.name.toUpperCase())) step.name = nextContourName(flat.filter((s) => s !== step));
+    names.add(step.name.toUpperCase());
+  }
+  return { name: value.name, header: header as unknown as ProgramHeader, steps: flat };
 }
 
 function normalizeManagedProgram(value: unknown): ManagedProgram | null {

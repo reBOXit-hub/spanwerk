@@ -1,5 +1,5 @@
 import { TAP_CHAMFER_PITCHES, TOOL_CATALOG, type ToolCatalog, type ToolData } from '../data/tools';
-import { drillTipZ, type AbspanenStep, type BohrenStep, type EdgeTreatment, type FreistichStep, type GewindeBohrenStep, type GewindeStep, type KonturStep, type Program, type ProgramHeader, type SpeedMode, type StechenStep } from './program';
+import { contourFor, drillTipZ, type AbspanenStep, type BohrenStep, type EdgeTreatment, type FreistichStep, type GewindeBohrenStep, type GewindeStep, type KonturAbspanenStep, type KonturStechenStep, type KonturStep, type Program, type ProgramHeader, type SpeedMode, type StechenStep } from './program';
 import { offsetPath, resolveContour, roughPasses, type Pt } from './contour';
 import { shoulderProfile } from './partBuilder';
 import { threadInsertRadius } from '../data/norms';
@@ -227,11 +227,11 @@ function freistich(b: PathBuilder, h: ProgramHeader, s: FreistichStep, rho: numb
   b.rapid(b.pos.z + 0.3, b.pos.r);
 }
 
-/** Konturdrehen außen: achsparallel schruppen mit Aufmaß, dann ein Schnitt entlang der Kontur; schlichten nur entlang der Kontur */
-function kontur(b: PathBuilder, h: ProgramHeader, s: KonturStep, rho: number): void {
-  const inner = s.position === 'innen';
+/** Abspanen an einer Kontur: achsparallel schruppen mit Aufmaß, dann ein Schnitt entlang der Kontur; schlichten nur entlang der Kontur */
+function kontur(b: PathBuilder, h: ProgramHeader, s: KonturAbspanenStep, ref: KonturStep, rho: number): void {
+  const inner = ref.position === 'innen';
   // innen alles im gespiegelten Rahmen: Rohteil ist die Bohrung, das Material liegt wieder „unten“
-  const contour = resolveContour(s.X0, s.Z0, s.elements, inner);
+  const contour = resolveContour(ref.X0, ref.Z0, ref.elements, inner);
   if (contour.error) return;
   b.frame = inner ? -1 : 1;
   const raw = inner ? -s.XA / 2 : s.XA / 2;
@@ -257,6 +257,95 @@ function kontur(b: PathBuilder, h: ProgramHeader, s: KonturStep, rho: number): v
   for (const p of path) b.cut(p.z, p.r);
   b.rapid(b.pos.z + 0.3, b.fpos.r + 0.3);
   b.frame = 1;
+}
+
+/** Radius einer Kontur (Linienzug) bei z; an senkrechten Stücken der größte. Außerhalb: null */
+function profileAt(points: readonly Pt[], z: number): number | null {
+  let best: number | null = null;
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1]!;
+    const c = points[i]!;
+    const lo = Math.min(a.z, c.z);
+    const hi = Math.max(a.z, c.z);
+    if (z < lo - 1e-9 || z > hi + 1e-9) continue;
+    const r = hi - lo < 1e-9 ? Math.max(a.r, c.r) : a.r + ((c.r - a.r) * (z - a.z)) / (c.z - a.z);
+    best = best === null ? r : Math.max(best, r);
+  }
+  return best;
+}
+
+/** Abstand der Stützstellen beim Konturstechen (mm) */
+const GROOVE_SAMPLE = 0.05;
+
+/**
+ * Stechen an der Kontur (außen): Die Schneide ist ein flaches Rechteck der Breite w. Bei der Mitte zc kommt sie
+ * so tief, wie der höchste Konturpunkt unter ihr erlaubt (plus Aufmaß). Erst nebeneinander einstechen, dann die
+ * Kontur von beiden Seiten zum tiefsten Punkt hin nachfahren; beim Schruppen mit Aufmaß.
+ */
+function konturStechen(b: PathBuilder, h: ProgramHeader, s: KonturStechenStep, ref: KonturStep, rho: number, width: number): void {
+  const contour = resolveContour(ref.X0, ref.Z0, ref.elements);
+  if (contour.error || ref.position === 'innen') return;
+  const points = contour.points;
+  const raw = s.XA / 2;
+  const half = width / 2;
+  const rough = s.machining === 'schruppen';
+  const ux = rough ? s.UX : 0;
+  const uz = rough ? s.UZ : 0;
+  const zMin = Math.min(...points.map((p) => p.z));
+  const zMax = Math.max(...points.map((p) => p.z));
+  const radiusAt = (z: number) => profileAt(points, z) ?? raw;
+  /** Unterkante der Schneide, wenn ihre Mitte bei zc steht */
+  const floor = (zc: number): number => {
+    let top = -Infinity;
+    for (let z = zc - half - uz; z <= zc + half + uz + 1e-9; z += GROOVE_SAMPLE) top = Math.max(top, radiusAt(z));
+    for (const p of points) if (p.z >= zc - half - uz && p.z <= zc + half + uz) top = Math.max(top, p.r);
+    return Math.min(raw, top + ux);
+  };
+  // Bereich, in dem die Kontur unter dem Rohteil liegt
+  const deep: number[] = [];
+  for (let z = zMin; z <= zMax + 1e-9; z += GROOVE_SAMPLE) if (radiusAt(z) < raw - 1e-3) deep.push(z);
+  if (deep.length === 0) return;
+  const zl = deep[0]!;
+  const zr = deep.at(-1)!;
+  const top = raw + h.SC + rho;
+
+  if (rough) {
+    const span = Math.max(0, zr - zl - width);
+    const centers = [zr - half, ...splitCuts(span, width * 0.8).map((d) => zr - half - d)];
+    for (const zc of centers) {
+      const bottom = floor(zc);
+      if (bottom > raw - 1e-3) continue;
+      b.approach(zc, top);
+      const depth = raw - bottom;
+      const stops = s.infeed > 0 && s.infeed < depth ? splitCuts(depth, s.infeed) : [depth];
+      stops.forEach((stop, i) => {
+        b.cut(zc, raw - stop + rho);
+        // Spanbruch: kurz zurück, dann weiter
+        if (i < stops.length - 1) b.rapid(zc, raw - stop + rho + 0.5);
+      });
+      b.rapid(zc, top);
+    }
+  }
+
+  // Hüllkurve der Schneidenmitte entlang der Kontur, von links nach rechts
+  const path: Pt[] = [];
+  for (let zc = zl - half; zc <= zr + half + 1e-9; zc += GROOVE_SAMPLE * 2) path.push({ z: zc, r: floor(zc) + rho });
+  const simplified = path.filter((p, i) => {
+    const a = path[i - 1];
+    const c = path[i + 1];
+    if (!a || !c) return true;
+    return Math.abs((p.r - a.r) * (c.z - p.z) - (c.r - p.r) * (p.z - a.z)) > 1e-6;
+  });
+  const lowest = simplified.reduce((m, p, i) => (p.r < simplified[m]!.r - 1e-9 ? i : m), 0);
+  const halves = [simplified.slice(0, lowest + 1), simplified.slice(lowest).reverse()];
+  for (const part of halves) {
+    const first = part[0];
+    if (!first || part.length < 2) continue;
+    b.approach(first.z, top);
+    b.rapid(first.z, Math.min(top, first.r + 0.5));
+    for (const p of part) b.cut(p.z, p.r);
+    b.rapid(b.pos.z, top);
+  }
 }
 
 /** Teilt eine Strecke in gleich große Schnitte, keiner größer als maxStep. */
@@ -687,6 +776,10 @@ export function generateToolpath(program: Program, tools: ToolCatalog = TOOL_CAT
   const b = new PathBuilder({ z: h.ZT, r: h.XT / 2 });
 
   program.steps.forEach((step, index) => {
+    // Die Kontur selbst ist nur Geometrie: kein Werkzeug, keine Bewegung
+    if (step.kind === 'kontur') return;
+    const ref = step.kind === 'konturabspanen' || step.kind === 'konturstechen' ? contourFor(program.steps, index) : null;
+    if ((step.kind === 'konturabspanen' || step.kind === 'konturstechen') && !ref) return;
     b.stepIndex = index;
     const tool = tools.get(step.tool);
     if (!tool) {
@@ -696,7 +789,7 @@ export function generateToolpath(program: Program, tools: ToolCatalog = TOOL_CAT
       goToToolChangePoint(b, h);
       b.changeTool(tool.id, tool.noseRadius, tool.kind === 'drehen-innen' || tool.kind === 'gewinde-innen');
     }
-    const inner = (step.kind === 'abspanen' || step.kind === 'gewinde' || step.kind === 'kontur') && step.position === 'innen';
+    const inner = ((step.kind === 'abspanen' || step.kind === 'gewinde') && step.position === 'innen') || ref?.position === 'innen';
     b.feed = step.kind === 'gewinde' || step.kind === 'gewindebohren' ? step.P : step.F;
     b.speedMode = step.speedMode;
     b.speed = step.speed;
@@ -716,8 +809,10 @@ export function generateToolpath(program: Program, tools: ToolCatalog = TOOL_CAT
       gewinde(b, h, step);
     } else if (step.kind === 'freistich') {
       freistich(b, h, step, tool.noseRadius);
-    } else if (step.kind === 'kontur') {
-      kontur(b, h, step, tool.noseRadius);
+    } else if (step.kind === 'konturabspanen') {
+      kontur(b, h, step, ref!, tool.noseRadius);
+    } else if (step.kind === 'konturstechen') {
+      konturStechen(b, h, step, ref!, tool.noseRadius, tool.cuttingWidth);
     } else if (step.kind === 'gewindebohren') {
       gewindebohren(b, h, step);
     } else {

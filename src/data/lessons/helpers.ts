@@ -374,7 +374,11 @@ const TURNING_KEYS: Partial<Record<StepTask['kind'], string>> = { abstechen: 'so
 
 /** Softkeys zum Anlegen eines Zyklus: erst die Gruppe im Hauptmenü, dann der Zyklus */
 function newCycleMarks(menu: string, task: StepTask): readonly string[] {
-  if (task.kind === 'kontur') return menu === 'main' ? ['soft:Kontur drehen'] : ['soft:Zurück'];
+  if (task.kind === 'kontur' || task.kind === 'konturabspanen' || task.kind === 'konturstechen') {
+    if (menu === 'main') return ['soft:Kontur drehen'];
+    if (menu !== 'kontur') return ['soft:Zurück'];
+    return [task.kind === 'kontur' ? 'soft:Neue Kontur' : task.kind === 'konturstechen' ? 'soft:Stechen' : 'soft:Abspanen'];
+  }
   if (task.kind === 'bohren') return menu === 'main' ? ['soft:Bohren'] : menu === 'bohren' ? ['soft:Bohren mittig'] : ['soft:Zurück'];
   if (menu === 'main') return ['soft:Drehen'];
   if (menu !== 'drehen') return ['soft:Zurück'];

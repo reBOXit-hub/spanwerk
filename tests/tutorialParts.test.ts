@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { measurePart } from '../src/cnc/measurement';
 import { simulateProgram } from '../src/cnc/simulator';
+import type { StechenStep } from '../src/cnc/program';
 import { StockProfile } from '../src/cnc/stock';
 import { createTutorialT2, createTutorialT3Setup1, createTutorialT3Setup2, EXAMPLE_MATERIAL_ID } from '../src/data/examplePrograms';
 import { findPart } from '../src/data/parts';
@@ -10,7 +11,7 @@ describe('Tutorialteile M2', () => {
     const program = createTutorialT2();
     const result = simulateProgram(program, { materialId: EXAMPLE_MATERIAL_ID });
     const part = findPart('anschlagbolzen')!;
-    const cutoff = program.steps.find((step) => step.kind === 'stechen' && step.operation === 'abstechen');
+    const cutoff = program.steps.find((step): step is StechenStep => step.kind === 'stechen' && step.operation === 'abstechen');
 
     expect(result.valid).toBe(true);
     expect(result.crash).toBeNull();

@@ -246,8 +246,7 @@ describe('Konturdrehen', () => {
       { kind: 'gerade', X: 22, Z: -18, A: null, R: 0, transition: { mode: 'none', value: 0 } },
     ];
     const kontur = (machining: 'schruppen' | 'schlichten', tool: string): ProgramStep => ({
-      kind: 'kontur', tool, edge: 1, F: machining === 'schruppen' ? 0.25 : 0.08, speedMode: 'V', speed: 220, machining, XA: 26, X0: 0, Z0: 0,
-      elements,
+      kind: 'konturabspanen', tool, edge: 1, F: machining === 'schruppen' ? 0.25 : 0.08, speedMode: 'V', speed: 220, machining, XA: 26,
       infeed: 1.5, UX: 0.2, UZ: 0.1,
     });
     const program: Program = {
@@ -256,8 +255,9 @@ describe('Konturdrehen', () => {
       steps: [
         turn({ direction: 'plan', X0: 28, Z0: 1, X1: -1.6, Z1: 0, infeed: 1, UX: 0, UZ: 0 }),
         turn({ X0: 26, X1: 22, Z1: -32, UX: 0, UZ: 0 }),
-        { ...kontur('schruppen', 'SCHRUPPER_80'), X0: 12 } as ProgramStep,
-        { ...kontur('schlichten', 'SCHLICHTER_35'), X0: 12 } as ProgramStep,
+        { kind: 'kontur', name: 'KEGEL', X0: 12, Z0: 0, elements },
+        kontur('schruppen', 'SCHRUPPER_80'),
+        kontur('schlichten', 'SCHLICHTER_35'),
         partOff(-28.2, 0),
       ],
     };
@@ -279,7 +279,7 @@ import { generatePart, parseGeneratedId } from '../src/cnc/partGenerator';
 import { layoutDrawing } from '../src/ui/drawingLayout';
 import { ORDER_PARTS } from '../src/data/orderParts';
 import { parseLibrary, createDefaultTestbenchState } from '../src/core/programStore';
-import { createDefaultFreistich, createDefaultGewinde, createDefaultKontur } from '../src/cnc/program';
+import { createDefaultFreistich, createDefaultGewinde, createDefaultKontur, createDefaultKonturAbspanen } from '../src/cnc/program';
 
 describe('Kapitel 1: neue Merkmale nach Tagen', () => {
   const featureDay = (book: OrderBook, feature: string) => {
@@ -335,14 +335,65 @@ describe('Kapitel 1: neue Merkmale nach Tagen', () => {
   });
 });
 
+describe('Nut mit schrägen Flanken (Konturnut)', () => {
+  it('Laufrollenachse: Zeichnung, Merkmal, und mit Kontur + Stechen gedreht passen alle Maße', () => {
+    const part = findPart('tt-1068')!;
+    expect(part.features).toEqual(['konturnut']);
+    // das Stechwerkzeug muss in den Grund passen: oben 10 mm, unten 4 mm
+    expect(part.grooveWidth).toBeCloseTo(4, 3);
+    expect(part.notes?.map((n) => n.text)).toContain('Flanken 45°');
+    expect(part.dimensions.find((d) => d.id === 'groove-width')).toMatchObject({ nominal: 10, atTop: true });
+    const groove: ContourElement[] = [
+      { kind: 'gerade', X: 19, Z: -11, A: null, R: 0, transition: { mode: 'none', value: 0 } },
+      { kind: 'gerade', X: 19, Z: -15, A: null, R: 0, transition: { mode: 'none', value: 0 } },
+      { kind: 'gerade', X: 25, Z: -18, A: null, R: 0, transition: { mode: 'none', value: 0 } },
+    ];
+    const stechen = (machining: 'schruppen' | 'schlichten'): ProgramStep => ({
+      kind: 'konturstechen', tool: 'ABSTECHER_3', edge: 1, F: machining === 'schruppen' ? 0.08 : 0.05, speedMode: 'V', speed: 100, machining, XA: 25, infeed: 0, UX: 0.1, UZ: 0.1,
+    });
+    const program: Program = {
+      name: 'ROLLE',
+      header: { ...createDefaultHeader(), XA: 27, ZA: 1, ZI: -70, ZB: -40, XRA: 32 },
+      steps: [
+        turn({ direction: 'plan', X0: 29, Z0: 1, X1: -1.6, Z1: 0, infeed: 1, UX: 0, UZ: 0 }),
+        turn({ X0: 27, X1: 25, Z1: -32, UX: 0, UZ: 0, edges: [{ mode: 'chamfer', value: 1 }, { mode: 'none', value: 0 }, { mode: 'none', value: 0 }] as [EdgeTreatment, EdgeTreatment, EdgeTreatment] }),
+        { kind: 'kontur', name: 'NUT', X0: 25, Z0: -8, elements: groove },
+        stechen('schruppen'),
+        stechen('schlichten'),
+        partOff(-28.2, 0, 25),
+      ],
+    };
+    const result = simulateProgram(program, { materialId: '11SMnPb30', tools: featureTools });
+    expect(result.issues.filter((i) => i.severity === 'fehler').map((i) => i.message)).toEqual([]);
+    expect(result.crash, JSON.stringify(result.crash)).toBeNull();
+    const made = partedPart(result.stock)!;
+    for (const r of measurePart({ ...part, dimensions: dimensionsForSetup(part, 1) }, made.stock)) expect(r.status, `${r.dimension.id}: ${r.actual}`).toBe('passend');
+    expect(findFormError(part, made.stock, false)).toBeNull();
+  });
+});
+
 describe('Neue Schritte speichern', () => {
   it('lädt Gewinde, Freistich und Kontur unverändert wieder', () => {
     const library = createDefaultTestbenchState();
     const file = library.managerPrograms[0]!;
-    file.program.steps.push(createDefaultGewinde('innen'), createDefaultFreistich(file.program.header), createDefaultKontur(file.program.header));
+    file.program.steps.push(createDefaultGewinde('innen'), createDefaultFreistich(file.program.header), createDefaultKontur(file.program.header), createDefaultKonturAbspanen(file.program.header));
     const loaded = parseLibrary(JSON.parse(JSON.stringify(library)))!;
-    const steps = loaded.managerPrograms[0]!.program.steps.slice(-3);
-    expect(steps).toEqual(file.program.steps.slice(-3));
+    const steps = loaded.managerPrograms[0]!.program.steps.slice(-4);
+    expect(steps).toEqual(file.program.steps.slice(-4));
+  });
+
+  it('teilt den alten Kontur-Zyklus mit Werkzeug in Kontur und Abspanen Kontur', () => {
+    const library = createDefaultTestbenchState();
+    const file = library.managerPrograms[0]!;
+    const contour = createDefaultKontur(file.program.header);
+    const cycle = createDefaultKonturAbspanen(file.program.header);
+    const old = (machining: string) => ({ position: 'innen', X0: contour.X0, Z0: contour.Z0, elements: contour.elements, ...cycle, machining });
+    const raw = JSON.parse(JSON.stringify(library));
+    raw.managerPrograms[0].program.steps = [old('schruppen'), old('schlichten')].map((s) => ({ ...s, kind: 'kontur' }));
+    const steps = parseLibrary(raw)!.managerPrograms[0]!.program.steps;
+    expect(steps.map((s) => s.kind)).toEqual(['kontur', 'konturabspanen', 'kontur', 'konturabspanen']);
+    expect(steps.flatMap((s) => (s.kind === 'kontur' ? [s.name, s.position] : []))).toEqual(['KONTUR_1', 'innen', 'KONTUR_2', 'innen']);
+    expect(steps[3]).toMatchObject({ kind: 'konturabspanen', machining: 'schlichten', tool: cycle.tool });
   });
 });
 
@@ -565,8 +616,8 @@ describe('Konturdrehen innen', () => {
       { kind: 'gerade', X: 12, Z: -12, A: null, R: 0, transition: { mode: 'none', value: 0 } },
     ];
     const inner = (machining: 'schruppen' | 'schlichten'): ProgramStep => ({
-      kind: 'kontur', position: 'innen', tool: 'BOHRSTANGE_8', edge: 1, F: machining === 'schruppen' ? 0.1 : 0.06, speedMode: 'V', speed: 200, machining,
-      XA: 12, X0: 19, Z0: 0, elements, infeed: 0.8, UX: 0.1, UZ: 0.1,
+      kind: 'konturabspanen', tool: 'BOHRSTANGE_8', edge: 1, F: machining === 'schruppen' ? 0.1 : 0.06, speedMode: 'V', speed: 200, machining,
+      XA: 12, infeed: 0.8, UX: 0.1, UZ: 0.1,
     });
     const program: Program = {
       name: 'KEGELBUCHSE',
@@ -576,6 +627,7 @@ describe('Konturdrehen innen', () => {
         turn({ X0: 32, X1: 30, Z1: -29, UX: 0, UZ: 0 }),
         turn({ tool: 'SCHLICHTER_35', machining: 'schlichten', F: 0.08, speed: 250, X0: 30, X1: 30, Z0: 0, Z1: -29, UX: 0, UZ: 0, edges: [{ mode: 'chamfer', value: 1 }, { mode: 'none', value: 0 }, { mode: 'none', value: 0 }] as [EdgeTreatment, EdgeTreatment, EdgeTreatment] }),
         drill({ tool: 'BOHRER_12', Z1: -30, infeed: 10, speed: 30, F: 0.15 }),
+        { kind: 'kontur', name: 'INNENKEGEL', position: 'innen', X0: 19, Z0: 0, elements },
         inner('schruppen'),
         inner('schlichten'),
         partOff(-25.2, 10, 32),
@@ -595,14 +647,17 @@ describe('Konturdrehen innen', () => {
       { kind: 'gerade', X: 14, Z: -2, A: null, R: 0, transition: { mode: 'none', value: 0 } },
       { kind: 'gerade', X: 20, Z: -3, A: null, R: 0, transition: { mode: 'none', value: 0 } },
     ];
-    const step: ProgramStep = { kind: 'kontur', position: 'innen', tool: 'BOHRSTANGE_8', edge: 1, F: 0.08, speedMode: 'V', speed: 200, machining: 'schlichten', XA: 12, X0: 14, Z0: 0, elements, infeed: 1, UX: 0, UZ: 0 };
-    const issues = simulateProgram({ name: 'X', header: { ...createDefaultHeader(), XA: 32 }, steps: [step] }, { materialId: '11SMnPb30', tools: innerTools }).issues;
+    const steps: ProgramStep[] = [
+      { kind: 'kontur', name: 'K', position: 'innen', X0: 14, Z0: 0, elements },
+      { kind: 'konturabspanen', tool: 'BOHRSTANGE_8', edge: 1, F: 0.08, speedMode: 'V', speed: 200, machining: 'schlichten', XA: 12, infeed: 1, UX: 0, UZ: 0 },
+    ];
+    const issues = simulateProgram({ name: 'X', header: { ...createDefaultHeader(), XA: 32 }, steps }, { materialId: '11SMnPb30', tools: innerTools }).issues;
     expect(issues.some((i) => i.message.includes('Freiwinkel'))).toBe(true);
   });
 });
 
 describe('Innengewinde und Innenkonturen in Aufträgen', () => {
-  it('bringt gebohrte Innengewinde ab Tag 5, Innenkonturen ab Tag 7, gedrehte Innengewinde ab Tag 8', () => {
+  it('bringt gebohrte Innengewinde ab Tag 5, Innenkonturen und Konturnuten ab Tag 7, gedrehte Innengewinde ab Tag 8', () => {
     for (const seed of [2, 31, 500]) {
       const book = new OrderBook(seed);
       book.reputation = 0.5;
@@ -612,6 +667,7 @@ describe('Innengewinde und Innenkonturen in Aufträgen', () => {
       expect(first('gewindebohren'), `Seed ${seed}`).toBe(5);
       expect(first('innenkontur'), `Seed ${seed}`).toBe(7);
       expect(first('gewinde-innen'), `Seed ${seed}`).toBe(8);
+      expect(first('konturnut'), `Seed ${seed}`).toBe(7);
     }
   });
 

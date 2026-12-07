@@ -36,6 +36,7 @@ export const FEATURE_DAYS: Readonly<Record<PartFeature, number>> = {
   innenkontur: 7,
   'gewinde-innen': 8,
   dick: 6,
+  konturnut: 7,
 };
 
 /** Erster Auftrag mit einem neuen Merkmal: einer dieser Kunden mit diesem Teil (nicht zweimal hintereinander derselbe Kunde) */
@@ -52,6 +53,8 @@ export const FIRST_FEATURE_ORDERS: readonly { feature: PartFeature; customer: st
   { feature: 'gewindebohren', customer: 'brinkmann', part: 'hb-0079', quantity: 3 },
   { feature: 'innenkontur', customer: 'lindqvist', part: 'sl-241', quantity: 2 },
   { feature: 'innenkontur', customer: 'brinkmann', part: 'hb-0085', quantity: 3 },
+  { feature: 'konturnut', customer: 'lindqvist', part: 'sl-248', quantity: 3 },
+  { feature: 'konturnut', customer: 'tornow', part: 'tt-1068', quantity: 2 },
 
   { feature: 'gewinde-innen', customer: 'haaken', part: 'bw-090', quantity: 2 },
   { feature: 'gewinde-innen', customer: 'haaken', part: 'bw-090', quantity: 3 },

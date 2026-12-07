@@ -134,7 +134,7 @@ export function estimatePrice(part: PartDefinition, quantity: number): number {
   const extra = (f: PartFeature, minutes: number) => (features.includes(f) ? minutes : 0);
   const pieceTime = 4 + 1.2 * sections + (part.grooveWidth ? 1.5 : 0) + (two ? 5 : 0)
     + extra('bohrung', 2.5) + extra('innendrehen', 2) + extra('gewinde', 3) + extra('freistich', 1) + extra('kontur', 2)
-    + extra('gewindebohren', 1.5) + extra('innenkontur', 2) + extra('gewinde-innen', 3.5);
+    + extra('gewindebohren', 1.5) + extra('innenkontur', 2) + extra('gewinde-innen', 3.5) + extra('konturnut', 2);
   const cost = matCost + setupTime / quantity + pieceTime + 1.5;
   return Math.round(cost * (1.45 + 0.08 * part.difficulty) * 2) / 2;
 }

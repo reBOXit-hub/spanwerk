@@ -13,6 +13,7 @@ import { lengthError, trueToolLengths } from '../src/cnc/toolTruth';
 import { clampBlank, dimensionsForSetup, extractPart, setup2Outline, turnAround } from '../src/cnc/workpiece';
 import { createTutorialT2, createTutorialT3Setup1, createTutorialT3Setup2, EXAMPLE_MATERIAL_ID } from '../src/data/examplePrograms';
 import { BAUER_DL180 } from '../src/data/machines';
+import type { AbspanenStep } from '../src/cnc/program';
 import { findPart } from '../src/data/parts';
 
 const TOOLS = ['SCHRUPPER_80', 'SCHLICHTER_35', 'ABSTECHER_3'];
@@ -389,7 +390,7 @@ describe('Programm einfahren', () => {
   it('lässt ein fehlerhaftes Programm crashen und nennt den Schritt', () => {
     const job = jobT2();
     // Z0 liegt 4 mm im Material: Beim Längsdrehen stellt das Werkzeug dort im Eilgang zu
-    job.program.steps[1]!.Z0 = -4;
+    (job.program.steps[1] as AbspanenStep).Z0 = -4;
     const s = session(job);
     setUp(s);
     ok(s.setMode('AUTO'));
@@ -407,7 +408,7 @@ describe('Programm einfahren', () => {
 
   it('nach einem Revolver-Crash muss nur das gecrashte Werkzeug neu vermessen werden', () => {
     const job = jobT2();
-    job.program.steps[1]!.Z0 = -4;
+    (job.program.steps[1] as AbspanenStep).Z0 = -4;
     const s = session(job);
     setUp(s);
     ok(s.setMode('AUTO'));
@@ -490,7 +491,7 @@ describe('Programm einfahren', () => {
 
   it('meldet Überlast als Funken und lässt die Schneide bei starker Überlast brechen', () => {
     const tooFast = { ...jobT2(), materialId: 'C45' };
-    for (const step of tooFast.program.steps) if (step.speedMode === 'V') step.speed = 320;
+    for (const step of tooFast.program.steps) if (step.kind !== 'kontur' && step.speedMode === 'V') step.speed = 320;
     const s = session(tooFast);
     setUp(s);
     ok(s.setMode('AUTO'));
@@ -506,7 +507,7 @@ describe('Programm einfahren', () => {
     expect(s.describeOverload(overload)).toMatch(/^N1 .*SCHRUPPER_80: Schnittgeschwindigkeit zu hoch \(vc \d+ m\/min, erlaubt 220\)$/);
 
     const tooMuch = jobT2();
-    tooMuch.program.steps[0]!.F = 0.9;
+    (tooMuch.program.steps[0] as AbspanenStep).F = 0.9;
     const b = session(tooMuch);
     setUp(b);
     ok(b.setMode('AUTO'));
@@ -611,7 +612,7 @@ describe('Werkzeug fehlt im Revolver', () => {
     const run = s.run!;
     expect(run.missingTool).toBe('ABSTECHER_3');
     // gedreht ist schon, abgestochen noch nicht; das alte Werkzeug bleibt in Arbeitsstellung
-    expect(s.job!.program.steps[run.stepIndex]!.tool).toBe('ABSTECHER_3');
+    expect((s.job!.program.steps[run.stepIndex] as AbspanenStep).tool).toBe('ABSTECHER_3');
     expect(s.toolId).not.toBe('ABSTECHER_3');
     expect(s.spindle.on).toBe(false);
     expect(s.events.some((e) => e.type === 'meldung' && e.text.includes('Stopp beim Werkzeugwechsel'))).toBe(true);

@@ -206,23 +206,33 @@ export interface FreistichStep {
   P: number;
 }
 
-/** Konturdrehen außen: Kontur aus Elementen, geschruppt (achsparallel, mit Aufmaß) oder geschlichtet */
+/**
+ * Kontur: nur die Geometrie mit Namen, ohne Werkzeug und ohne Bewegung. Die Konturzyklen darunter
+ * (Abspanen Kontur, Stechen Kontur) beziehen sich auf sie.
+ */
 export interface KonturStep {
   kind: 'kontur';
-  /** außen (Drehmeißel) oder innen (Bohrstange); fehlt = außen */
+  /** Name der Kontur, im Programm eindeutig */
+  name: string;
+  /** außen am Werkstück oder innen in der Bohrung; fehlt = außen */
   position?: TurningPosition;
+  /** Startpunkt der Kontur */
+  X0: number;
+  Z0: number;
+  elements: ContourElement[];
+}
+
+/** Abspanen an der Kontur darüber: achsparallel schruppen (mit Aufmaß) oder entlang der Kontur schlichten */
+export interface KonturAbspanenStep {
+  kind: 'konturabspanen';
   tool: string;
   edge: number;
   F: number;
   speedMode: SpeedMode;
   speed: number;
   machining: Machining;
-  /** Rohteil-Ø an dieser Stelle; von dort wird geschruppt */
+  /** Rohteil-Ø an dieser Stelle (innen: Ø der vorhandenen Bohrung); von dort wird geschruppt */
   XA: number;
-  /** Startpunkt der Kontur */
-  X0: number;
-  Z0: number;
-  elements: ContourElement[];
   /** Zustellung (Radiusmaß), Schlichtaufmaß in X (Radius) und Z */
   infeed: number;
   UX: number;
@@ -249,7 +259,90 @@ export interface GewindeBohrenStep {
   Z1: number;
 }
 
-export type ProgramStep = AbspanenStep | StechenStep | BohrenStep | GewindeStep | FreistichStep | KonturStep | GewindeBohrenStep;
+/**
+ * Stechen an der Kontur darüber (Konturstechen): Mit dem Stechmeißel nebeneinander einstechen bis zur
+ * Kontur plus Aufmaß, dann die Kontur mit allen Flanken nachfahren. Für Nuten mit schrägen Flanken oder Radien.
+ */
+export interface KonturStechenStep {
+  kind: 'konturstechen';
+  tool: string;
+  edge: number;
+  F: number;
+  speedMode: SpeedMode;
+  speed: number;
+  machining: Machining;
+  /** Rohteil-Ø: von hier wird eingestochen */
+  XA: number;
+  /** größte Tiefe je Stich (Radiusmaß) mit Spanbruch dazwischen; 0 = in einem Zug */
+  infeed: number;
+  /** Schlichtaufmaß in X (Radius) und Z */
+  UX: number;
+  UZ: number;
+}
+
+export type ProgramStep = AbspanenStep | StechenStep | BohrenStep | GewindeStep | FreistichStep | KonturStep | KonturAbspanenStep | KonturStechenStep | GewindeBohrenStep;
+/** Schritte mit Werkzeug (alles außer der Kontur selbst) */
+export type MachiningStep = Exclude<ProgramStep, KonturStep>;
+/** Zyklen, die sich auf eine Kontur beziehen */
+export type ContourCycle = KonturAbspanenStep | KonturStechenStep;
+
+export function isMachining(step: ProgramStep): step is MachiningStep {
+  return step.kind !== 'kontur';
+}
+
+export function isContourCycle(step: ProgramStep): step is ContourCycle {
+  return step.kind === 'konturabspanen' || step.kind === 'konturstechen';
+}
+
+/**
+ * Kontur, auf die sich der Konturzyklus an dieser Stelle bezieht: die nächste Kontur darüber. Andere
+ * Konturzyklen dazwischen gehören mit dazu; steht ein anderer Zyklus dazwischen, fehlt die Referenz (null).
+ */
+export function contourFor(steps: readonly ProgramStep[], index: number): KonturStep | null {
+  for (let i = index - 1; i >= 0; i--) {
+    const step = steps[i]!;
+    if (step.kind === 'kontur') return step;
+    if (!isContourCycle(step)) return null;
+  }
+  return null;
+}
+
+/** Platz in der Klammer, die eine Kontur mit ihren Zyklen verbindet */
+export type ContourLink = 'first' | 'mid' | 'last';
+
+/** Je Schritt sein Platz in einer Kontur-Klammer (nur, wenn die Kontur mindestens einen Zyklus hat) */
+export function contourLinks(steps: readonly ProgramStep[]): (ContourLink | undefined)[] {
+  const links: (ContourLink | undefined)[] = steps.map(() => undefined);
+  steps.forEach((step, i) => {
+    if (step.kind !== 'kontur') return;
+    let end = i;
+    while (end + 1 < steps.length && isContourCycle(steps[end + 1]!)) end++;
+    if (end === i) return;
+    for (let k = i; k <= end; k++) links[k] = k === i ? 'first' : k === end ? 'last' : 'mid';
+  });
+  return links;
+}
+
+/** Werkzeug eines Schritts; die Kontur hat keins */
+export function stepTool(step: ProgramStep): string | null {
+  return step.kind === 'kontur' ? null : step.tool;
+}
+
+/** Arbeitsschritte mit Werkzeug, mit ihrem Index im Programm */
+export function machiningSteps(program: Program): { step: MachiningStep; index: number }[] {
+  return program.steps.flatMap((step, index) => (isMachining(step) ? [{ step, index }] : []));
+}
+
+/** Gültiger Konturname: Buchstabe vorn, dann Buchstaben, Ziffern oder _, höchstens 12 Zeichen */
+export const CONTOUR_NAME = /^[A-Za-zÄÖÜäöü][A-Za-zÄÖÜäöü0-9_]{0,11}$/;
+
+/** Nächster freier Name KONTUR_1, KONTUR_2 … */
+export function nextContourName(steps: readonly ProgramStep[]): string {
+  const used = new Set(steps.flatMap((s) => (s.kind === 'kontur' ? [s.name.toUpperCase()] : [])));
+  let n = 1;
+  while (used.has(`KONTUR_${n}`)) n++;
+  return `KONTUR_${n}`;
+}
 /** Schritte mit Fasen/Radien an den Ecken */
 export type EdgedStep = AbspanenStep | StechenStep;
 
@@ -366,12 +459,21 @@ export function createDefaultFreistich(header: ProgramHeader): FreistichStep {
   return { kind: 'freistich', form: 'DIN76', tool: 'SCHLICHTER_35', edge: 1, F: 0.08, speedMode: 'V', speed: 180, X0: Math.min(header.XA, 10), Z0: -15, P: 1.5 };
 }
 
-export function createDefaultKontur(header: ProgramHeader): KonturStep {
+export function createDefaultKontur(header: ProgramHeader, name = 'KONTUR_1'): KonturStep {
   return {
-    kind: 'kontur', tool: 'SCHRUPPER_80', edge: 1, F: 0.25, speedMode: 'V', speed: 220, machining: 'schruppen', XA: header.XA, X0: 0, Z0: 0,
+    kind: 'kontur', name, X0: 0, Z0: 0,
     elements: [{ kind: 'gerade', X: header.XA - 6, Z: 0, A: null, R: 0, transition: { mode: 'none', value: 0 } }, { kind: 'gerade', X: null, Z: -10, A: 10, R: 0, transition: { mode: 'none', value: 0 } }],
-    infeed: 1.5, UX: 0.2, UZ: 0.1,
   };
+}
+
+export function createDefaultKonturStechen(header: ProgramHeader): KonturStechenStep {
+  return { kind: 'konturstechen', tool: 'ABSTECHER_3', edge: 1, F: 0.08, speedMode: 'V', speed: 120, machining: 'schruppen', XA: header.XA, infeed: 0, UX: 0.1, UZ: 0.1 };
+}
+
+export function createDefaultKonturAbspanen(header: ProgramHeader, inner = false): KonturAbspanenStep {
+  return inner
+    ? { kind: 'konturabspanen', tool: 'BOHRSTANGE_8', edge: 1, F: 0.15, speedMode: 'V', speed: 150, machining: 'schruppen', XA: 10, infeed: 0.8, UX: 0.2, UZ: 0.1 }
+    : { kind: 'konturabspanen', tool: 'SCHRUPPER_80', edge: 1, F: 0.25, speedMode: 'V', speed: 220, machining: 'schruppen', XA: header.XA, infeed: 1.5, UX: 0.2, UZ: 0.1 };
 }
 
 export function createDefaultGewindeBohren(): GewindeBohrenStep {
@@ -452,7 +554,9 @@ export function validateProgram(
     else if (step.kind === 'stechen') validateStechen(step, index, h, tools, issues);
     else if (step.kind === 'gewinde') validateGewinde(step, index, h, tools, issues);
     else if (step.kind === 'freistich') validateFreistich(step, index, h, tools, issues);
-    else if (step.kind === 'kontur') validateKontur(step, index, h, tools, issues);
+    else if (step.kind === 'kontur') validateKontur(step, index, program.steps, h, issues);
+    else if (step.kind === 'konturabspanen') validateKonturAbspanen(step, index, program.steps, tools, issues);
+    else if (step.kind === 'konturstechen') validateKonturStechen(step, index, program.steps, tools, issues);
     else if (step.kind === 'gewindebohren') validateGewindeBohren(step, index, tools, issues);
     else validateBohren(step, index, tools, issues);
   });
@@ -746,18 +850,44 @@ function validateFreistich(s: FreistichStep, index: number, h: ProgramHeader, to
   if ((tool.insertAngle ?? 80) > 55 && tool.insertAngle !== 0) add('warnung', 'T', `${nr}: Mit der ${tool.insertAngle}°-Platte kommt die Nebenschneide nicht in den Auslauf. Nimm eine 35°- oder 55°-Platte.`);
 }
 
-function validateKontur(s: KonturStep, index: number, h: ProgramHeader, tools: ToolCatalog, issues: Issue[]): void {
+function validateKontur(s: KonturStep, index: number, steps: readonly ProgramStep[], h: ProgramHeader, issues: Issue[]): void {
   const add = (severity: Severity, field: string | null, message: string) => issues.push({ severity, step: index, field, message });
   const nr = `Schritt ${index + 1}`;
-  if (![s.F, s.speed, s.XA, s.X0, s.Z0, s.infeed, s.UX, s.UZ].every(Number.isFinite)) {
-    add('fehler', null, `${nr}: Alle Maße und Schnittwerte müssen gültige Zahlen sein.`);
+  if (!CONTOUR_NAME.test(s.name)) add('fehler', 'name', `${nr}: Der Konturname „${s.name}“ geht nicht. Buchstabe vorn, dann Buchstaben, Ziffern oder _, höchstens 12 Zeichen.`);
+  else if (steps.some((other, i) => i !== index && other.kind === 'kontur' && other.name.toUpperCase() === s.name.toUpperCase())) {
+    add('fehler', 'name', `${nr}: Die Kontur „${s.name}“ gibt es schon. Jede Kontur braucht einen eigenen Namen.`);
+  }
+  if (![s.X0, s.Z0].every(Number.isFinite) || s.elements.some((e) => e.X !== null && !Number.isFinite(e.X) || e.Z !== null && !Number.isFinite(e.Z))) {
+    add('fehler', null, `${nr}: In der Kontur steht keine gültige Zahl.`);
     return;
   }
   const inner = s.position === 'innen';
+  const contour = resolveContour(s.X0, s.Z0, s.elements, inner);
+  if (contour.error) {
+    add('fehler', `e${contour.error.element + 1}${contour.error.field}`, `${nr}: ${contour.error.message}`);
+    return;
+  }
+  const lowest = Math.min(...contour.points.map((p) => p.z));
+  // innen spannen die Backen außen: Die Bohrung darf auch hinter ZB weitergehen
+  if (!inner && lowest < h.ZB - 1e-9) add('fehler', null, `${nr}: Die Kontur reicht hinter die Bearbeitungsgrenze ZB = ${fmt(h.ZB)}.`);
+  const next = steps[index + 1];
+  if (!next || !isContourCycle(next)) add('hinweis', null, `${nr}: Die Kontur ${s.name} wird noch nicht bearbeitet. Setz darunter einen Konturzyklus (Kontur drehen → Abspanen).`);
+}
+
+function validateKonturAbspanen(s: KonturAbspanenStep, index: number, steps: readonly ProgramStep[], tools: ToolCatalog, issues: Issue[]): void {
+  const add = (severity: Severity, field: string | null, message: string) => issues.push({ severity, step: index, field, message });
+  const nr = `Schritt ${index + 1}`;
+  if (![s.F, s.speed, s.XA, s.infeed, s.UX, s.UZ].every(Number.isFinite)) {
+    add('fehler', null, `${nr}: Alle Maße und Schnittwerte müssen gültige Zahlen sein.`);
+    return;
+  }
+  const ref = contourFor(steps, index);
+  if (!ref) add('fehler', null, `${nr}: Konturreferenz fehlt. Direkt darüber muss eine Kontur stehen (oder weitere Konturzyklen zu ihr).`);
+  const inner = ref?.position === 'innen';
   const tool = tools.get(s.tool);
   if (!tool) add('fehler', 'T', `${nr}: Werkzeug „${s.tool}“ gibt es nicht.`);
-  else if (inner && tool.kind !== 'drehen-innen') add('fehler', 'T', `${nr}: Konturdrehen innen braucht eine Bohrstange.`);
-  else if (!inner && tool.kind !== 'drehen-aussen') add('fehler', 'T', `${nr}: Konturdrehen außen braucht einen Drehmeißel außen.`);
+  else if (inner && tool.kind !== 'drehen-innen') add('fehler', 'T', `${nr}: Die Kontur ${ref?.name ?? ''} liegt innen, dafür braucht es eine Bohrstange.`);
+  else if (!inner && tool.kind !== 'drehen-aussen') add('fehler', 'T', `${nr}: Abspanen an der Kontur außen braucht einen Drehmeißel außen.`);
   if (inner && tool?.kind === 'drehen-innen') {
     const minBore = boringBarGeometry(tool.diameter ?? 8).minBore;
     if (s.XA < minBore - 1e-9) add('fehler', 'XA', `${nr}: ${tool.id} passt erst in eine Bohrung ab Ø ${fmt(minBore)}; XA ist der Ø der vorhandenen Bohrung.`);
@@ -771,25 +901,59 @@ function validateKontur(s: KonturStep, index: number, h: ProgramHeader, tools: T
     else if (tool && s.infeed > tool.maxDepth + 1e-9) add('warnung', 'infeed', `${nr}: D = ${fmt(s.infeed)} mm ist für ${tool.id} zu viel (höchstens ${fmt(tool.maxDepth)} mm).`);
     if (s.UX < 0 || s.UZ < 0) add('fehler', 'UX', `${nr}: Aufmaße dürfen nicht negativ sein.`);
   }
-  if (s.elements.some((e) => e.X !== null && !Number.isFinite(e.X) || e.Z !== null && !Number.isFinite(e.Z))) {
-    add('fehler', null, `${nr}: In der Kontur steht keine gültige Zahl.`);
-    return;
+  if (!ref) return;
+  const contour = resolveContour(ref.X0, ref.Z0, ref.elements, inner);
+  // Fehler in der Kontur meldet die Kontur selbst
+  if (contour.error) return;
+  for (const p of checkContour(contour, ref.elements, tool?.insertAngle ?? null, tool?.noseRadius ?? 0)) {
+    add(p.severity, 'T', `${nr} (${ref.name}): ${p.message}`);
   }
-  const contour = resolveContour(s.X0, s.Z0, s.elements, inner);
-  if (contour.error) {
-    add('fehler', `e${contour.error.element + 1}${contour.error.field}`, `${nr}: ${contour.error.message}`);
-    return;
-  }
-  for (const p of checkContour(contour, s.elements, tool?.insertAngle ?? null, tool?.noseRadius ?? 0)) {
-    add(p.severity, p.element === null ? null : `e${p.element + 1}X`, `${nr}: ${p.message}`);
-  }
-  const lowest = Math.min(...contour.points.map((p) => p.z));
-  // innen spannen die Backen außen: Die Bohrung darf auch hinter ZB weitergehen
-  if (!inner && lowest < h.ZB - 1e-9) add('fehler', null, `${nr}: Die Kontur reicht hinter die Bearbeitungsgrenze ZB = ${fmt(h.ZB)}.`);
   const highest = Math.max(...contour.points.map((p) => 2 * p.r));
   if (!inner && s.machining === 'schruppen' && s.XA < highest - 1e-6) add('hinweis', 'XA', `${nr}: XA ist kleiner als der größte Ø der Kontur (${fmt(highest)}); dort wird nichts geschruppt.`);
   const smallest = Math.min(...contour.points.map((p) => -2 * p.r));
   if (inner && s.machining === 'schruppen' && s.XA > smallest + 1e-6) add('hinweis', 'XA', `${nr}: Die Bohrung (XA) ist schon größer als der kleinste Ø der Kontur (${fmt(smallest)}); dort wird nichts geschruppt.`);
+}
+
+function validateKonturStechen(s: KonturStechenStep, index: number, steps: readonly ProgramStep[], tools: ToolCatalog, issues: Issue[]): void {
+  const add = (severity: Severity, field: string | null, message: string) => issues.push({ severity, step: index, field, message });
+  const nr = `Schritt ${index + 1}`;
+  if (![s.F, s.speed, s.XA, s.infeed, s.UX, s.UZ].every(Number.isFinite)) {
+    add('fehler', null, `${nr}: Alle Maße und Schnittwerte müssen gültige Zahlen sein.`);
+    return;
+  }
+  const ref = contourFor(steps, index);
+  if (!ref) add('fehler', null, `${nr}: Konturreferenz fehlt. Direkt darüber muss eine Kontur stehen (oder weitere Konturzyklen zu ihr).`);
+  else if (ref.position === 'innen') add('fehler', null, `${nr}: Stechen an der Kontur geht nur außen; ${ref.name} liegt innen.`);
+  const tool = tools.get(s.tool);
+  if (!tool) add('fehler', 'T', `${nr}: Werkzeug „${s.tool}“ gibt es nicht.`);
+  else if (tool.kind !== 'abstecher') add('fehler', 'T', `${nr}: Stechen an der Kontur braucht ein Stechwerkzeug.`);
+  if (s.edge !== 1) add('fehler', 'D', `${nr}: Das Werkzeug hat nur die Schneide D1.`);
+  if (s.F <= 0) add('fehler', 'F', `${nr}: Der Vorschub F muss größer als 0 sein.`);
+  else if (tool && (s.F < tool.feedRange[0] || s.F > tool.feedRange[1])) add('warnung', 'F', `${nr}: F = ${fmt(s.F)} mm/U liegt außerhalb des Werkzeugbereichs.`);
+  if (s.speed <= 0) add('fehler', s.speedMode, `${nr}: ${s.speedMode} muss größer als 0 sein.`);
+  if (s.infeed < 0) add('fehler', 'infeed', `${nr}: Die Tiefe je Stich darf nicht negativ sein (0 = in einem Zug).`);
+  if (s.UX < 0 || s.UZ < 0) add('fehler', 'UX', `${nr}: Aufmaße dürfen nicht negativ sein.`);
+  if (!ref || ref.position === 'innen') return;
+  const contour = resolveContour(ref.X0, ref.Z0, ref.elements);
+  if (contour.error) return;
+  const raw = s.XA / 2;
+  const deep = contour.points.filter((p) => p.r < raw - 1e-6);
+  if (deep.length === 0) {
+    add('hinweis', 'XA', `${nr}: Die Kontur ${ref.name} liegt nirgends unter XA = Ø ${fmt(s.XA)}; da wird nichts gestochen.`);
+    return;
+  }
+  const width = grooveOpening(contour.points, raw);
+  if (tool?.kind === 'abstecher' && width !== null && tool.cuttingWidth > width + 1e-6) {
+    add('fehler', 'T', `${nr}: ${tool.id} ist ${fmt(tool.cuttingWidth)} mm breit, die Nut am Grund nur ${fmt(width)} mm. Nimm ein schmaleres Stechwerkzeug.`);
+  }
+}
+
+/** Breite einer Nut am Grund (Bereich, in dem die Kontur ihren kleinsten Radius hat); null = keine geschlossene Nut */
+export function grooveOpening(points: readonly { z: number; r: number }[], raw: number): number | null {
+  const lowest = Math.min(...points.map((p) => p.r));
+  const bottom = points.filter((p) => p.r < lowest + 0.01);
+  if (bottom.length === 0 || lowest >= raw) return null;
+  return Math.max(...bottom.map((p) => p.z)) - Math.min(...bottom.map((p) => p.z));
 }
 
 function validateEdgeTreatments(edges: readonly EdgeTreatment[], count: number, index: number, issues: Issue[]): void {
@@ -822,7 +986,9 @@ export function describeStep(step: ProgramStep): string {
   if (step.kind === 'gewindebohren') return 'Gewinde mittig';
   if (step.kind === 'gewinde') return `Gewinde ${step.position === 'innen' ? 'innen' : 'außen'}`;
   if (step.kind === 'freistich') return step.form === 'DIN76' ? 'Freistich DIN 76' : `Freistich Form ${step.form}`;
-  if (step.kind === 'kontur') return `Kontur ${step.machining === 'schruppen' ? '▽' : '▽▽▽'}`;
+  if (step.kind === 'kontur') return `Kontur ${step.name}${step.position === 'innen' ? ' innen' : ''}`;
+  if (step.kind === 'konturabspanen') return `Abspanen Kontur ${step.machining === 'schruppen' ? '▽' : '▽▽▽'}`;
+  if (step.kind === 'konturstechen') return `Stechen Kontur ${step.machining === 'schruppen' ? '▽' : '▽▽▽'}`;
   if (step.kind === 'stechen') return step.operation === 'abstechen' ? 'Abstechen' : 'Einstechen';
   const symbol = step.machining === 'schruppen' ? '▽' : '▽▽▽';
   const dir = step.direction === 'laengs' ? 'längs' : 'plan';

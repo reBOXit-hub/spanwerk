@@ -98,6 +98,28 @@ export function faceMove(c: StepContext): { text: string; key: string } | null {
   return d < lo ? { text: `Etwas zu tief: mit +X zurück, bis X zwischen ${lo} und ${hi} steht (gerade ${Math.round(d)}).`, key: 'panel:+X' } : null;
 }
 
+/** Bis zu diesem Abstand (mm) fährt man mit 0,1 an die Fläche, danach mit 0,01 */
+export const SCRATCH_SWITCH = 0.5;
+
+/**
+ * Ankratzen mit dem Handrad in Z: Heinz nennt den Abstand und die passende Schrittweite. Bis etwa 0,5 mm vor
+ * der Fläche mit 0,1 je Raste, danach auf 0,01 umschalten und Raste für Raste heran, bis ein Span fliegt.
+ */
+export function scratchWheel(c: StepContext, gapZ: number | null): { text: string | null; mark: string } {
+  const control = c.ui.control;
+  if (control?.wheelAxis !== 'Z') return { text: 'Stell das Handrad auf Achse Z.', mark: 'panel:Z' };
+  const step = control.wheelStep;
+  if (gapZ === null) return { text: null, mark: 'sel:.mc-wheel' };
+  const left = formatDecimal(Math.max(0, gapZ), 2);
+  if (gapZ > SCRATCH_SWITCH) {
+    if (step > 0.1) return { text: `Noch ${left} mm. Mit 1 mm je Raste fährst du schnell zu weit: Stell den Schritt auf 0,1.`, mark: 'panel:0,1' };
+    if (step < 0.1) return { text: `Noch ${left} mm. Mit 0,1 geht es schneller, bis etwa 0,5 mm vor der Fläche; erst dann 0,01.`, mark: 'panel:0,1' };
+    return { text: `Noch ${left} mm. Mit 0,1 heran bis etwa 0,5 mm vor der Fläche, dann auf 0,01 umschalten.`, mark: 'sel:.mc-wheel' };
+  }
+  if (step > 0.01) return { text: `Nur noch ${left} mm: Jetzt auf 0,01 umschalten, sonst schneidest du gleich ein Zehntel ab.`, mark: 'panel:0,01' };
+  return { text: `Noch ${left} mm. Mit 0,01 Raste für Raste weiter, bis ein feiner Span fliegt.`, mark: 'sel:.mc-wheel' };
+}
+
 /** Nächster Handgriff am Messtaster: hinfahren, Achse wählen, NC-Start */
 export function probeMove(c: StepContext): { text: string; key: string } | null {
   const s = c.game.session;

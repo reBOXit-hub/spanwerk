@@ -49,7 +49,7 @@ export const LESSON_9: Lesson = {
     }),
     {
       id: 'ablauf', goal: 'So entsteht eine Buchse', place: 'programm', mood: 'zeigt', teaches: ['bohren', 'innendrehen', 'schruppen-schlichten'],
-      voll: 'Außen wie beim Bolzen: erst plan, dann den Mantel, jeweils schruppen und schlichten. Gebohrt wird erst danach, auf der fertigen Planfläche läuft der Bohrer gerade. Dann kommt innen die Bohrstange, abgestochen wird zuletzt.',
+      voll: 'Außen wie beim Bolzen: erst schruppen, plan vor längs, dann schlichten. Gebohrt wird erst danach, auf der fertigen Planfläche läuft der Bohrer gerade. Dann kommt innen die Bohrstange, abgestochen wird zuletzt.',
       normal: 'Erst außen fertig, dann bohren, dann innen drehen, zuletzt abstechen.',
     },
     cycleStep(BUSH, 0, {
@@ -58,14 +58,14 @@ export const LESSON_9: Lesson = {
       teaches: ['planen'],
     }),
     cycleStep(BUSH, 1, {
-      voll: 'Und die Planfläche schlichten. Auf dieser Fläche setzt gleich der Bohrer an.',
-      normal: 'Planfläche schlichten.',
-      teaches: ['planen'],
-    }),
-    cycleStep(BUSH, 2, {
       voll: 'Den Mantel auf Ø 22 schruppen, 24 mm lang: 20 mm Buchse, 3 mm Abstecher, 1 mm Luft.',
       normal: 'Den Mantel auf Ø 22 schruppen.',
       teaches: ['laengsdrehen'],
+    }),
+    cycleStep(BUSH, 2, {
+      voll: 'Alles geschruppt: jetzt die Planfläche schlichten. Auf dieser Fläche setzt gleich der Bohrer an.',
+      normal: 'Planfläche schlichten.',
+      teaches: ['planen'],
     }),
     cycleStep(BUSH, 3, {
       voll: 'Den Mantel schlichten, vorn mit der Fase 1 × 45° an Kante 1.',

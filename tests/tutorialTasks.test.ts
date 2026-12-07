@@ -57,10 +57,10 @@ describe('Aufgabenprüfung', () => {
 
   it('nennt genau das falsche Feld mit Begründung', () => {
     const p = program();
-    const step = p.steps[2]!;
+    const step = p.steps[1]!;
     if (step.kind === 'abspanen') step.X1 = 10;
-    expect(stepDone(p, BOLT.steps[2]!)).toBe(false);
-    const found = findStep(p, BOLT.steps[2]!)!;
+    expect(stepDone(p, BOLT.steps[1]!)).toBe(false);
+    const found = findStep(p, BOLT.steps[1]!)!;
     expect(found.deviations.map((d) => d.field.key)).toEqual(['X1']);
     expect(describeDeviation(found.deviations[0]!, true)).toBe('X1 (Fertig-Ø) steht auf 10, gebraucht wird 20: die Zeichnung verlangt Ø 20, und X ist immer ein Durchmesser.');
     expect(describeDeviation(found.deviations[0]!, false)).not.toContain('gebraucht wird');

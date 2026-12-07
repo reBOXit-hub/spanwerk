@@ -643,7 +643,7 @@ export class MachineUI {
       if (this.panelMode === 'werkstueck') {
         if (s.autoZeroPossible) return 'Von der Stange reicht „Auto“: Backenkante plus Bearbeitungsmaß. Von Hand geht es auch.';
         if (s.scratchDepth > 0.1) return `Du hast schon ${fixed(s.scratchDepth, 2)} mm weggenommen. Zieh das vom Aufmaß ab, sonst wird das Teil zu kurz.`;
-        return s.contact ? 'Angekratzt! Trag ein, wie viel Aufmaß hier noch steht, und setze den Nullpunkt.' : 'Spindel an, mit dem Handrad in −Z langsam an die Planfläche, bis Späne fliegen. Dann das Aufmaß eintragen.';
+        return s.contact ? 'Angekratzt! Trag ein, wie viel Aufmaß hier noch steht, und setze den Nullpunkt.' : 'Spindel an, Handrad auf Z: mit Schritt 0,1 bis etwa 0,5 mm vor die Planfläche, dann auf 0,01 umschalten und langsam heran, bis Späne fliegen. Dann das Aufmaß eintragen.';
       }
       if (this.panelMode === 'tsm') return 'T antippen und Werkzeug wählen, dann „Übernehmen“. Mit S läuft die Spindel los, ohne S wird nur gewechselt. Reset schaltet sie aus.';
       if (!s.clamp || s.clamp.remainder) return load;
@@ -1320,7 +1320,7 @@ export class MachineUI {
         el('td', undefined, name),
         el('td', undefined, thread ? (d.inner ? '6H (Lehrdorn)' : '6g (Lehrring)') : `${num(d.nominal, 2)} ${tolerance}`),
         el('td', undefined, row.reading === null ? '–' : thread ? gaugeText(d.inner === true, row.status) : fixed(row.reading, 2)),
-        el('td', row.status === null ? 'mc-dim' : hint ? 'mc-hint' : good ? 'mc-ok' : 'mc-bad', row.status === null ? 'offen' : hint ? 'Hinweis' : STATUS_TEXT[row.status]),
+        el('td', row.status === null ? 'mc-dim' : hint ? 'mc-hint' : good ? 'mc-ok' : 'mc-bad', row.status === null ? 'offen' : hint ? 'Hinweis' : row.carried ? `${STATUS_TEXT[row.status]} (1. Sp.)` : STATUS_TEXT[row.status]),
       );
       table.append(tr);
       // Zwischenmaß: Aufmaß für die zweite Seite eigens ausweisen

@@ -867,14 +867,19 @@ describe('Ausschuss', () => {
     expect(extraSteps(program, SPACER_1)).toEqual([2]);
   });
 
-  it('will erst die Planfläche, dann längs, schlichten nach schruppen und abstechen zuletzt', () => {
+  it('will erst schruppen (plan vor längs), dann schlichten in beliebiger Folge, abstechen zuletzt', () => {
     const program = buildProgram('A', { ...createDefaultHeader(), XA: 30, ZB: -26, ZI: -46 }, CAP_1);
-    const [planRough, planFine, turnRough, turnFine, cut] = program.steps;
+    const [planRough, turnRough, planFine, turnFine, cut] = program.steps;
     expect(programDone(program, CAP_1)).toBe(true);
-    program.steps = [planRough!, turnRough!, planFine!, turnFine!, cut!];
-    expect(orderProblem(program, CAP_1)).toEqual({ earlier: 2, later: 1 });
-    program.steps = [planFine!, planRough!, turnRough!, turnFine!, cut!];
+    // die Schlichtschnitte dürfen auch andersherum kommen
+    program.steps = [planRough!, turnRough!, turnFine!, planFine!, cut!];
+    expect(orderProblem(program, CAP_1)).toBeNull();
+    // beim Schruppen die Planfläche vor dem Mantel
+    program.steps = [turnRough!, planRough!, planFine!, turnFine!, cut!];
     expect(orderProblem(program, CAP_1)).toEqual({ earlier: 1, later: 0 });
+    // nicht schruppen, schlichten und dann wieder schruppen
+    program.steps = [planRough!, planFine!, turnRough!, turnFine!, cut!];
+    expect(orderProblem(program, CAP_1)).toEqual({ earlier: 2, later: 1 });
     program.steps = [planRough!, turnRough!, cut!, planFine!, turnFine!];
     expect(programDone(program, CAP_1)).toBe(false);
   });

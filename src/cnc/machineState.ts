@@ -16,11 +16,15 @@ export interface SavedInspection {
   readings: Record<string, number>;
   decision: Decision;
   finished: boolean;
+  /** aus der 1. Spannung übernommene Maße */
+  carried?: string[];
 }
 
 export interface SavedHalf {
   stock: RawProfile;
   allowance: number | null;
+  /** Messwerte der 1. Spannung (fehlen bei älteren Spielständen) */
+  measured?: Record<string, number>;
 }
 
 export interface SavedClamp {
@@ -74,7 +78,8 @@ export interface SavedMachine {
 export function saveInspection(i: PartInspection): SavedInspection {
   const readings: Record<string, number> = {};
   for (const row of i.rows) if (row.reading !== null) readings[row.dimension.id] = row.reading;
-  return { nr: i.nr, partId: i.partId, side: i.side, stock: i.stock.saveRaw(), readings, decision: i.decision, finished: i.finished };
+  const carried = i.rows.filter((r) => r.carried).map((r) => r.dimension.id);
+  return { nr: i.nr, partId: i.partId, side: i.side, stock: i.stock.saveRaw(), readings, decision: i.decision, finished: i.finished, ...(carried.length > 0 ? { carried } : {}) };
 }
 
 export function loadInspection(saved: SavedInspection): PartInspection | null {
@@ -87,6 +92,7 @@ export function loadInspection(saved: SavedInspection): PartInspection | null {
     if (reading === undefined) continue;
     row.reading = reading;
     row.status = judge(reading, row.lowerLimit, row.upperLimit);
+    if (Array.isArray(saved.carried) && saved.carried.includes(row.dimension.id)) row.carried = true;
   }
   inspection.decision = saved.decision;
   inspection.finished = saved.finished;
@@ -109,7 +115,9 @@ function isRaw(v: unknown): v is RawProfile {
 }
 
 const isPoint = (v: unknown): v is { x: number; z: number } => isRecord(v) && isNumber(v.x) && isNumber(v.z);
-const isHalf = (v: unknown): v is SavedHalf => isRecord(v) && isRaw(v.stock) && (v.allowance === null || isNumber(v.allowance));
+/** Messwerte: Kennung → Zahl */
+export const isReadings = (v: unknown): v is Record<string, number> => isRecord(v) && Object.values(v).every(isNumber);
+const isHalf = (v: unknown): v is SavedHalf => isRecord(v) && isRaw(v.stock) && (v.allowance === null || isNumber(v.allowance)) && (v.measured === undefined || isReadings(v.measured));
 
 function isInspection(v: unknown): v is SavedInspection {
   return (

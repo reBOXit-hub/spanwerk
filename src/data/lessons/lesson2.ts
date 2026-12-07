@@ -1,6 +1,6 @@
 import { formatDecimal } from '../../core/decimal';
 import { LEAVE, type Lesson, type StepContext } from '../../core/tutorial';
-import { atControl, beforeFace, clamped, doorShut, faceMove, inJog, scratchRange, tsmAdvice, tsmDone, tsmMarks, wheelArrow } from './helpers';
+import { scratchWheel, atControl, beforeFace, clamped, doorShut, faceMove, inJog, scratchRange, tsmAdvice, tsmDone, tsmMarks, wheelArrow } from './helpers';
 
 const front = (c: StepContext) => c.game.session.clamp?.stock.materialFront() ?? 0;
 const gap = (c: StepContext) => c.game.session.realGap();
@@ -108,15 +108,15 @@ export const LESSON_2: Lesson = {
     },
     {
       id: 'ankratzen', goal: 'Kratz mit dem Handrad die Planfläche an', place: 'jog', teaches: ['handrad', 'ankratzen'],
-      voll: 'Jetzt kommt das Handrad: Wähl Achse Z und Schritt 0,1. Dreh das Mausrad nach unten, bis ein feiner Span fliegt und ich „Kontakt“ rufe. Näher als so tastet man sich nie im Eilgang heran.',
-      normal: 'Handrad auf Z und Schritt 0,1 stellen, dann langsam an die Planfläche drehen, bis Späne fliegen.',
+      voll: 'Jetzt kommt das Handrad: Achse Z, Schritt 0,1, und dreh das Mausrad nach unten. Ab etwa 0,5 mm vor der Fläche schaltest du auf 0,01 und tastest dich Raste für Raste heran, bis ein feiner Span fliegt und ich „Kontakt“ rufe. So kratzt du nur ein paar Hundertstel ab.',
+      normal: 'Handrad auf Z und 0,1 bis etwa 0,5 mm vor der Fläche, dann auf 0,01 umschalten und langsam heran, bis Späne fliegen.',
       advice: (c) => {
         const g = gap(c);
         if (!beforeFace(c) && g && g.Z > 0.3) return faceMove(c)?.text ?? null;
-        if (!g || c.ui.control?.wheelAxis !== 'Z' || g.Z < 0.05) return null;
-        return `Noch ${formatDecimal(g.Z, 1)} mm bis zur Fläche.`;
+        if (!g || g.Z < 0.005) return null;
+        return scratchWheel(c, g.Z).text;
       },
-      marks: (c) => (!beforeFace(c) && (gap(c)?.Z ?? 0) > 0.3 && faceMove(c) ? [faceMove(c)!.key] : wheelMarks(c)),
+      marks: (c) => (!beforeFace(c) && (gap(c)?.Z ?? 0) > 0.3 && faceMove(c) ? [faceMove(c)!.key] : [scratchWheel(c, gap(c)?.Z ?? null).mark]),
       arrow: (c) => (c.ui.control?.wheelAxis === 'Z' ? wheelArrow('Z', -1, 'Handrad −Z') : null),
       done: (c) => c.since('kontakt-Z') > 0,
       requires: ['tuer-zu', 'spannen', 'tsm'],

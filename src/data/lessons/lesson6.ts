@@ -4,7 +4,7 @@ import { formatDecimal } from '../../core/decimal';
 import { buildProgram, programDone } from '../../core/programTasks';
 import type { Game } from '../../core/game';
 import type { Lesson, LessonStep, StepContext } from '../../core/tutorial';
-import { activeProgram, badParts, barSetupSteps, beforeFace, benchMarks, cycleStep, doorShut, faceMove, firstProgramId, headerStep, isScrap, lastProblems, newProgramMarks, onPart, ownProgram, programAdvice, programMarks, programValues, runInSteps, secondProgramId, tsmAdvice, tsmDone, tsmMarks, wheelArrow } from './helpers';
+import { scratchWheel, activeProgram, badParts, barSetupSteps, beforeFace, benchMarks, cycleStep, doorShut, faceMove, firstProgramId, headerStep, isScrap, lastProblems, newProgramMarks, onPart, ownProgram, programAdvice, programMarks, programValues, runInSteps, secondProgramId, tsmAdvice, tsmDone, tsmMarks, wheelArrow } from './helpers';
 import { BOLT, SPACER_1, SPACER_2 } from './tasks';
 
 const PART = 'distanzbolzen';
@@ -256,19 +256,19 @@ export const LESSON_6: Lesson = {
     },
     {
       id: 'ankratzen2', goal: 'Kratz mit dem Handrad die Planfläche an', place: 'jog', teaches: ['ankratzen', 'handrad', 'nullpunkt-manuell'],
-      voll: 'Handrad auf Z, Schritt 0,1 und für die letzten Zehntel 0,01. Dreh langsam nach unten, bis ein feiner Span fliegt. Dann Z nicht mehr bewegen!',
+      voll: 'Handrad auf Z und Schritt 0,1, bis die Schneide etwa 0,5 mm vor der Fläche steht. Dann auf 0,01 umschalten und langsam weiter, bis ein feiner Span fliegt. Danach Z nicht mehr bewegen!',
       advice: (c) => {
         const g = session(c).realGap();
         if (!session(c).spindle.on) return 'Die Spindel steht. Schalt sie unter „T, S, M“ wieder ein, sonst bricht die Platte.';
         if (session(c).toolId !== FINISHER) return `In Arbeitsstellung steht ${session(c).toolId ?? 'kein Werkzeug'}. Wähl unter „T, S, M“ den ${FINISHER}.`;
         if (!beforeFace(c) && g && g.Z > 0.3) return faceMove(c)?.text ?? null;
-        return g && g.Z > 0.02 ? `Noch ${formatDecimal(g.Z, 2)} mm bis zur Fläche.` : null;
+        return g && g.Z > 0.005 ? scratchWheel(c, g.Z).text : null;
       },
       marks: (c) => {
         if (!tsmDone(c, FINISHER, 800, 2500)) return tsmMarks(c, FINISHER, 800, 2500);
         const g = session(c).realGap();
         if (!beforeFace(c) && g && g.Z > 0.3 && faceMove(c)) return [faceMove(c)!.key];
-        return c.ui.control?.wheelAxis !== 'Z' ? ['panel:Z'] : ['sel:.mc-wheel'];
+        return [scratchWheel(c, g?.Z ?? null).mark];
       },
       arrow: (c) => (c.ui.control?.wheelAxis === 'Z' ? wheelArrow('Z', -1, 'Handrad −Z') : null),
       done: (c) => session(c).contact !== null || zeroSet(c) || secondBegun(c),
@@ -322,7 +322,7 @@ export const LESSON_6: Lesson = {
     },
     {
       id: 'messen2', goal: 'Miss alle Merkmale', place: 'maschine', teaches: ['messplatz'],
-      voll: 'Drück „Messplatz“ und dann „Nächstes Maß“, bis alles gemessen ist. Jetzt gilt die ganze Zeichnung: Länge 40 mm und beide Fasen.',
+      voll: 'Drück „Messplatz“ und dann „Nächstes Maß“, bis alles gemessen ist. Was du in der 1. Spannung schon gemessen hast, steht bereits im Protokoll („1. Sp.“), neu sind nur die fertige Länge 40 mm und die hintere Fase.',
       marks: (c) => (c.ui.control?.bench ? ['soft:Nächstes Maß'] : ['soft:Messplatz']),
       done: (c) => (benchSide(c) === 2 && session(c).inspection!.rows.every((r) => r.reading !== null)) || finished(c),
       requires: ['entnehmen2'],

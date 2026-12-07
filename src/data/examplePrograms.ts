@@ -109,9 +109,9 @@ export function createAnschlagbolzen(): AbspanenProgram {
 
 export const EXAMPLE_MATERIAL_ID = '11SMnPb30';
 
-/** Planzyklen vor die Längszyklen, sonst bleibt die Reihenfolge (stabil) */
-export function planFirst(steps: readonly ProgramStep[]): ProgramStep[] {
-  const rank = (s: ProgramStep) => (s.kind === 'abspanen' ? (s.direction === 'plan' ? 0 : 1) : 2);
+/** Erst schruppen (plan vor längs), dann schlichten; alles andere bleibt dahinter in seiner Folge (stabil) */
+export function roughFirst(steps: readonly ProgramStep[]): ProgramStep[] {
+  const rank = (s: ProgramStep) => (s.kind === 'abspanen' ? (s.machining === 'schruppen' ? (s.direction === 'plan' ? 0 : 1) : 2) : 3);
   return [...steps].map((s, i) => ({ s, i })).sort((a, b) => rank(a.s) - rank(b.s) || a.i - b.i).map((x) => x.s);
 }
 
@@ -119,8 +119,8 @@ export function createTutorialT2(): Program {
   const program: Program = createAnschlagbolzen();
   program.name = 'T2_ANSCHLAGBOLZEN';
   program.header = { ...program.header, ZI: -50, ZB: -36 };
-  // erst die Planfläche fertig (schruppen, schlichten), dann längs
-  program.steps = planFirst(program.steps);
+  // erst schruppen (plan, dann längs), dann schlichten
+  program.steps = roughFirst(program.steps);
   program.steps.push({
     kind: 'stechen',
     operation: 'abstechen',

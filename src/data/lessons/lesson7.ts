@@ -3,7 +3,7 @@ import type { Game } from '../../core/game';
 import type { Order } from '../../core/orders';
 import { formatDecimal } from '../../core/decimal';
 import { LEAVE, type Lesson, type LessonStep, type StepContext } from '../../core/tutorial';
-import { activeProgram, allMeasured, badParts, barSetupSteps, beforeFace, benchMarks, clamped, cycleStep, faceMove, firstProgramId, headerStep, inAuto, isScrap, lastProblems, newProgramMarks, onPart, ownProgram, practiceOrder, probeMove, programAdvice, programMarks, programValues, runInSteps, secondProgramId, tsmAdvice, tsmDone, tsmMarks, wheelArrow } from './helpers';
+import { scratchWheel, activeProgram, allMeasured, badParts, barSetupSteps, beforeFace, benchMarks, clamped, cycleStep, faceMove, firstProgramId, headerStep, inAuto, isScrap, lastProblems, newProgramMarks, onPart, ownProgram, practiceOrder, probeMove, programAdvice, programMarks, programValues, runInSteps, secondProgramId, tsmAdvice, tsmDone, tsmMarks, wheelArrow } from './helpers';
 import { CAP_1, CAP_2 } from './tasks';
 
 const PART = 'hb-0008';
@@ -161,8 +161,8 @@ export const LESSON_7: Lesson = {
     },
     {
       id: 'programm1', goal: 'Schreib das Programm für Seite 1', place: 'programm', teaches: ['kopieren', 'fase', 'schruppen-schlichten'],
-      voll: 'Erst die Planfläche: schruppen, kopieren, einfügen und die Kopie zum Schlichten machen. Dann genauso längs auf Ø 28 bis Z −23, beim Schlichten mit Fase 1 an Kante 1. Zum Schluss das Abstechen bei Z0 −18,2.',
-      normal: 'Erst planen, dann längs: Ø 28, 18 mm plus 0,2 mm Aufmaß, vorne Fase 1. Schruppzyklen kannst du kopieren und auf Schlichten umstellen.',
+      voll: 'Erst schruppen: plan, dann längs auf Ø 28 bis Z −23. Dann beide Schruppzyklen kopieren, hinten einfügen und die Kopien zum Schlichten machen, längs mit Fase 1 an Kante 1. Zum Schluss das Abstechen bei Z0 −18,2.',
+      normal: 'Erst schruppen (plan, dann längs), dann schlichten: Ø 28, 18 mm plus 0,2 mm Aufmaß, vorne Fase 1. Schruppzyklen kannst du kopieren und auf Schlichten umstellen.',
       values: () => programValues(CAP_1),
       advice: (c, exact) => programAdvice(c, CAP_1, exact),
       marks: (c) => (ownProgram(c, PART) ? programMarks(c, CAP_1) : ['mode:PM']),
@@ -303,18 +303,18 @@ export const LESSON_7: Lesson = {
     },
     {
       id: 'ankratzen2', goal: 'Kratz mit dem Handrad die Planfläche an', place: 'jog', teaches: ['ankratzen', 'handrad'],
-      voll: 'Handrad auf Z, Schritt 0,1 und für die letzten Zehntel 0,01. Langsam nach unten, bis ein feiner Span fliegt, dann Z nicht mehr bewegen.',
+      voll: 'Handrad auf Z und Schritt 0,1, bis die Schneide etwa 0,5 mm vor der Fläche steht. Dann auf 0,01 umschalten und langsam weiter, bis ein feiner Span fliegt. Danach Z nicht mehr bewegen.',
       advice: (c) => {
         const g = session(c).realGap();
         if (!tsmDone(c, FINISHER, 800, 2500)) return tsmAdvice(c, FINISHER, 800, 2500) ?? 'Die Spindel steht. Schalt sie unter „T, S, M“ ein, sonst bricht die Platte.';
         if (!beforeFace(c) && g && g.Z > 0.3) return faceMove(c)?.text ?? null;
-        return g && g.Z > 0.02 ? `Noch ${formatDecimal(g.Z, 2)} mm bis zur Fläche.` : null;
+        return g && g.Z > 0.005 ? scratchWheel(c, g.Z).text : null;
       },
       marks: (c) => {
         if (!tsmDone(c, FINISHER, 800, 2500)) return tsmMarks(c, FINISHER, 800, 2500);
         const g = session(c).realGap();
         if (!beforeFace(c) && g && g.Z > 0.3 && faceMove(c)) return [faceMove(c)!.key];
-        return c.ui.control?.wheelAxis !== 'Z' ? ['panel:Z'] : ['sel:.mc-wheel'];
+        return [scratchWheel(c, g?.Z ?? null).mark];
       },
       arrow: (c) => (c.ui.control?.wheelAxis === 'Z' ? wheelArrow('Z', -1, 'Handrad −Z') : null),
       done: (c) => session(c).contact !== null || secondZero(c) || secondBegun(c),

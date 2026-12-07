@@ -50,15 +50,15 @@ export const LESSON_10: Lesson = {
       teaches: ['planen'],
     }),
     cycleStep(CONE, 1, {
-      voll: 'Und die Planfläche schlichten. Hier beginnt gleich die Kontur.',
-      normal: 'Planfläche schlichten.',
-      teaches: ['planen'],
-    }),
-    cycleStep(CONE, 2, {
       voll: 'Drück im Hauptmenü „Kontur drehen“. Die Kontur beginnt bei X0 12, Z0 0; dann vier Geraden: Kegel auf Ø 16 bei Z −10, Zylinder bis Z −18 mit R2 als Übergang, Schulter auf Ø 22, Absatz bis Z −31. Mit „Element neu“ kommt eine Zeile dazu; lässt du X oder Z leer, rechnet der Konturrechner es aus dem Winkel A.',
       normal: 'Kontur drehen, schruppen: Start Ø 12 an der Planfläche, Kegel auf Ø 16, Zylinder mit R2 in der Ecke, Schulter Ø 22, Absatz bis Z −31.',
       tip: 'Den Kegel könntest du auch mit Z −10 und A 11,31° angeben: tan 11,31° × 10 mm = 2 mm Radius mehr.',
       teaches: ['kontur', 'konturrechner', 'aufmass'],
+    }),
+    cycleStep(CONE, 2, {
+      voll: 'Alles geschruppt: jetzt die Planfläche schlichten. Ob du sie vor oder nach der Kontur schlichtest, ist egal.',
+      normal: 'Planfläche schlichten.',
+      teaches: ['planen'],
     }),
     cycleStep(CONE, 3, {
       voll: 'Dieselbe Kontur noch einmal mit dem Schlichter, Bearbeitung „Schlichten“. Der Schlichtschnitt fährt die Kontur entlang; die Steuerung rechnet den Schneidenradius selbst heraus.',

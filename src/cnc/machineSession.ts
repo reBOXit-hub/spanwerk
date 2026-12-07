@@ -15,7 +15,7 @@ import {
 import { cuttingSpeed } from './formulas';
 import { coolantRoughness, coolantWear, consume, crashDamage, createUpkeep, type Upkeep } from './upkeep';
 import { CONDITION_LOW, COOLANT_LOW } from '../data/upkeep';
-import { createInspection, judgeFinished, measuredAllowance, type PartInspection } from './inspection';
+import { createInspection, judgeFinished, measuredAllowance, readingsOf, type PartInspection } from './inspection';
 import { loadInspection, saveInspection, type SavedHalf, type SavedMachine } from './machineState';
 import { BUTTON, buttonFor, hitsProbe, leftReach, PROBE, PROBE_FEED, PROBE_RETRACT, probePosition, probeRadius, probeReach, type ProbeAxis, type ProbeButton, type ProbePosition } from './probe';
 import { describeStep, hasErrors, validateProgram, type Program } from './program';
@@ -117,6 +117,13 @@ export type ZeroState = 'fehlt' | 'fremd' | 'ok';
 
 /** Entscheidung am Messplatz: nach dieser Spannung umspannen, ganz fertig oder Ausschuss */
 export type PartDecision = 'spannung1' | 'fertig' | 'ausschuss';
+
+/** Halbfertiges Teil für die 2. Spannung: Profil, gemessenes Aufmaß und die Messwerte der 1. Spannung */
+export interface HalfPartData {
+  stock: StockProfile;
+  allowance: number | null;
+  measured?: Record<string, number>;
+}
 
 export type SessionEvent =
   | { type: 'meldung'; text: string; tone: 'info' | 'gut' | 'warnung' }
@@ -240,7 +247,7 @@ export class MachineSession {
   /** Zufall für Störungen (in Tests ersetzbar) */
   random: () => number = Math.random;
   /** selbst gefertigte halbfertige Teile je Bauteil (für die zweite Aufspannung) */
-  private readonly halfParts = new Map<string, { stock: StockProfile; allowance: number | null }[]>();
+  private readonly halfParts = new Map<string, HalfPartData[]>();
 
   constructor(
     readonly machine: MachineData,
@@ -494,7 +501,7 @@ export class MachineSession {
   }
 
   /** selbst gefertigtes halbes Teil, das gerade gespannt ist */
-  private ownHalf: { list: { stock: StockProfile; allowance: number | null }[]; part: { stock: StockProfile; allowance: number | null } } | null = null;
+  private ownHalf: { list: HalfPartData[]; part: HalfPartData } | null = null;
 
   /** Stange für diese Ausspannlänge bereitstellen: die alte oder eine neue */
   private fetchBar(need: number): Bar | string {
@@ -979,7 +986,7 @@ export class MachineSession {
 
   /** Ganzer Zustand der Maschine. Ein laufendes Programm wird so gesichert, wie es vor NC-Start war. */
   saveState(): SavedMachine {
-    const half = (h: { stock: StockProfile; allowance: number | null }): SavedHalf => ({ stock: h.stock.saveRaw(), allowance: h.allowance });
+    const half = (h: HalfPartData): SavedHalf => ({ stock: h.stock.saveRaw(), allowance: h.allowance, ...(h.measured ? { measured: { ...h.measured } } : {}) });
     const snap = this.runSnapshot;
     const before = this.busy ? snap : null;
     const c = this.clamp;
@@ -1034,7 +1041,7 @@ export class MachineSession {
   restoreState(saved: SavedMachine, supply: MachineSupply | null, job: MachineJob | null): void {
     const halfOf = (h: SavedHalf) => {
       const stock = StockProfile.loadRaw(h.stock);
-      return stock ? [{ stock, allowance: h.allowance }] : [];
+      return stock ? [{ stock, allowance: h.allowance, ...(h.measured ? { measured: { ...h.measured } } : {}) }] : [];
     };
     this.supply = supply;
     this.clampKey = saved.clampKey;
@@ -1322,6 +1329,7 @@ export class MachineSession {
     if (!this.job) return { ok: false, message: 'Öffne zuerst ein Programm.' };
     if (this.inspection) return { ok: false, message: 'Auf dem Messplatz liegt noch das letzte Teil. Entscheide zuerst darüber.' };
     let made: MadePart | null;
+    let carried: Record<string, number> | undefined;
     this.benchSide = this.clamp?.kind === 'halbfertig' ? 2 : 1;
     this.partComplete = this.clamp?.finished ?? false;
     if (this.fallen) {
@@ -1335,11 +1343,13 @@ export class MachineSession {
         return { ok: false, message: 'Das Teil hängt noch an der Stange. Ergänze den Abstich im Programm und starte noch einmal, oder säg es ab.' };
       }
       made = extractPart(this.clamp.stock, this.clamp.kind === 'halbfertig');
+      // was in der 1. Spannung schon gemessen wurde, kommt mit auf den Messplatz
+      carried = this.clamp.kind === 'halbfertig' ? this.ownHalf?.part.measured : undefined;
       this.ownHalf = null;
       this.bar = null;
       this.clamp = null;
     }
-    return this.toBench(made);
+    return this.toBench(made, carried);
   }
 
   /** Kann man das Teil von der Stange absägen? (Tür offen, bearbeitet, noch nicht abgetrennt) */
@@ -1370,7 +1380,7 @@ export class MachineSession {
   }
 
   /** Teil auf den Messplatz legen */
-  private toBench(made: MadePart | null): CommandResult & { part?: MadePart } {
+  private toBench(made: MadePart | null, carried?: Record<string, number>): CommandResult & { part?: MadePart } {
     if (!this.job) return { ok: false, message: 'Öffne zuerst ein Programm.' };
     if (!made) return { ok: false, message: 'Im Futter steckt kein Teil.' };
     this.book('Teil entnommen', ACTION_MINUTES.entnehmen);
@@ -1385,7 +1395,7 @@ export class MachineSession {
     }
     // Seite 2 wurde umgedreht gespannt; gemessen wird in der Lage der Zeichnung
     const asDrawn = this.benchSide === 2 ? turnAround(made.stock) : made.stock;
-    this.inspection = createInspection(this.parts.length + 1, part, this.benchSide, asDrawn);
+    this.inspection = createInspection(this.parts.length + 1, part, this.benchSide, asDrawn, carried);
     this.benchJob = this.job.id;
     return { ok: true, part: made, message: 'Teil liegt am Messplatz.' };
   }
@@ -1416,7 +1426,7 @@ export class MachineSession {
       if (this.partComplete && this.benchJob === this.job.id) this.prove();
       if (decision === 'spannung1' && part) {
         const list = this.halfParts.get(part.id) ?? [];
-        list.push({ stock: inspection.stock, allowance: measuredAllowance(inspection) });
+        list.push({ stock: inspection.stock, allowance: measuredAllowance(inspection), measured: readingsOf(inspection) });
         this.halfParts.set(part.id, list);
       }
       this.onPart(inspection, inspection.finished);
@@ -1433,12 +1443,12 @@ export class MachineSession {
   }
 
   /** Halbfertige Teile eines Auftrags (zum Speichern und Wiederherstellen) */
-  halfPartsOf(partId: string): { stock: StockProfile; allowance: number | null }[] {
+  halfPartsOf(partId: string): HalfPartData[] {
     const list = this.halfParts.get(partId) ?? [];
     return this.ownHalf && this.ownHalf.list === list && this.clamp && !this.clamp.touched ? [this.ownHalf.part, ...list] : list;
   }
 
-  setHalfParts(partId: string, list: { stock: StockProfile; allowance: number | null }[]): void {
+  setHalfParts(partId: string, list: HalfPartData[]): void {
     this.halfParts.set(partId, [...list]);
   }
 

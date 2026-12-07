@@ -372,7 +372,7 @@ describe('Programm einfahren', () => {
     expect(s.fallen).not.toBeNull();
     expect(s.clamp!.remainder).toBe(true);
     expect(s.clamp!.stock.materialFront()!).toBeLessThan(5);
-    expect(checks).toBe(5);
+    expect(checks).toBe(3);
     expect(s.crash).toBeNull();
 
     ok(s.toggleDoor());
@@ -389,7 +389,7 @@ describe('Programm einfahren', () => {
   it('lässt ein fehlerhaftes Programm crashen und nennt den Schritt', () => {
     const job = jobT2();
     // Z0 liegt 4 mm im Material: Beim Längsdrehen stellt das Werkzeug dort im Eilgang zu
-    job.program.steps[2]!.Z0 = -4;
+    job.program.steps[1]!.Z0 = -4;
     const s = session(job);
     setUp(s);
     ok(s.setMode('AUTO'));
@@ -398,7 +398,7 @@ describe('Programm einfahren', () => {
     ok(s.ncStart());
     expect(runOn(s)).toBe('crash');
     expect(s.crash?.kind).toBe('eilgang');
-    expect(s.crash?.title).toContain('N3');
+    expect(s.crash?.title).toContain('N2');
     expect(s.crash?.explanation).toContain('Simulation');
     s.repair();
     expect(s.clamp).toBeNull();
@@ -407,7 +407,7 @@ describe('Programm einfahren', () => {
 
   it('nach einem Revolver-Crash muss nur das gecrashte Werkzeug neu vermessen werden', () => {
     const job = jobT2();
-    job.program.steps[2]!.Z0 = -4;
+    job.program.steps[1]!.Z0 = -4;
     const s = session(job);
     setUp(s);
     ok(s.setMode('AUTO'));

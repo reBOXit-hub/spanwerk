@@ -24,6 +24,7 @@ import { insertCorners } from '../data/tools';
 import { ACTION_MINUTES } from '../data/setupCosts';
 import { findProduct } from '../data/toolShop';
 import { congratulate } from './chapters';
+import { isReadings } from '../cnc/machineState';
 import { findPart } from '../data/parts';
 import { MIN_PIECE } from '../cnc/supply';
 import { partMaxDiameter } from './orders';
@@ -306,7 +307,7 @@ export class Game {
         this.session.setSupply(order.supply);
         this.session.setHalfParts(order.partId, order.half.flatMap((h) => {
           const stock = StockProfile.loadEnd(h.profile);
-          return stock ? [{ stock, allowance: h.allowance }] : [];
+          return stock ? [{ stock, allowance: h.allowance, ...(isReadings(h.measured) ? { measured: h.measured } : {}) }] : [];
         }));
         this.attached = order;
       }
@@ -334,7 +335,7 @@ export class Game {
   syncOrder(): void {
     const order = this.attached;
     if (!order) return;
-    order.half = this.session.halfPartsOf(order.partId).map((h) => ({ profile: h.stock.saveWhole(), allowance: h.allowance }));
+    order.half = this.session.halfPartsOf(order.partId).map((h) => ({ profile: h.stock.saveWhole(), allowance: h.allowance, ...(h.measured ? { measured: h.measured } : {}) }));
   }
 
   private detach(): void {

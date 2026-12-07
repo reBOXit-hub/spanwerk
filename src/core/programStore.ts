@@ -5,7 +5,7 @@ import {
   createTutorialT3Setup1,
   createTutorialT3Setup2,
   EXAMPLE_MATERIAL_ID,
-  planFirst,
+  roughFirst,
 } from '../data/examplePrograms';
 
 import { DEFAULT_FOLDERS, normalizeFolders, TUTORIAL_FOLDER } from '../cnc/programLibrary';
@@ -267,11 +267,14 @@ function partOffWithReduction(file: ManagedProgram): void {
   }
 }
 
-/** Im Tutorial wird erst die Planfläche fertig gedreht, dann längs: alte T2-Reihenfolge nachziehen. */
+/**
+ * Im Tutorial wird erst geschruppt (plan, dann längs), dann geschlichtet. Eine Zeit lang lag T2 als
+ * „plan fertig, dann längs“ vor: diese unveränderte Reihenfolge zurückstellen.
+ */
 function faceBeforeTurning(file: ManagedProgram): void {
   if (file.id !== 't2-anschlagbolzen') return;
-  const [, second, third] = file.program.steps;
-  if (second?.kind === 'abspanen' && second.direction === 'laengs' && third?.kind === 'abspanen' && third.direction === 'plan') file.program.steps = planFirst(file.program.steps);
+  const pattern = file.program.steps.slice(0, 4).map((s) => (s.kind === 'abspanen' ? `${s.direction}-${s.machining}` : s.kind)).join(',');
+  if (pattern === 'plan-schruppen,plan-schlichten,laengs-schruppen,laengs-schlichten') file.program.steps = roughFirst(file.program.steps);
 }
 
 /** T3 bekam Aufmaß für die zweite Seite (heute 0,2 mm), G54 und 10 mm Ausspannlänge: unveränderte alte Werte nachziehen. */

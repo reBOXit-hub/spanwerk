@@ -19,6 +19,8 @@ export interface ProtocolRow {
   /** abgelesener Wert oder null, solange nicht gemessen */
   reading: number | null;
   status: MeasurementStatus | null;
+  /** schon in der 1. Spannung gemessen und unverändert übernommen */
+  carried?: boolean;
 }
 
 export interface PartInspection {
@@ -192,10 +194,37 @@ function judgeAll(part: PartDefinition, full: boolean, stock: StockProfile): { t
   return { truth, surfaces, bad, form };
 }
 
-export function createInspection(nr: number, part: PartDefinition, side: 1 | 2, stock: StockProfile): PartInspection {
+/**
+ * Maße, die schon in der 1. Spannung gemessen wurden und dort genauso auf der Zeichnung stehen (gleiches
+ * Nennmaß und gleiche Toleranz), muss man nach der 2. Spannung nicht noch einmal messen.
+ */
+function carryOver(part: PartDefinition, rows: ProtocolRow[], measured: Readonly<Record<string, number>>): void {
+  const first = new Map(dimensionsForSetup(part, 1, 2).map((d) => [d.id, d]));
+  for (const row of rows) {
+    const reading = measured[row.dimension.id];
+    const before = first.get(row.dimension.id);
+    if (reading === undefined || !before) continue;
+    const same = before.nominal === row.dimension.nominal && before.lowerDeviation === row.dimension.lowerDeviation && before.upperDeviation === row.dimension.upperDeviation;
+    if (!same) continue;
+    row.reading = reading;
+    row.status = judge(reading, row.lowerLimit, row.upperLimit);
+    row.carried = true;
+  }
+}
+
+/** Abgelesene Werte eines Protokolls (für das Halbteil, das in die 2. Spannung geht) */
+export function readingsOf(inspection: PartInspection): Record<string, number> {
+  const readings: Record<string, number> = {};
+  for (const row of inspection.rows) if (row.reading !== null) readings[row.dimension.id] = row.reading;
+  return readings;
+}
+
+export function createInspection(nr: number, part: PartDefinition, side: 1 | 2, stock: StockProfile, measured?: Readonly<Record<string, number>>): PartInspection {
   const next = suggestNext(part, stock, side);
   const full = side === 2 || next.finished;
   const { truth, surfaces, bad, form } = judgeAll(part, full, stock);
+  const rows: ProtocolRow[] = truth.map((t) => ({ dimension: t.dimension, lowerLimit: t.lowerLimit, upperLimit: t.upperLimit, reading: null, status: null }));
+  if (side === 2 && measured) carryOver(part, rows, measured);
   return {
     nr,
     partId: part.id,
@@ -204,7 +233,7 @@ export function createInspection(nr: number, part: PartDefinition, side: 1 | 2, 
     next,
     finished: false,
     stock,
-    rows: truth.map((t) => ({ dimension: t.dimension, lowerLimit: t.lowerLimit, upperLimit: t.upperLimit, reading: null, status: null })),
+    rows,
     decision: 'offen',
     surfaces,
     trulyBad: bad,

@@ -48,6 +48,8 @@ export interface OrderDelivery {
 export interface HalfPart {
   profile: SavedProfile;
   allowance: number | null;
+  /** Messwerte der 1. Spannung */
+  measured?: Record<string, number>;
 }
 
 export interface Order {

@@ -661,3 +661,36 @@ describe('Innengewinde und Innenkonturen in Aufträgen', () => {
     expect(thread.status, `${thread.actual}`).toBe('passend');
   });
 });
+
+import { scratchWheel } from '../src/data/lessons/helpers';
+
+describe('Messen in der 2. Spannung', () => {
+  it('übernimmt Maße aus der 1. Spannung, die sich nicht ändern; die fertige Länge wird neu gemessen', () => {
+    const part = findPart('distanzbolzen')!;
+    const stock = StockProfile.fromOutline(part.outline);
+    const measured = { diameter: 20.02, 'chamfer-front': 1.01, length: 40.25 };
+    const inspection = createInspection(2, part, 2, stock, measured);
+    const row = (id: string) => inspection.rows.find((r) => r.dimension.id === id)!;
+    expect(row('diameter')).toMatchObject({ reading: 20.02, status: 'passend', carried: true });
+    expect(row('chamfer-front')).toMatchObject({ reading: 1.01, carried: true });
+    // 40,2 war ein Zwischenmaß, fertig sind es 40: neu messen
+    expect(row('length')).toMatchObject({ reading: null, status: null });
+    expect(row('length').carried).toBeUndefined();
+    expect(row('chamfer-back').reading).toBeNull();
+    // ohne Werte aus Spannung 1 ist alles offen
+    expect(createInspection(2, part, 2, stock).rows.every((r) => r.reading === null)).toBe(true);
+  });
+});
+
+describe('Ankratzen mit dem Handrad', () => {
+  const at = (wheelStep: number, wheelAxis: 'X' | 'Z' = 'Z') => ({ ui: { control: { wheelStep, wheelAxis } } }) as never;
+  it('rät bis etwa 0,5 mm zu 0,1 und danach zu 0,01', () => {
+    expect(scratchWheel(at(0.1, 'X'), 3).mark).toBe('panel:Z');
+    expect(scratchWheel(at(1), 3).mark).toBe('panel:0,1');
+    expect(scratchWheel(at(0.01), 3)).toMatchObject({ mark: 'panel:0,1' });
+    expect(scratchWheel(at(0.1), 3).text).toContain('0,5 mm');
+    expect(scratchWheel(at(0.1), 0.4)).toMatchObject({ mark: 'panel:0,01' });
+    expect(scratchWheel(at(0.1), 0.4).text).toContain('0,01');
+    expect(scratchWheel(at(0.01), 0.4).mark).toBe('sel:.mc-wheel');
+  });
+});

@@ -134,3 +134,21 @@ describe('Migration gespeicherter Programme', () => {
     });
   });
 });
+
+describe('T2 in der Reihenfolge „erst schruppen, dann schlichten“', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('legt T2 so an und stellt die alte Reihenfolge „plan fertig, dann längs“ um', () => {
+    const order = (steps: readonly { kind: string; direction?: string; machining?: string }[]) => steps.slice(0, 4).map((s) => `${s.direction}-${s.machining}`);
+    const fresh = createTutorialPrograms().find((f) => f.id === 't2-anschlagbolzen')!;
+    expect(order(fresh.program.steps as never)).toEqual(['plan-schruppen', 'laengs-schruppen', 'plan-schlichten', 'laengs-schlichten']);
+    const programs = createTutorialPrograms();
+    const t2 = programs.find((f) => f.id === 't2-anschlagbolzen')!;
+    const [a, b, c, d, e] = t2.program.steps;
+    t2.program.steps = [a!, c!, b!, d!, e!];
+    const saved = JSON.stringify({ ...createDefaultTestbenchState(), managerPrograms: programs });
+    vi.stubGlobal('window', { localStorage: { getItem: () => saved } });
+    const loaded = loadTestbench()!.managerPrograms.find((f) => f.id === 't2-anschlagbolzen')!;
+    expect(order(loaded.program.steps as never)).toEqual(['plan-schruppen', 'laengs-schruppen', 'plan-schlichten', 'laengs-schlichten']);
+  });
+});

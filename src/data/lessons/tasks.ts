@@ -2,8 +2,9 @@ import type { FieldTask, ProgramTask, StepTask } from '../../core/programTasks';
 
 /**
  * Programmieraufgaben der Lektionen: Anschlagbolzen, Distanzbolzen und die Zaunpfosten-Kappe.
- * Reihenfolge im Tutorial: erst die Planfläche fertig (schruppen, schlichten), dann der Mantel. Steht
- * das Teil etwas zu weit heraus, nimmt das Planen den Überstand weg, bevor längs gedreht wird.
+ * Reihenfolge im Tutorial: erst schruppen, die Planfläche vor dem Mantel (steht das Teil zu weit heraus, nimmt
+ * das Planen den Überstand weg, bevor längs geschruppt wird), danach schlichten. Wie die Schlichtschnitte
+ * aufeinander folgen, ist egal; nur nicht schruppen, schlichten und dann wieder schruppen.
  */
 
 const tool = (id: string, why: string): FieldTask => ({ key: 'tool', label: 'T (Werkzeug)', value: id, why });
@@ -116,8 +117,8 @@ export const BOLT: ProgramTask = {
   ],
   steps: [
     faceRough(25, 1),
-    faceFine(25, 1),
     turnRough(25, 20, -34, '30 mm Bolzen, 3 mm für den Abstecher und 1 mm Luft'),
+    faceFine(25, 1),
     turnFine(25, 20, -34, '30 mm Bolzen, 3 mm für den Abstecher und 1 mm Luft'),
     partOff(25, -30, 'der Bolzen ist 30 mm lang, hier ist seine Rückseite'),
   ],
@@ -133,8 +134,8 @@ export const SPACER_1: ProgramTask = {
   ],
   steps: [
     faceRough(25, 1),
-    faceFine(25, 1),
     turnRough(25, 20, -45, '40,2 mm Teil, 3 mm für den Abstecher und etwas Luft'),
+    faceFine(25, 1),
     turnFine(25, 20, -45, '40,2 mm Teil, 3 mm für den Abstecher und etwas Luft', 1),
     partOff(25, -40.2, '40 mm laut Zeichnung und 0,2 mm Aufmaß für die zweite Seite'),
   ],
@@ -182,8 +183,8 @@ export const CAP_1: ProgramTask = {
   ],
   steps: [
     faceRough(30, 1),
-    faceFine(30, 1),
     turnRough(30, 28, -23, '18,2 mm Teil, 3 mm für den Abstecher und etwas Luft'),
+    faceFine(30, 1),
     turnFine(30, 28, -23, '18,2 mm Teil, 3 mm für den Abstecher und etwas Luft', 1),
     partOff(30, -18.2, '18 mm laut Zeichnung und 0,2 mm Aufmaß für die zweite Seite'),
   ],
@@ -204,8 +205,8 @@ export const BUSH: ProgramTask = {
   ],
   steps: [
     faceRough(25, 1),
-    faceFine(25, 1),
     turnRough(25, 22, -24, '20 mm Buchse, 3 mm für den Abstecher und 1 mm Luft'),
+    faceFine(25, 1),
     turnFine(25, 22, -24, '20 mm Buchse, 3 mm für den Abstecher und 1 mm Luft', 1),
     {
       id: 'bohren', label: 'Bohren Ø 10 durch', kind: 'bohren', machining: null,
@@ -292,7 +293,6 @@ export const CONE: ProgramTask = {
   ],
   steps: [
     faceRough(25, 1),
-    faceFine(25, 1),
     {
       id: 'kontur-schruppen', label: 'Kontur schruppen', kind: 'kontur', machining: 'schruppen',
       fields: [
@@ -309,6 +309,7 @@ export const CONE: ProgramTask = {
         f('UZ', 'UZ (Aufmaß Z)', 0.1, 'das bleibt fürs Schlichten stehen', 0.05, 0.3),
       ],
     },
+    faceFine(25, 1),
     {
       id: 'kontur-schlichten', label: 'Kontur schlichten', kind: 'kontur', machining: 'schlichten',
       fields: [

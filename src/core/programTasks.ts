@@ -147,9 +147,9 @@ export function extraSteps(program: Program, task: ProgramTask): number[] {
 }
 
 /**
- * Reihenfolge, die zählt: erst die Planfläche (schruppen, dann schlichten), danach längs (schruppen,
- * dann schlichten), abstechen zuletzt. Geplant wird zuerst, damit ein zu weit ausgespanntes Teil
- * erst auf Länge kommt, bevor der Längszyklus an der Stirnseite ansetzt.
+ * Reihenfolge, die zählt: erst schruppen, die Planfläche vor dem Mantel (ein zu weit ausgespanntes Teil
+ * kommt so erst auf Länge, bevor längs geschruppt wird), dann schlichten in beliebiger Folge, abstechen
+ * zuletzt. Bohren nach dem Planen, innen drehen nach dem Bohren.
  */
 export function orderProblem(program: Program, task: ProgramTask): { later: number; earlier: number } | null {
   const places = task.steps.flatMap((t) => {
@@ -159,11 +159,18 @@ export function orderProblem(program: Program, task: ProgramTask): { later: numb
   for (const a of places) {
     for (const b of places) {
       const inner = (t: StepTask) => t.position === 'innen';
+      // außen gedreht: plan, längs oder Kontur
+      const outer = (t: StepTask) => (t.kind === 'plan' || t.kind === 'laengs' || t.kind === 'kontur') && !inner(t);
       const before =
         (b.t.kind === 'abstechen' && a.t.kind !== 'abstechen') ||
-        (a.t.kind === 'plan' && b.t.kind !== 'plan') ||
+        // beim Schruppen die Planfläche vor dem Mantel
+        (a.t.kind === 'plan' && a.t.machining === 'schruppen' && outer(b.t) && b.t.kind !== 'plan' && b.t.machining === 'schruppen') ||
+        // erst alles schruppen, dann schlichten (die Schlichtschnitte in beliebiger Folge)
+        (outer(a.t) && outer(b.t) && a.t.machining === 'schruppen' && b.t.machining === 'schlichten') ||
+        // gebohrt wird auf der Planfläche, innen gedreht in der Bohrung
+        (a.t.kind === 'plan' && b.t.kind === 'bohren') ||
         (a.t.kind === 'bohren' && inner(b.t)) ||
-        (a.t.kind === b.t.kind && inner(a.t) === inner(b.t) && a.t.machining === 'schruppen' && b.t.machining === 'schlichten');
+        (inner(a.t) && inner(b.t) && a.t.machining === 'schruppen' && b.t.machining === 'schlichten');
       if (before && a.index > b.index) return { earlier: a.index, later: b.index };
     }
   }

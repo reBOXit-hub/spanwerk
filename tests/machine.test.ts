@@ -3,7 +3,7 @@ import { allowanceHint, createInspection, featureAt, measuredAllowance, measureF
 import { HOME, MachineSession, PROBE, type MachineJob } from '../src/cnc/machineSession';
 import { PROBE_MID, PROBE_RETRACT } from '../src/cnc/probe';
 import { StockProfile } from '../src/cnc/stock';
-import { createDefaultToolTable, createDefaultWorkOffsets, findTool, setOverhang, toolCatalog } from '../src/cnc/toolTable';
+import { createDefaultToolTable, createDefaultWorkOffsets, findTool, loadTool, setOverhang, slotOf, toolCatalog, unloadTool } from '../src/cnc/toolTable';
 import { cutLoad } from '../src/cnc/programRun';
 import { simulateProgram } from '../src/cnc/simulator';
 import { roughnessRa } from '../src/cnc/surface';
@@ -590,6 +590,42 @@ describe('Programm einfahren', () => {
     expect(s.decide('fertig')).toBe(true);
     expect(s.parts).toHaveLength(2);
   }, 60000);
+});
+
+describe('Werkzeug fehlt im Revolver', () => {
+  it('warnt vor dem Start, läuft bis zum Wechsel und hält dort an', () => {
+    const s = session();
+    setUp(s);
+    const slot = slotOf(s.toolTable, 'ABSTECHER_3')!;
+    const out = unloadTool(s.toolTable, slot);
+    if (!out.ok) throw new Error(out.message);
+    s.toolTable = out.table;
+    ok(s.setMode('AUTO'));
+    s.single = 'aus';
+    // erst die Warnung aus der Prüfliste, beim zweiten NC-Start fährt es los
+    const first = s.ncStart();
+    expect(first.ok).toBe(false);
+    expect(first.message).toContain('ABSTECHER_3 fehlt im Revolver');
+    ok(s.ncStart());
+    expect(runOn(s)).toBe('stopp');
+    const run = s.run!;
+    expect(run.missingTool).toBe('ABSTECHER_3');
+    // gedreht ist schon, abgestochen noch nicht; das alte Werkzeug bleibt in Arbeitsstellung
+    expect(s.job!.program.steps[run.stepIndex]!.tool).toBe('ABSTECHER_3');
+    expect(s.toolId).not.toBe('ABSTECHER_3');
+    expect(s.spindle.on).toBe(false);
+    expect(s.events.some((e) => e.type === 'meldung' && e.text.includes('Stopp beim Werkzeugwechsel'))).toBe(true);
+    // NC-Start fährt nicht weiter, erst Reset
+    expect(s.ncStart().ok).toBe(false);
+    expect(s.run?.state).toBe('stopp');
+    ok(s.reset());
+    expect(s.run).toBeNull();
+    // geladen geht es wieder
+    const back = loadTool(s.toolTable, 'ABSTECHER_3', slot);
+    if (!back.ok) throw new Error(back.message);
+    s.toolTable = back.table;
+    expect(s.checklist().some((c) => !c.ok && c.text.includes('fehlt im Revolver'))).toBe(false);
+  });
 });
 
 describe('Stange und Abtrennen', () => {

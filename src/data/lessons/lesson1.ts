@@ -42,12 +42,6 @@ export const LESSON_1: Lesson = {
       marks: ['sel:.ws-window'],
     },
     {
-      id: 'wagen', goal: 'Schau in den Werkzeugwagen', place: 'werkstatt', object: 'werkzeugwagen', teaches: ['werkzeugwagen'],
-      voll: 'Jetzt zum roten Werkzeugwagen rechts an der Wand. Da siehst du jedes Werkzeug, seinen Platz im Revolver und wie verschlissen die Platte ist.',
-      marks: ['object:werkzeugwagen'],
-      done: (c) => c.ui.window === 'werkzeugwagen' || c.since('wagen-offen') > 0,
-    },
-    {
       id: 'uhr', goal: 'Die Uhr und der Arbeitstag', place: 'werkstatt', mood: 'zeigt', teaches: ['uhr', 'feierabend', 'geld', 'marktstellung'],
       voll: 'Oben stehen Tag und Uhrzeit, gearbeitet wird von 6 bis 16 Uhr. Rechts siehst du deine Marktstellung, ganz am Anfang „Neu am Markt“, und das Geld. Sobald ein Fenster offen ist oder du programmierst, steht die Zeit.',
       marks: ['sel:.ws-clock', 'sel:.ws-rep', 'sel:.ws-money'],

@@ -2,8 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { HOME, PROBE, type MachineSession } from '../src/cnc/machineSession';
 import { createDefaultHeader, type Program, type ProgramHeader } from '../src/cnc/program';
 import { simulateProgram } from '../src/cnc/simulator';
-import { createDefaultToolTable, createDefaultWorkOffsets, findTool, toolCatalog, updateTool } from '../src/cnc/toolTable';
+import { createDefaultToolTable, createDefaultWorkOffsets, findTool, loadTool, magazineTools, toolCatalog, updateTool } from '../src/cnc/toolTable';
 import { trueToolLengths } from '../src/cnc/toolTruth';
+import { effectiveDiameterOffset } from '../src/cnc/wear';
 import { caliperReading, createInspection } from '../src/cnc/inspection';
 import { heinzPresent } from '../src/core/companion';
 import { measurePart } from '../src/cnc/measurement';
@@ -14,11 +15,11 @@ import { createSave, parseSave } from '../src/core/save';
 import { EMPTY_VIEW, MAX_SENTENCES, TIP_AFTER_MS, Tutorial, type ControlView, type StepContext, type UiView } from '../src/core/tutorial';
 import type { HelpLevel } from '../src/core/tutorialState';
 import { INTRO } from '../src/data/intro';
-import { LESSON_IDS } from '../src/data/lessonIds';
-import { LESSONS } from '../src/data/lessons';
+import { LESSON_IDS, NEED_LESSON_IDS } from '../src/data/lessonIds';
+import { LESSONS, MAIN_LESSONS, NEED_LESSONS } from '../src/data/lessons';
 import { faceMove, probeMove, scratchRange } from '../src/data/lessons/helpers';
 import { PROBE_MID } from '../src/cnc/probe';
-import { BOLT, BUSH, CAP_1, CAP_2, CONE, SPACER_1, SPACER_2 } from '../src/data/lessons/tasks';
+import { BOLT, BUSH, CAP_1, CAP_2, CONE, GROOVE, SPACER_1, SPACER_2, THREAD_BOLT } from '../src/data/lessons/tasks';
 import { BAUER_DL180 } from '../src/data/machines';
 import { MECHANICS } from '../src/data/mechanics';
 import { findPart } from '../src/data/parts';
@@ -233,7 +234,8 @@ class Bot {
 
   simulate(): void {
     const { program, materialId } = this.game.library;
-    const result = simulateProgram(program, { materialId, tools: toolCatalog(this.game.session.toolTable) });
+    const table = this.game.session.toolTable;
+    const result = simulateProgram(program, { materialId, tools: toolCatalog(table), loadedTools: new Set(table.slots.filter((id): id is string => id !== null)) });
     expect(result.issues.filter((i) => i.severity === 'fehler').map((i) => i.message)).toEqual([]);
     expect(result.crash).toBeNull();
     this.control({ mode: 'sim', sim: { done: true, valid: true } });
@@ -468,11 +470,15 @@ const ACTIONS: Readonly<Record<string, (b: Bot) => void>> = {
     b.s.decide('fertig');
     b.control({ bench: false });
   },
-  korrektur: (b) => {
+  'verschleiss/korrektur': (b) => {
+    b.toControl();
+    b.control({ mode: 'offset', offset: { tab: 'verschleiss', row: 'P2', form: 'verschleiss' } });
     const t = findTool(b.s.toolTable, 'SCHLICHTER_35')!;
-    const r = updateTool(b.s.toolTable, { ...t, wearX: -0.02 });
+    // so viel, wie der Ø gewandert ist: zu dick heißt minus
+    const value = Math.round((t.wearX - effectiveDiameterOffset(t)) * 100) / 100;
+    const r = updateTool(b.s.toolTable, { ...t, wearX: value });
     if (r.ok) b.s.setTables(r.table, b.s.workOffsets);
-    b.control({ mode: 'offset', offset: { tab: 'verschleiss', row: 'P2', form: null } });
+    b.control({ offset: { tab: 'verschleiss', row: 'P2', form: null } });
   },
   // Lektion 6
   markieren: (b) => b.control({ mode: 'plan', copied: 5 }),
@@ -633,35 +639,96 @@ const ACTIONS: Readonly<Record<string, (b: Bot) => void>> = {
     b.ok(b.game.shipOrder(order(b).id));
   },
   // Lektion 8
+  generator: (b) => {
+    b.game.drawings.generate(1, 5);
+  },
+  feierabend: (b) => b.game.startNextDay(),
+  // Lektionen bei Bedarf
   haendler: (b) => b.pc('werkzeug'),
-  platte: (b) => b.ok(b.game.buyPlates({ key: 'wsp-35-0.4', label: 'Wendeplatte', price: 15 }, 1)),
-  saege: (b) => {
+  'werkzeug-kaufen/kaufen': (b) => {
+    for (const id of ['GEWINDE_A60', 'BOHRER_8', 'SENKER_16']) if (!findTool(b.s.toolTable, id)) b.ok(b.game.buyTool(id));
+  },
+  vorrat: (b) => {
+    b.workshop('werkzeugwagen');
+    b.game.track('wagen-offen');
+  },
+  laden: (b) => {
+    b.toControl();
+    b.control({ mode: 'offset', offset: { tab: 'liste', row: 'P1', form: null } });
+    for (const tool of magazineTools(b.s.toolTable)) {
+      const r = loadTool(b.s.toolTable, tool.id);
+      if (r.ok) b.s.setTables(r.table, b.s.workOffsets);
+    }
+  },
+  'werkzeug-kaufen/vermessen': (b) => {
+    // Werkzeuge ohne Messung am Taster: wie beim Vermessen von Hand die Länge übernehmen
+    for (const id of b.s.toolTable.slots) {
+      const t = id ? findTool(b.s.toolTable, id)! : null;
+      if (!t || t.measured) continue;
+      const r = updateTool(b.s.toolTable, { ...t, measured: true });
+      if (r.ok) b.s.setTables(r.table, b.s.workOffsets);
+    }
+  },
+  'platte/ofs': (b) => {
+    b.toControl();
+    b.control({ mode: 'offset', offset: { tab: 'verschleiss', row: 'P2', form: null } });
+  },
+  tauschen: (b) => b.ok(b.game.rotateCorner('SCHLICHTER_35')),
+  'platte/vermessen': (b) => {
+    b.probe('SCHLICHTER_35');
+    b.s.endToolMeasure();
+  },
+  nachkaufen: (b) => {
+    b.pc('werkzeug');
+    b.ok(b.game.buyPlates({ key: 'wsp-35-0.4', label: 'Wendeplatte', price: 15 }, 1));
+  },
+  bestellen: (b) => {
+    b.pc('material');
+    b.ok(b.game.buyMaterial({ materialId: 'S235JR', diameter: 30, length: 1000, count: 1, mode: 'sofort' }));
+  },
+  saegen: (b) => {
     b.workshop('saege');
     const bar = b.game.materials.items.find((i) => i.length > 300)!;
     b.ok(b.game.sawBlanks(bar.id, 60, 1));
   },
-  wechseln: (b) => {
-    b.toControl();
-    b.control({ mode: 'offset', offset: { tab: 'verschleiss', row: 'P2', form: null } });
-    b.ok(b.game.changePlate('SCHLICHTER_35'));
-  },
-  'neu-vermessen': (b) => {
-    b.probe('SCHLICHTER_35');
-    b.s.endToolMeasure();
-  },
-  einstich: (b) => {
-    b.newProgram('FREI', '');
+  'einstich/neu': (b) => {
+    b.newProgram('NUT', '');
     b.plan();
-    b.edit((p) => p.steps.push({ kind: 'stechen', operation: 'einstechen', tool: 'ABSTECHER_3', edge: 1, F: 0.08, speedMode: 'S', speed: 900, X1: 25, X2: 20, Z0: -10, B: 4, XR: 0, SR: 0, edges: [0, 1, 2, 3].map(() => ({ mode: 'none' as const, value: 0 })) as never }));
   },
-  generator: (b) => {
-    b.game.drawings.generate(1, 5);
+  'zyklus--1': (b) => b.fill(GROOVE),
+  'werkzeuge-laden': (b) => {
+    b.toControl();
+    b.control({ mode: 'offset', offset: { tab: 'liste', row: 'P1', form: null } });
+    for (const tool of magazineTools(b.s.toolTable)) {
+      const r = loadTool(b.s.toolTable, tool.id);
+      if (r.ok) b.s.setTables(r.table, b.s.workOffsets);
+    }
+  },
+  'zyklus-gewindebolzen-7': (b) => b.fill(THREAD_BOLT),
+  'zyklus-gewindebolzen-8': (b) => b.fill(THREAD_BOLT),
+  'dick/saegen': (b) => {
+    const o = b.game.orders.orders.find((x) => x.partId === 'hb-0090')!;
+    const bar = b.game.materials.items.find((i) => i.diameter === 50 && i.length > 300)!;
+    b.workshop('saege');
+    b.ok(b.game.sawBlanks(bar.id, 30, o.quantity));
+  },
+  'dick/reservieren': (b) => {
+    const o = b.game.orders.orders.find((x) => x.partId === 'hb-0090')!;
+    const piece = b.game.materials.items.find((i) => i.diameter === 50 && i.length === 30)!;
+    b.pc('erp', { orderId: o.id });
+    b.ok(b.game.assignMaterial(o.id, piece.id, o.quantity));
+  },
+  'gewinde/vermessen': (b) => {
+    b.probe('GEWINDE_A60');
+    b.s.endToolMeasure();
   },
   kss: (b) => {
     b.workshop('werkbank');
     b.ok(b.game.refillCoolant());
   },
-  feierabend: (b) => b.game.startNextDay(),
+  ursache: (b) => {
+    b.s.crash = null;
+  },
 };
 
 function playAll(help: HelpLevel, wander = false): Bot {
@@ -698,7 +765,7 @@ describe('Automatischer Spieler', () => {
       for (const id of ['t2-anschlagbolzen', 't3-distanzbolzen-s1', 't3-distanzbolzen-s2']) expect(bot.game.library.managerPrograms.some((f) => f.id === id)).toBe(true);
       // ausführlich und normal bekommt man jeden Schritt zu sehen
       if (help !== 'wenig') {
-        for (const lesson of LESSONS) for (const step of lesson.steps) if (!step.quiet && !step.hidden) expect(bot.seen, `${lesson.id}/${step.id}`).toContain(`${lesson.id}/${step.id}`);
+        for (const lesson of MAIN_LESSONS) for (const step of lesson.steps) if (!step.quiet && !step.hidden) expect(bot.seen, `${lesson.id}/${step.id}`).toContain(`${lesson.id}/${step.id}`);
       }
     }, 120000);
   }
@@ -1152,6 +1219,230 @@ describe('Verständlichkeit', () => {
         if (step.done && !step.marks) expect(['speichern'], `${lesson.id}/${step.id} hat keine Markierung`).toContain(step.id);
       }
     }
-    expect(LESSONS.map((l) => l.id)).toEqual([...LESSON_IDS]);
+    expect(MAIN_LESSONS.map((l) => l.id)).toEqual([...LESSON_IDS]);
+    expect(NEED_LESSONS.map((l) => l.id)).toEqual([...NEED_LESSON_IDS]);
+    expect(MAIN_LESSONS.every((l) => !l.need) && NEED_LESSONS.every((l) => l.need)).toBe(true);
+  });
+});
+
+// ------------------------------------------------------------------ Lektionen bei Bedarf
+
+/** Spieler nach der festen Reihe: Lektionen bei Bedarf kommen erst, wenn etwas fällig ist */
+function afterTutorial(help: HelpLevel = 'normal'): Bot {
+  const bot = new Bot(help);
+  bot.game.tutorial.lesson = null;
+  bot.game.tutorial.step = null;
+  bot.game.tutorial.finished = [...LESSON_IDS];
+  bot.game.tutorial.certificate = true;
+  bot.workshop();
+  return bot;
+}
+
+/** Eine Anfrage mit dieser Zeichnung in den Posteingang legen */
+function request(bot: Bot, partId: string): void {
+  const o = bot.game.orders.practiceOrder(bot.game.clock.day)!;
+  o.partId = partId;
+  o.status = 'anfrage';
+}
+
+function wear(bot: Bot, id: string, change: { wear?: number; wearX?: number }): void {
+  const t = findTool(bot.s.toolTable, id)!;
+  const r = updateTool(bot.s.toolTable, { ...t, ...change });
+  if (r.ok) bot.s.setTables(r.table, bot.s.workOffsets);
+}
+
+describe('Lektionen bei Bedarf', () => {
+  it('bietet nichts an, solange nichts fällig ist oder eine Lektion läuft', () => {
+    const bot = afterTutorial();
+    bot.tick();
+    expect(bot.tutorial.card()).toBeNull();
+    // mitten in einer Lektion wartet das Angebot
+    bot.tutorial.startLesson('rundgang');
+    wear(bot, 'SCHLICHTER_35', { wear: 0.85 });
+    bot.tick();
+    expect(bot.tutorial.card()!.kind).toBe('schritt');
+    expect(bot.game.tutorial.offer).toBeNull();
+    bot.tutorial.stop();
+    bot.tick();
+    expect(bot.tutorial.card()!.kind).toBe('angebot');
+  });
+
+  it('wartet beim Werkzeugkauf, bis eine Anfrage ein fehlendes Werkzeug braucht', () => {
+    const bot = afterTutorial();
+    request(bot, 'tt-1047');
+    bot.tick();
+    const card = bot.tutorial.card()!;
+    expect(card).toMatchObject({ kind: 'angebot', lesson: 'Neues Werkzeug kaufen', canDecline: true, canContinue: true, lessonNr: 0 });
+    // „Kann ich schon“: dann kommt das nächste Fällige, das Gewinde, und der Werkzeugkauf nicht noch einmal
+    bot.tutorial.decline();
+    expect(bot.game.tutorial.skipped).toContain('werkzeug-kaufen');
+    bot.tick();
+    expect(bot.tutorial.card()!.lesson).toBe('Gewinde drehen');
+  });
+
+  it('spielt den Werkzeugkauf vom Angebot bis zum vermessenen Werkzeug durch und kehrt dann ins Spiel zurück', () => {
+    const bot = afterTutorial();
+    request(bot, 'tt-1047');
+    bot.tick();
+    bot.tutorial.next();
+    expect(bot.tutorial.lesson?.id).toBe('werkzeug-kaufen');
+    bot.pc('post');
+    bot.play('werkzeug-kaufen');
+    expect(bot.tutorial.card()!.kind).toBe('geschafft');
+    expect(bot.s.toolTable.slots).toContain('GEWINDE_A60');
+    bot.tutorial.next();
+    // keine Lektion der festen Reihe hängt sich an
+    expect(bot.tutorial.lesson).toBeNull();
+    expect(bot.game.tutorial.finished).toContain('werkzeug-kaufen');
+    expect(bot.game.tutorial.paused).toBeNull();
+  }, 30000);
+
+  it('bietet den Plattenwechsel bei der Verschleißwarnung an und spielt ihn durch', () => {
+    const bot = afterTutorial();
+    wear(bot, 'SCHLICHTER_35', { wear: 0.85 });
+    bot.tick();
+    expect(bot.tutorial.card()!.lesson).toBe('Platte wechseln');
+    bot.tutorial.next();
+    bot.toControl();
+    bot.play('platte');
+    expect(bot.tutorial.card()!.kind).toBe('geschafft');
+    const tool = findTool(bot.s.toolTable, 'SCHLICHTER_35')!;
+    expect(tool.cornerNo).toBe(1);
+    expect(tool.measured).toBe(true);
+  }, 30000);
+
+  it('bietet die Verschleißkorrektur erst an, wenn ein Ø messbar gewandert ist', () => {
+    const bot = afterTutorial();
+    bot.s.inspection = { rows: [{ dimension: { kind: 'diameter' }, reading: 20.01 }] } as never;
+    wear(bot, 'SCHLICHTER_35', { wear: 0.2 });
+    bot.tick();
+    expect(bot.tutorial.card()).toBeNull();
+    wear(bot, 'SCHLICHTER_35', { wear: 0.5 });
+    bot.tick();
+    expect(bot.tutorial.card()!.lesson).toBe('Verschleiß korrigieren');
+    bot.tutorial.next();
+    bot.play('verschleiss');
+    expect(bot.tutorial.card()!.kind).toBe('geschafft');
+    expect(findTool(bot.s.toolTable, 'SCHLICHTER_35')!.wearX).toBeCloseTo(-0.03, 2);
+  }, 30000);
+
+  it('zeigt die Bandsäge, sobald man sie öffnet', () => {
+    const bot = afterTutorial();
+    bot.workshop('saege');
+    bot.tick();
+    expect(bot.tutorial.card()!.lesson).toBe('Bandsäge');
+    bot.tutorial.next();
+    bot.play('saege');
+    expect(bot.tutorial.card()!.kind).toBe('geschafft');
+  });
+
+  it('erklärt dickes Material, auch wenn die Säge schon gezeigt wurde, und spielt es durch', () => {
+    const bot = afterTutorial();
+    bot.game.tutorial.finished.push('saege');
+    bot.game.materials.add('S235JR', 50, 1000, 1);
+    request(bot, 'hb-0090');
+    const o = bot.game.orders.orders.find((x) => x.partId === 'hb-0090')!;
+    expect(findPart('hb-0090')!.features).toContain('dick');
+    bot.tick();
+    expect(bot.tutorial.card()).toBeNull();
+    expect(bot.game.orders.accept(o.id)).toBe(true);
+    // erst lang reserviert: Heinz schickt die Stange zurück
+    const bar = bot.game.materials.items.find((i) => i.diameter === 50)!;
+    bot.ok(bot.game.assignMaterial(o.id, bar.id, 1));
+    bot.tick();
+    expect(bot.tutorial.card()!.lesson).toBe('Dickes Material');
+    bot.tutorial.next();
+    bot.play('dick', 'zurueck');
+    expect(bot.tutorial.step?.id).toBe('zurueck');
+    bot.game.returnMaterial(o);
+    bot.play('dick');
+    expect(bot.tutorial.card()!.kind).toBe('geschafft');
+    expect(o.supply!.pieces.every((p) => p.length <= 300)).toBe(true);
+    bot.tutorial.next();
+    // die einfache Säge-Lektion kommt danach nicht mehr
+    bot.game.tutorial.finished = bot.game.tutorial.finished.filter((id) => id !== 'saege');
+    bot.workshop('saege');
+    bot.tick();
+    expect(bot.tutorial.card()).toBeNull();
+  });
+
+  it('zeigt, wie geschenkte Werkzeuge in den Revolver kommen, und schweigt, wenn schon alles geladen ist', () => {
+    const bot = afterTutorial('voll');
+    bot.tutorial.startLesson('bohren');
+    bot.toControl();
+    bot.tick();
+    bot.tutorial.next();
+    bot.tick();
+    expect(bot.tutorial.step?.id).toBe('werkzeuge-laden');
+    const card = bot.tutorial.card()!;
+    expect(card.text).toContain('BOHRER_10');
+    expect(card.text).toContain('Werkzeugwagen');
+    expect(card.marks).toEqual(['mode:OFS']);
+    bot.control({ mode: 'offset', offset: { tab: 'liste', row: 'M:BOHRER_10', form: null } });
+    bot.tick();
+    expect(bot.tutorial.card()!.marks).toEqual(['soft:Laden', 'soft:Hier laden']);
+    // Lektion mit den Grundwerkzeugen: Der Schritt wird ohne Worte übergangen
+    const other = new Bot('voll');
+    other.tutorial.startLesson('programmieren');
+    other.toControl();
+    other.play('programmieren', 'pm');
+    expect(other.seen).not.toContain('programmieren/werkzeuge-laden');
+  });
+
+  it('erklärt einen Crash, wenn einer passiert', () => {
+    const bot = afterTutorial();
+    bot.machine('JOG');
+    bot.s.crash = { kind: 'futter', level: 'platte', euros: 5, minutes: 5, timeText: '', title: 'Test', explanation: 'Test', stepIndex: 0, toolId: null, point: { z: 0, r: 0 }, loss: null };
+    bot.tick();
+    expect(bot.tutorial.card()!.lesson).toBe('Nach einem Crash');
+    bot.tutorial.next();
+    bot.tick();
+    expect(bot.tutorial.card()!.marks).toEqual(['text:Zeitreise']);
+    bot.play('crash');
+    expect(bot.tutorial.card()!.kind).toBe('geschafft');
+  });
+
+  it('kommt bei „Kein Tutorial“ nicht ungefragt', () => {
+    const bot = afterTutorial('aus');
+    bot.game.tutorial.help = 'aus';
+    wear(bot, 'SCHLICHTER_35', { wear: 0.9 });
+    bot.tick();
+    expect(bot.tutorial.card()).toBeNull();
+  });
+
+  it('merkt sich das Angebot im Spielstand, und Abbrechen bietet die Lektion nicht noch einmal an', () => {
+    const bot = afterTutorial();
+    wear(bot, 'SCHLICHTER_35', { wear: 0.9 });
+    bot.tick();
+    const save = parseSave(JSON.stringify(createSave(bot.game)))!;
+    expect(save.tutorial!.offer).toBe('platte');
+    bot.tutorial.next();
+    bot.tutorial.stop();
+    expect(bot.game.tutorial.skipped).toContain('platte');
+    bot.tick();
+    expect(bot.tutorial.card()).toBeNull();
+    // im Pausenmenü lässt sie sich trotzdem starten
+    bot.tutorial.startLesson('platte');
+    expect(bot.tutorial.lesson?.id).toBe('platte');
+  });
+
+  it('lässt jede Lektion bei Bedarf einzeln durchspielen', () => {
+    for (const id of ['material', 'gewinde', 'gewindebohren', 'innenkontur', 'einstich', 'pflege'] as const) {
+      const bot = afterTutorial('voll');
+      bot.tutorial.startLesson(id);
+      if (id === 'einstich' || id === 'gewinde') bot.toControl();
+      // eingerichtet wird hier nicht noch einmal: die drei Grundwerkzeuge sind vermessen
+      if (id === 'gewinde') {
+        for (const t of ['SCHRUPPER_80', 'SCHLICHTER_35', 'ABSTECHER_3']) bot.probe(t);
+        bot.s.endToolMeasure();
+        bot.plan();
+      }
+      bot.play(id);
+      expect(bot.tutorial.card()!.kind, id).toBe('geschafft');
+    }
+  }, 60000);
+
+  it('hält auch die Angebote kurz', () => {
+    for (const lesson of NEED_LESSONS) expect(sentences(lesson.need!.offer), lesson.id).toBeLessThanOrEqual(MAX_SENTENCES);
   });
 });

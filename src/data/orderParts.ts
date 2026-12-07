@@ -434,6 +434,29 @@ const SPECS: readonly PartSpec[] = [
     chamferBack: 1,
   },
   // ---------------------------------------------------------- Kapitel 1: Bohrungen, Gewinde, Freistiche, Konturen
+  // dick: Die Stange passt nicht durch den Spindeldurchlass Ø 45, gespannt wird ein abgesägtes Stück
+  {
+    id: 'hb-0090',
+    name: 'Deckscheibe',
+    drawingNumber: 'HB-0090',
+    material: 'S235JR',
+    difficulty: 2,
+    sections: [{ diameter: 48, length: 12 }],
+    chamferFront: 1,
+    chamferBack: 1,
+    hint: 'Ø 48 passt nicht durch die Spindel: Stück absägen, kurz in die Backen spannen, nach dem Abstechen die Rückseite planen.',
+  },
+  {
+    id: 'tt-1061',
+    name: 'Anschlagscheibe',
+    drawingNumber: 'TT-1061',
+    material: '11SMnPb30',
+    difficulty: 2,
+    sections: [{ diameter: 40, length: 6 }, { diameter: 56, length: 10 }],
+    chamferFront: 1,
+    chamferBack: 1,
+    hint: 'Ø 56 passt nicht durch die Spindel: Stück absägen und nur so tief spannen, wie die Backen breit sind.',
+  },
   {
     id: 'hb-0063',
     name: 'Distanzbuchse',

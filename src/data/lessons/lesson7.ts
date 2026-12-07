@@ -3,7 +3,7 @@ import type { Game } from '../../core/game';
 import type { Order } from '../../core/orders';
 import { formatDecimal } from '../../core/decimal';
 import { LEAVE, type Lesson, type LessonStep, type StepContext } from '../../core/tutorial';
-import { scratchWheel, activeProgram, allMeasured, badParts, barSetupSteps, beforeFace, benchMarks, clamped, cycleStep, faceMove, firstProgramId, headerStep, inAuto, isScrap, lastProblems, newProgramMarks, onPart, ownProgram, practiceOrder, probeMove, programAdvice, programMarks, programValues, runInSteps, secondProgramId, tsmAdvice, tsmDone, tsmMarks, wheelArrow } from './helpers';
+import { scratchWheel, activeProgram, allMeasured, badParts, barSetupSteps, beforeFace, benchMarks, clamped, cycleStep, faceMove, firstProgramId, headerStep, inAuto, isScrap, lastProblems, newProgramMarks, onPart, ownProgram, practiceOrder, probeMove, programAdvice, programMarks, programValues, runInSteps, secondProgramId, tsmAdvice, tsmDone, tsmMarks, wheelArrow, loadToolsStep, taskTools } from './helpers';
 import { CAP_1, CAP_2 } from './tasks';
 
 const PART = 'hb-0008';
@@ -128,11 +128,6 @@ export const LESSON_7: Lesson = {
       done: (c) => order(c)?.supply != null || stage(c) >= 2,
     },
     {
-      id: 'kaufen-erklaert', goal: 'Und wenn kein Material da ist?', place: 'pc', mood: 'zeigt', teaches: ['material-kaufen'],
-      voll: 'Fehlt Material, bringt dich „Bedarf bestellen“ zum Stahlkontor Eisenmann. Express kommt sofort und kostet 40 % mehr, Standard kommt morgen um 6. Was du kaufst, liegt danach im Materiallager.',
-      marks: ['text:Bedarf bestellen', 'text:Stahlkontor Eisenmann'],
-    },
-    {
       id: 'freigeben', goal: 'Gib den Auftrag für die Bauer DL 180 frei', place: 'pc', teaches: ['freigeben', 'quests'],
       voll: 'Klick auf „Freigeben für Bauer DL 180“. Damit liegt das Material an der Maschine, und die Zeichnung erscheint dort im Verzeichnis. Rechts am Bildschirmrand siehst du den Auftrag ab jetzt als Karte mit Fortschritt.',
       advice: (c) => (c.ui.pc && c.ui.pc.site !== 'erp' ? 'Zurück ins ERP: oben auf den Reiter „ERP“, dann beim Auftrag „Anzeigen“.' : null),
@@ -151,6 +146,7 @@ export const LESSON_7: Lesson = {
       id: 'kopieren-tipp', goal: 'Schruppzyklus kopieren und zum Schlichten machen', place: 'steuerung', mood: 'zeigt', teaches: ['kopieren', 'schruppen-schlichten'],
       voll: 'Ein Tipp, der viel Arbeit spart: Ein Schlichtzyklus hat fast dieselben Maße wie der Schruppzyklus davor. Klick den fertigen Schruppzyklus an, „Kopieren“, dann „Einfügen“, und stell in der Kopie nur Werkzeug, „▽▽▽ Schlichten“, Vorschub und V um.',
     },
+    loadToolsStep([...taskTools(CAP_1), ...taskTools(CAP_2)]),
     {
       id: 'neu1', goal: 'Leg das Programm für Seite 1 an', place: 'manager', teaches: ['neues-programm', 'zeichnungsverzeichnis'],
       voll: 'PM, „Neu“, Name KAPPE_S1. Die Zeichnung findest du unter „Aktuelle Aufträge“, sie heißt „Zaunpfosten-Kappe“.',

@@ -1669,6 +1669,7 @@ export class TestbenchUI {
       table: this.machineSetup.toolTable,
       current: this.draft.tool ?? '',
       allowedKinds,
+      fromMagazine: true,
       cycleName: names[this.mask.kind] ?? (stechen ? (this.draft.operation === 'einstechen' ? 'Einstich' : 'Abstich') : bohren ? 'Bohren mittig' : innen ? 'Abspanen innen' : 'Abspanen'),
       onPick: (id) => {
         this.draft.tool = id;
@@ -2223,7 +2224,7 @@ export class TestbenchUI {
             ? ((this.draft.position === 'innen' ? KONTUR_INNEN_HELP[key] : undefined) ?? KONTUR_HELP[contourHelpKey(key)] ?? ABSPANEN_HELP[helpKey])
           : this.mask?.context === 'step' && this.mask.kind === 'stechen'
             ? ({
-                tool: 'Abstechmeißel (T). Klick oder Softkey „Werkzeug wählen“ öffnet die Liste der Werkzeuge im Revolver.',
+                tool: 'Abstechmeißel (T). Klick oder Softkey „Werkzeug wählen“ öffnet die Werkzeugliste.',
                 X1: 'X1 ist der Außendurchmesser (Ø), an dem der Meißel beginnt. Die Fasen gehen von hier aus, also den fertigen Ø des Teils eingeben.',
                 X2: 'X2 ist der Zieldurchmesser. Beim Abstechen bis zur Mitte ist X2 = 0.',
                 Z0: this.draft.operation === 'einstechen'

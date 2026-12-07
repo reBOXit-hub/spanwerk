@@ -59,7 +59,7 @@ describe('Zeichnungsverzeichnis', () => {
     expect(archive.directory([]).practice).toEqual(['gen:1:5', id]);
     archive.removePractice(id);
     expect(archive.directory([]).practice).toEqual(['gen:1:5']);
-    expect(archive.directory([]).tutorials).toEqual(['anschlagbolzen', 'distanzbolzen', 'buchse', 'kegelzapfen']);
+    expect(archive.directory([]).tutorials).toEqual(['anschlagbolzen', 'distanzbolzen', 'buchse', 'gewindebolzen', 'kegelzapfen']);
   });
 
   it('wird mit dem Spielstand gespeichert', () => {

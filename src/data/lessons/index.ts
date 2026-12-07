@@ -9,6 +9,17 @@ import { LESSON_7 } from './lesson7';
 import { LESSON_8 } from './lesson8';
 import { LESSON_9 } from './lesson9';
 import { LESSON_10 } from './lesson10';
+import { LESSON_CARE, LESSON_CRASH, LESSON_GROOVE, LESSON_INNER_CONTOUR, LESSON_MATERIAL, LESSON_SAW, LESSON_TAP, LESSON_THICK } from './needOther';
+import { LESSON_THREAD } from './needThread';
+import { LESSON_INSERT, LESSON_TOOL_BUY, LESSON_WEAR } from './needTools';
 
-/** Die Lektionen des Tutorials in ihrer Reihenfolge */
-export const LESSONS: readonly Lesson[] = [LESSON_1, LESSON_2, LESSON_3, LESSON_4, LESSON_5, LESSON_6, LESSON_7, LESSON_8, LESSON_9, LESSON_10];
+/** Die Lektionen der festen Reihe, in ihrer Reihenfolge */
+export const MAIN_LESSONS: readonly Lesson[] = [LESSON_1, LESSON_2, LESSON_3, LESSON_4, LESSON_5, LESSON_6, LESSON_7, LESSON_8];
+
+/** Lektionen bei Bedarf: Heinz bietet sie an, sobald man sie braucht (Reihenfolge wie NEED_LESSON_IDS) */
+export const NEED_LESSONS: readonly Lesson[] = [
+  LESSON_CRASH, LESSON_TOOL_BUY, LESSON_MATERIAL, LESSON_9, LESSON_THREAD, LESSON_TAP, LESSON_10, LESSON_INNER_CONTOUR, LESSON_GROOVE, LESSON_THICK, LESSON_SAW, LESSON_WEAR, LESSON_INSERT, LESSON_CARE,
+];
+
+/** Alle Lektionen */
+export const LESSONS: readonly Lesson[] = [...MAIN_LESSONS, ...NEED_LESSONS];

@@ -1,13 +1,18 @@
 import { programDone } from '../../core/programTasks';
+import { orderWithFeature } from './needHelpers';
 import type { Lesson } from '../../core/tutorial';
-import { activeProgram, cycleStep, headerStep, newProgramMarks, onPart, ownProgram, programAdvice } from './helpers';
+import { activeProgram, cycleStep, headerStep, newProgramMarks, onPart, ownProgram, programAdvice, loadToolsStep, taskTools } from './helpers';
 import { BUSH } from './tasks';
 
-/** Lektion 9 (früher T4): Bohren mittig und Innendrehen an einer Buchse */
+/** Lektion bei Bedarf (früher T4): Bohren mittig und Innendrehen an einer Buchse */
 export const LESSON_9: Lesson = {
   id: 'bohren',
   title: 'Bohren und Innendrehen',
   summary: 'Bohren mittig, Entspänen, Bohrstange, Innenfase, Abstich durch die Bohrung',
+  need: {
+    when: (game) => orderWithFeature(game, 'bohrung', 'innendrehen'),
+    offer: 'Die erste Anfrage mit einer Bohrung ist da! Bevor du sie machst, üben wir das an einer Buchse.',
+  },
   learned: [
     'Gebohrt wird erst nach dem Planen. Ohne Innenkühlung entspänst du spätestens nach 3 × Ø.',
     'Innen ist X0 die vorhandene Bohrung und X1 der größere Ø. Die Bohrstange passt erst ab einer Mindestbohrung.',
@@ -16,12 +21,14 @@ export const LESSON_9: Lesson = {
   steps: [
     {
       id: 'ziel', goal: 'Heute wird gebohrt', place: 'steuerung', mood: 'freut', teaches: ['bohren', 'innendrehen'],
-      voll: 'Heute wird gebohrt: eine Buchse mit Bohrung Ø 10 und innen einem Absatz Ø 14. Meine alte Bohrstange Ø 8 liegt jetzt in deinem Werkzeugwagen. Innen dreht man damit wie außen, nur gespiegelt.',
-      normal: 'Eine Buchse mit Bohrung Ø 10 und innen Ø 14. Die Bohrstange Ø 8 liegt im Werkzeugwagen.',
+      voll: 'Heute wird gebohrt: eine Buchse mit Bohrung Ø 10 und innen einem Absatz Ø 14. Meinen alten Bohrer Ø 10 und die Bohrstange Ø 8 schenk ich dir, sie liegen im Werkzeugwagen. Innen dreht man mit der Stange wie außen, nur gespiegelt.',
+      normal: 'Eine Buchse mit Bohrung Ø 10 und innen Ø 14. Bohrer Ø 10 und Bohrstange Ø 8 liegen im Werkzeugwagen.',
       start: (c) => {
+        c.game.giftTool('BOHRER_10');
         c.game.giftTool('BOHRSTANGE_8');
       },
     },
+    loadToolsStep(taskTools(BUSH)),
     {
       id: 'pm', goal: 'Öffne den Programm-Manager', place: 'steuerung', teaches: ['programm-manager'],
       voll: 'Wie beim Bolzen: Drück PM unten rechts.',
@@ -100,11 +107,6 @@ export const LESSON_9: Lesson = {
       advice: (c, exact) => programAdvice(c, BUSH, exact),
       marks: (c) => (c.ui.control?.mode === 'sim' ? [] : ['soft:Simulation']),
       done: (c) => c.since('sim-gut') > 0 && onPart(c, BUSH.partId) && programDone(activeProgram(c), BUSH),
-    },
-    {
-      id: 'gewinde-mittig', goal: 'Innengewinde: Gewindebohrer', place: 'programm', mood: 'zeigt', teaches: ['gewindebohren'],
-      voll: 'Kleine Innengewinde bis M12 schneidet ein Gewindebohrer: „Bohren“, dann „Gewinde mittig“. Vorher kommt das Kernloch mit etwa Nenn-Ø minus Steigung, bei M8 also Ø 6,8. Im Sackloch bohrst du tiefer als das Gewinde, denn der Anschnitt reicht 2,5 Gänge weiter.',
-      normal: 'Innengewinde bis M12: Kernloch (Nenn-Ø − P) bohren, tiefer als das Gewinde, dann „Bohren → Gewinde mittig“.',
     },
     {
       id: 'ergebnis', goal: 'Die Buchse ist fertig programmiert', place: 'programm', mood: 'freut', teaches: ['messplatz'],

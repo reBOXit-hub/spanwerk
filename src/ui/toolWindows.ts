@@ -65,6 +65,8 @@ export interface ToolPickerOptions {
   cycleName: string;
   /** Hinweis unten im Fenster (sonst der für Zyklen) */
   note?: string;
+  /** Im Programm darf auch ein Werkzeug aus dem Werkzeugwagen gewählt werden (geladen wird vor dem Start). */
+  fromMagazine?: boolean;
   onPick(id: string): void;
   onCancel(): void;
 }
@@ -81,14 +83,25 @@ export class ToolPicker {
     private readonly options: ToolPickerOptions,
   ) {
     this.element = el('div', 'dt-tool-window');
-    this.note = options.note ?? 'Wählbar sind Werkzeuge im Revolver, die zum Zyklus passen. Enter übernimmt, Esc bricht ab.';
+    this.note = options.note ?? (options.fromMagazine
+      ? 'Wählbar sind alle Werkzeuge, die zum Zyklus passen. Enter übernimmt, Esc bricht ab.'
+      : 'Wählbar sind Werkzeuge im Revolver, die zum Zyklus passen. Enter übernimmt, Esc bricht ab.');
     this.selected = this.isSelectable(options.current) ? options.current : (this.selectableIds()[0] ?? null);
+    if (this.selected) this.noteFor(this.selected);
     this.render();
   }
 
   private isSelectable(id: string): boolean {
     const tool = findTool(this.options.table, id);
-    return !!tool && slotOf(this.options.table, id) !== null && this.options.allowedKinds.includes(tool.kind);
+    const reachable = this.options.fromMagazine === true || slotOf(this.options.table, id) !== null;
+    return !!tool && reachable && this.options.allowedKinds.includes(tool.kind);
+  }
+
+  /** Liegt das gewählte Werkzeug im Wagen, sagt der Hinweis, was vor dem Start noch fehlt. */
+  private noteFor(id: string): void {
+    if (this.options.fromMagazine && slotOf(this.options.table, id) === null) {
+      this.note = `${id} liegt im Werkzeugwagen. Im Programm geht das, aber vor dem Start muss es unter OFS → Werkzeugliste in den Revolver.`;
+    }
   }
 
   private selectableIds(): string[] {
@@ -173,6 +186,7 @@ export class ToolPicker {
       const double = this.lastClick?.id === tool.id && now - this.lastClick.time < 400;
       this.lastClick = double ? null : { id: tool.id, time: now };
       this.selected = tool.id;
+      this.noteFor(tool.id);
       if (double) this.pick();
       else this.render();
     });
@@ -184,6 +198,7 @@ export class ToolPicker {
     if (ids.length === 0) return;
     const index = this.selected ? ids.indexOf(this.selected) : -1;
     this.selected = ids[Math.min(ids.length - 1, Math.max(0, index + delta))] ?? null;
+    if (this.selected) this.noteFor(this.selected);
     this.render();
   }
 
@@ -547,7 +562,7 @@ export class OffsetWindow {
   }
 
   private defaultNote(): string {
-    if (this.tab === 'liste') return 'Neue Werkzeuge kaufst du am Büro-PC. Werkzeuge im Revolver sind eingebaut und im Programm wählbar. Länge X und Z misst du in JOG mit „Werkzeug vermessen“.';
+    if (this.tab === 'liste') return 'Neue Werkzeuge kaufst du am Büro-PC. Im Programm sind alle wählbar, laufen kann es nur mit Werkzeugen im Revolver. Länge X und Z misst du in JOG mit „Werkzeug vermessen“.';
     if (this.tab === 'verschleiss') return 'Verschleiß entsteht beim Bearbeiten an der Maschine. ΔX/ΔZ korrigieren das Maß, z. B. ΔX = −0,05 macht den Ø 0,05 mm kleiner.';
     return 'Nullpunkte setzt du in JOG mit „Werkstück vermessen“ (Auto oder Z ankratzen). Das Programm nutzt ' + this.options.activeOffset + '.';
   }

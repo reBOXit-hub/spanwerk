@@ -84,17 +84,38 @@ Ein neues Spiel beginnt mit einer kurzen, überspringbaren Startsequenz: Brief d
 
 | Lektion | Inhalt | Lernziel |
 | --- | --- | --- |
-| 1 Rundgang | Werkstatt, Lager, Werkzeugwagen, Uhr, Tempo, Pause, Speichern | sich zurechtfinden |
+| 1 Rundgang | Werkstatt, Lager, Uhr, Tempo, Pause, Speichern | sich zurechtfinden |
 | 2 Erster Span | Tür, Spannen, T S M, Achsen, Handrad, ankratzen, abheben, Planfläche von Hand, Not-Aus, zurück in die Werkstatt (noch ohne Programm) | die Maschine von Hand bedienen |
 | 3 Einrichten | Werkzeuge mit dem Messtaster vermessen, OFS, Nullpunkt „Auto“ | einmessen |
 | 4 Programmieren | Anschlagbolzen: Zeichnung, Programmkopf, Planen, Längsdrehen, Schruppen und Schlichten, Abstechen, Simulation | ein Programm schreiben |
-| 5 Einfahren und Messen | Einzelsatz, Vorschubregler, Prüfpunkt, Lineal, Messplatz, Freigabe, Verschleißkorrektur | sicher einfahren |
+| 5 Einfahren und Messen | Einzelsatz, Vorschubregler, Prüfpunkt, Lineal, Messplatz, Freigabe, Geräusche | sicher einfahren |
 | 6 Zwei Spannungen | Distanzbolzen: Zyklen kopieren, Fase, Halbteil umspannen, ankratzen, Nullpunkt G54 neu setzen | beide Seiten fertigen |
 | 7 Ein ganzer Auftrag | zwei Zaunpfosten-Kappen: E-Mail, ERP, Material, Serie, Weggehen, Versand, Abnahme | Geld verdienen, bekannt werden |
-| 8 Betrieb | Werkzeughändler, Säge, Plattenwechsel, Einstich, Übungszeichnungen, KSS, Störung, Crash, Feierabend | den Betrieb am Laufen halten |
-| 9 Bohren und Innendrehen | Buchse: Bohren mittig mit Entspänen, Bohrstange innen schruppen und schlichten, Innenfase, Abstich durch die Bohrung | Bohrungen fertigen |
-| 10 Konturdrehen | Kegelzapfen: Kontur aus Elementen, Konturrechner, Freiwinkel; Gewinde und Freistich, Ecke drehen | schräge und runde Formen |
+| 8 Feierabend | Übungszeichnungen, Ausblick, Feierabend | frei üben, den Tag abschließen |
 
+### Lektionen bei Bedarf
+
+Alles, was man nicht gleich am ersten Tag braucht, lernt man erst, wenn es drankommt. Sobald eine Funktion gebraucht wird, kommt Heinz und bietet die passende Lektion an („Zeig’s mir“ oder „Kann ich schon“). Läuft gerade eine Lektion, wartet das Angebot; bei „Kein Tutorial“ kommt keins. Im Pausenmenü lassen sich alle jederzeit starten. **Jede neue Funktion bekommt so eine eigene Lektion mit Auslöser.**
+
+| Lektion | kommt, wenn … | Inhalt |
+| --- | --- | --- |
+| Nach einem Crash | es gekracht hat | Ursache, Zeitreise oder Reparatur, vorbeugen |
+| Neues Werkzeug kaufen | eine Anfrage ein Werkzeug braucht, das fehlt | Machbarkeit, Schneidwerk Kuhn, Werkzeugwagen, unter OFS laden, vermessen |
+| Material bestellen | für einen angenommenen Auftrag kein Material im Lager liegt | Bedarf bestellen, Stahlkontor Eisenmann, Express oder Standard |
+| Bohren und Innendrehen | die erste Anfrage mit Bohrung kommt | Buchse: Bohren mittig, Entspänen, Bohrstange, Innenfase, Abstich durch die Bohrung |
+| Gewinde drehen | die erste Anfrage mit Gewinde kommt | Gewindebolzen M12 zum Mitmachen: Außenform vorbereitet, Freistich DIN 76 und Gewinde selbst ergänzen, einfahren, mit dem Gewindelehrring prüfen (Gut-Seite ganz drauf, Ausschuss-Seite höchstens zwei Gänge) |
+| Gewindebohren | die erste Anfrage mit kleinem Innengewinde kommt | Kernloch, Gewinde mittig |
+| Konturdrehen | die erste Anfrage mit Kontur kommt | Kegelzapfen: Kontur, Konturrechner, Freiwinkel |
+| Konturen innen | die erste Anfrage mit Innenkontur kommt | Lage innen, Bohrstange |
+| Einstich | ein Teil eine Nut am Umfang hat | freies Programm anlegen, Einstichzyklus mit Feldprüfung, simulieren, Breite |
+| Dickes Material | ein Auftrag oder das Programm an der Maschine dicker ist als der Spindeldurchlass Ø 45 (auch nach der Säge-Lektion) | Backentiefe 12 mm und ZI, Stücke sägen, im ERP reservieren, gesägtes Stück spannen |
+| Bandsäge | man die Säge öffnet | Länge von ZA bis ZI, sägen, Reste |
+| Verschleiß korrigieren | ein Außen-Ø am Messplatz messbar (ab 0,02 mm) gewandert ist | Verschleißkorrektur ΔX unter OFS |
+| Platte wechseln | eine Schneide die Verschleißwarnung (80 %) erreicht oder bricht | Ecke drehen oder neue Platte, neu vermessen, Vorrat, Platten nachkaufen |
+| Maschine pflegen | KSS oder Zustand knapp werden | KSS auffüllen, Wartung, Störung |
+
+- **Werkzeuge laden:** Braucht eine Lektion ein Werkzeug, das nur im Werkzeugwagen liegt (etwa die von Heinz geschenkten), zeigt er vor dem Programmieren, wie es unter OFS → Werkzeugliste in den Revolver kommt. Im Zyklus wählbar ist jedes passende Werkzeug, auch aus dem Wagen (mit Warnung im Programm); in AUTO hält das Programm aber beim Werkzeugwechsel an, wenn das Werkzeug fehlt (Reset, laden, neu starten). Ist alles geladen, wird der Schritt übergangen.
+- **Platz für Heinz:** Vor der Maschine bleibt die Sprechblase im Sichtfenster; Bildschirm und Bedientafel verdeckt sie nie. Der Bildschirm kommt ohne Scrollen aus: Bei offenen Eingaben weichen Handrad-Zeile und Auftragsfortschritt, in AUTO verschwinden fertige Sätze und der laufende steht oben.
 - **Hilfestufen** (beim neuen Spiel gewählt, jederzeit änderbar): „Schritt für Schritt“ erklärt jeden Handgriff, markiert die passende Taste und zeigt alle Werte; „Normal“ nennt Ziel und Grund, der genaue Tipp kommt auf Wunsch oder nach 60 Sekunden; „Wenig“ nennt nur die Aufgaben. „Kein Tutorial“ legt gleich los, die Übungsprogramme T2 und T3 liegen dann fertig da.
 - **Heinz** läuft in der Werkstatt mit und wartet dort, wo es weitergeht. An PC, Steuerung und Maschine spricht er als kleiner Avatar aus einer Sprechblase (höchstens drei Sätze). Wer zu arbeiten anfängt, sieht nur noch Aufgabe und nächsten Hinweis. Eine Taste (Vorgabe H) klappt ihn ein, an seinem Bild lässt sich die Blase verschieben.
 - **Prüfung der Programme:** Heinz schaut auf jedes Feld und sagt, welches falsch ist und warum. Sinnvolle andere Werte (etwa mehr Vorschub) gelten auch.
@@ -103,8 +124,8 @@ Ein neues Spiel beginnt mit einer kurzen, überspringbaren Startsequenz: Brief d
 - **Ausschuss im Tutorial:** Passt ein Teil nicht zur Zeichnung (auch die Form wird geprüft, etwa ein Absatz zu viel), sagt Heinz warum, lässt es aussortieren und beginnt wieder bei Seite 1 mit allen Erklärungen.
 - **Unterbrechen:** Verlässt man das Tutorial beim ersten Durchgang, steht am rechten Rand eine Karte wie bei einem Auftrag, und Heinz wartet in der Werkstatt: Ansprechen setzt die Lektion fort. Ist das Tutorial geschafft oder wiederholt man eine Lektion, ist er nicht mehr da.
 - **Schonzeit:** Bis Lektion 7 kommen keine Anfragen, und Zeitreisen nach einem Crash sind frei.
-- Nach allen Lektionen überreicht Heinz den „Spanführerschein“.
-- Seit M7 gibt es zwei weitere Lektionen (früher T4 und T5): 9 „Bohren und Innendrehen“ (Buchse: Bohren mittig, Bohrstange, Innenfase) und 10 „Konturdrehen“ (Kegelzapfen: Kontur, Konturrechner, Freiwinkel; dazu Gewinde, Freistich und Ecke drehen). Der Spanführerschein kommt nach Lektion 10.
+- Nach den acht Lektionen der festen Reihe überreicht Heinz den „Spanführerschein“. Die Lektionen bei Bedarf zählen dafür nicht.
+- Seit M7 gibt es zwei weitere Lektionen (früher T4 und T5): „Bohren und Innendrehen“ (Buchse) und „Konturdrehen“ (Kegelzapfen). Seit dem 07.12.2026 kommen sie wie Werkzeugkauf, Plattenwechsel und Verschleißkorrektur erst bei Bedarf.
 
 ## 5. Aufträge & Kunden
 
@@ -933,7 +954,7 @@ Wo was steht: Aufträge `src/core/orders.ts`, Zusammenspiel `src/core/game.ts`, 
 - **Gewinde** metrisch 60°, außen und innen, längs: Steigung P, Tiefe H1 (Norm 0,613 · P bzw. 0,541 · P), Schnitte degressiv oder linear, Leerschnitte, nur feste Drehzahl. Die Vollprofilplatte hat den Normradius plus so viel, dass die Normtiefe den Flanken-Ø in die Mitte von 6g legt (wie bei den Herstellern). In der Simulation kerbt die Spitze das Profil je Umdrehung einmal (Abstand = Steigung). Geprüft wird mit dem Lehrring: Ist ist der Flanken-Ø, eine falsche Steigung lässt die Lehre nicht drauf.
 - **Ecke drehen** (OFS → Werkzeugverschleiß): 80°/55° 4 Ecken, 35° 2, Rundplatte 6, Stech- und Gewindeplatten 2. Kostet keine Platte, danach neu vermessen.
 - **Tutorial:** Lektion 9 „Bohren und Innendrehen“ (Buchse, Heinz schenkt die Bohrstange Ø 8), Lektion 10 „Konturdrehen“ (Kegelzapfen) mit Freiwinkel, Gewinde/Freistich und Ecke drehen. Der Spanführerschein kommt nach Lektion 10.
-- **Kapitel 0/1:** Anzeige oben („Kapitel 1 · 3/10 Aufträge“). Kapitel 1 ist geschafft mit 10 gelieferten Aufträgen und „Gefragter Zulieferer“; Heinz gratuliert per E-Mail. Kunden fragen Bohrungen ab Tag 3 an, Gewinde mit Freistich ab Tag 4, Konturen ab Tag 5, innen gedrehte Absätze ab Tag 6 (`src/data/chapters.ts`); der erste Auftrag jeder Art kommt garantiert. Neue Kundenteile und Merkmale im Teilegenerator (Kennung `gen:Stufe:Startwert:bgk`).
+- **Kapitel 0/1:** Anzeige oben („Kapitel 1 · 3/10 Aufträge“). Kapitel 1 ist geschafft mit 10 gelieferten Aufträgen und „Gefragter Zulieferer“; Heinz gratuliert per E-Mail. Kunden fragen Bohrungen ab Tag 3 an, Gewinde mit Freistich ab Tag 4, Konturen ab Tag 5, innen gedrehte Absätze ab Tag 6, dicke Scheiben über den Spindeldurchlass hinaus (Deckscheibe HB-0090 Ø 48, Anschlagscheibe TT-1061 Ø 56) ab Tag 6 (`src/data/chapters.ts`); der erste Auftrag jeder Art kommt garantiert. Neue Kundenteile und Merkmale im Teilegenerator (Kennung `gen:Stufe:Startwert:bgk`).
 - **Klang:** eigenes Profil „gewinde“.
 - **Nachtrag (Wunsch des Entwicklers):** Maschinengewindebohrer M5–M12 (HSS-E, Sackloch, Anschnitt 2,5 Gänge) und Kernlochbohrer Ø 4,2 / 6,8 / 8,5 / 10,2 im Shop. Zyklus **„Bohren → Gewinde mittig“**: synchron mit der Steigung bis Z1 (Ende des vollen Gewindes; die Spitze fährt den Anschnitt tiefer), mit Spindelumkehr heraus, nur feste Drehzahl, P muss zum Gewindebohrer passen. Vorher prüft die Simulation das Kernloch (mindestens D1 = D − 1,0825 · P, voller Ø bis zur Spitze); sonst Warnung und beim Lauf Bruch des Gewindebohrers. Teile mit Innengewinde (Zeichnung: Kernloch breit, Nenn-Ø schmal im Schnitt, „M8, 12 tief“) werden mit dem **Gewindelehrdorn** (6H) geprüft. **Konturdrehen innen** mit der Bohrstange (gespiegelt gerechnet, XA = vorhandene Bohrung, Freiwinkel wie außen); Teile mit Innenkegel. Kunden: gebohrte Innengewinde ab Tag 5, Innenkonturen ab Tag 7, gedrehte Innengewinde (z. B. M16 × 1,5) ab Tag 8. Teilegenerator-Merkmal `t` = Gewindebohrung.
 

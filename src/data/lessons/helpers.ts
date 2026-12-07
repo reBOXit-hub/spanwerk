@@ -38,6 +38,46 @@ export function firstProgramId(c: StepContext, partId: string): string | null {
   return file?.id ?? null;
 }
 
+/** Werkzeuge, die ein Programm braucht */
+export function taskTools(task: ProgramTask): string[] {
+  return [...new Set(task.steps.flatMap((t) => t.fields.filter((f) => f.key === 'tool').map((f) => String(f.value))))];
+}
+
+/** Werkzeuge, die man hat, die aber noch im Werkzeugwagen liegen */
+function unloaded(c: StepContext, ids: readonly string[]): string[] {
+  const table = c.game.session.toolTable;
+  return ids.filter((id) => findTool(table, id) && !table.slots.includes(id));
+}
+
+/**
+ * Fehlt ein Werkzeug im Revolver, zeigt Heinz, wie es unter OFS geladen wird. Wählen kann man es im Zyklus
+ * auch so, aber in AUTO hält das Programm beim Werkzeugwechsel an. Ist schon alles geladen, wird der Schritt
+ * ohne Worte übergangen.
+ */
+export function loadToolsStep(ids: readonly string[]): LessonStep {
+  const first = (c: StepContext) => unloaded(c, ids)[0] ?? '';
+  return {
+    id: 'werkzeuge-laden', goal: 'Lade die fehlenden Werkzeuge in den Revolver', place: 'offset', teaches: ['ofs'], quiet: true,
+    voll: (c) => {
+      const list = unloaded(c, ids);
+      return `${list.length > 0 ? list.join(' und ') : 'Ein Werkzeug'} ${list.length > 1 ? 'liegen' : 'liegt'} noch im Werkzeugwagen. Im Programm kannst du ${list.length > 1 ? 'sie' : 'es'} wählen, aber in AUTO hält die Maschine beim Werkzeugwechsel an. Darum gleich laden: OFS, Reiter „Werkzeugliste“, Werkzeug wählen, „Laden“, freien Platz, „Hier laden“.`;
+    },
+    normal: 'OFS → Werkzeugliste: Werkzeug wählen, „Laden“, freien Platz, „Hier laden“.',
+    advice: (c) => {
+      const table = c.game.session.toolTable;
+      if (!table.slots.includes(null) && unloaded(c, ids).length > 0) return 'Der Revolver ist voll. Wähl ein Werkzeug, das du gerade nicht brauchst, und drück „Entladen“.';
+      return null;
+    },
+    marks: (c) => {
+      const o = c.ui.control?.offset;
+      if (!o) return ['mode:OFS'];
+      if (o.tab !== 'liste') return ['soft:Werkzeugliste'];
+      return offsetTool(c) === first(c) ? ['soft:Laden', 'soft:Hier laden'] : [`text:${first(c)}`];
+    },
+    done: (c) => unloaded(c, ids).length === 0,
+  };
+}
+
 /** Zurück in die Werkstatt */
 export { LEAVE };
 
@@ -329,13 +369,30 @@ function maskTask(c: StepContext, program: ProgramTask, task: StepTask): StepTas
   return program.steps.find((t) => findStep(activeProgram(c), t)?.index === mask.index) ?? null;
 }
 
+/** Softkey des Zyklus in der Gruppe „Drehen“ */
+const TURNING_KEYS: Partial<Record<StepTask['kind'], string>> = { abstechen: 'soft:Abstich', einstechen: 'soft:Einstich', freistich: 'soft:Freistich', gewinde: 'soft:Gewinde' };
+
 /** Softkeys zum Anlegen eines Zyklus: erst die Gruppe im Hauptmenü, dann der Zyklus */
 function newCycleMarks(menu: string, task: StepTask): readonly string[] {
   if (task.kind === 'kontur') return menu === 'main' ? ['soft:Kontur drehen'] : ['soft:Zurück'];
   if (task.kind === 'bohren') return menu === 'main' ? ['soft:Bohren'] : menu === 'bohren' ? ['soft:Bohren mittig'] : ['soft:Zurück'];
   if (menu === 'main') return ['soft:Drehen'];
   if (menu !== 'drehen') return ['soft:Zurück'];
-  return [task.kind === 'abstechen' ? 'soft:Abstich' : 'soft:Abspannen'];
+  return [TURNING_KEYS[task.kind] ?? 'soft:Abspannen'];
+}
+
+/** Maske, in der dieser Zyklus angelegt wird */
+function maskKindOf(task: StepTask): string {
+  if (task.kind === 'plan' || task.kind === 'laengs') return 'abspanen';
+  if (task.kind === 'abstechen' || task.kind === 'einstechen') return 'stechen';
+  return task.kind;
+}
+
+/** Passt die offene Maske zu diesem Zyklus? Einstich und Abstich teilen sich eine Maskenart. */
+export function maskFits(mask: { kind: string | null; draft: Readonly<Record<string, string>> }, task: StepTask): boolean {
+  if (mask.kind !== maskKindOf(task)) return false;
+  if (mask.kind !== 'stechen') return true;
+  return (mask.draft.operation === 'einstechen') === (task.kind === 'einstechen');
 }
 
 /** Markierung für eine Abweichung in der Maske; die Zahl der Kontur-Elemente ändert ein Softkey */
@@ -369,10 +426,8 @@ function cycleMarks(c: StepContext, program: ProgramTask, current: StepTask): re
 function maskDeviations(c: StepContext, task: StepTask): Deviation[] | null {
   const mask = c.ui.control?.mask;
   if (!mask || mask.context !== 'step') return null;
-  // Abstich hat eine eigene Maske: Ein Einstich ist für eine Abstech-Aufgabe die falsche
-  const parting = mask.kind === 'stechen' && mask.draft.operation !== 'einstechen';
-  if (parting !== (task.kind === 'abstechen')) return null;
-  if ((mask.kind === 'bohren') !== (task.kind === 'bohren') || (mask.kind === 'kontur') !== (task.kind === 'kontur')) return null;
+  // jede Zyklusart hat ihre Maske: Ein Einstich ist für eine Abstech-Aufgabe die falsche
+  if (!maskFits(mask, task)) return null;
   return checkValues(maskFields(task), mask.draft);
 }
 
@@ -471,7 +526,7 @@ function programMaskTask(c: StepContext, task: ProgramTask): StepTask | null {
     if (own) return own;
   }
   // neu: der Zyklus mit dieser Bearbeitung und Richtung, der noch fehlt oder noch nicht stimmt
-  const fitting = task.steps.filter((t) => checkValues(maskFields(t).filter((f) => f.key === 'machining' || f.key === 'direction' || f.key === 'operation'), mask.draft).length === 0);
+  const fitting = task.steps.filter((t) => maskFits(mask, t) && checkValues(maskFields(t).filter((f) => f.key === 'machining' || f.key === 'direction' || f.key === 'operation'), mask.draft).length === 0);
   return fitting.find((t) => !stepDone(activeProgram(c), t)) ?? fitting[0] ?? null;
 }
 

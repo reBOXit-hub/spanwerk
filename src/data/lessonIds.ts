@@ -1,4 +1,10 @@
-/** Reihenfolge der Tutorial-Lektionen */
-export const LESSON_IDS = ['rundgang', 'erster-span', 'einrichten', 'programmieren', 'einfahren', 'zwei-spannungen', 'auftrag', 'betrieb', 'bohren', 'kontur'] as const;
+/** Reihenfolge der Tutorial-Lektionen, die nacheinander kommen */
+export const LESSON_IDS = ['rundgang', 'erster-span', 'einrichten', 'programmieren', 'einfahren', 'zwei-spannungen', 'auftrag', 'betrieb'] as const;
 export type LessonId = (typeof LESSON_IDS)[number];
 export const FIRST_LESSON: LessonId = LESSON_IDS[0];
+
+/**
+ * Lektionen bei Bedarf: Sie kommen erst, wenn man die Funktion im Spiel braucht. Sind mehrere zugleich
+ * fällig, gilt diese Reihenfolge (erst das Werkzeug kaufen, dann damit programmieren).
+ */
+export const NEED_LESSON_IDS = ['crash', 'werkzeug-kaufen', 'material', 'bohren', 'gewinde', 'gewindebohren', 'kontur', 'innenkontur', 'einstich', 'dick', 'saege', 'verschleiss', 'platte', 'pflege'] as const;

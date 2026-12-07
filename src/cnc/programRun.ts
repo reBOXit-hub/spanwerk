@@ -103,6 +103,8 @@ export interface RunConfig {
   overhang?: number;
   /** Wirkung des Kühlschmierstoffs: Faktoren auf Verschleiß und Rauheit (1 = gut) */
   coolant?: { wear: number; roughness: number };
+  /** Steckt das Werkzeug im Revolver? Sonst hält das Programm beim Wechsel an. Fehlt die Angabe, ist alles da. */
+  inRevolver?(toolId: string): boolean;
 }
 
 interface RunMove extends Move {
@@ -164,6 +166,8 @@ export class ProgramRun {
   removed = 0;
   /** Restdauer des laufenden Werkzeugwechsels in s */
   toolChangeLeft: number | null = null;
+  /** Werkzeug, das beim Wechsel nicht im Revolver war: Das Programm steht und muss abgebrochen werden. */
+  missingTool: string | null = null;
   readonly moves: RunMove[] = [];
   readonly shapes = new Map<string, ToolShape>();
   /** Verschleiß, der in diesem Lauf dazukommt */
@@ -254,6 +258,7 @@ export class ProgramRun {
   }
 
   get toolId(): string | null {
+    if (this.missingTool) return this.moveIndex > 0 ? this.moves[this.moveIndex - 1]!.toolId : (this.config.start?.toolId ?? null);
     if (this.toolChangeLeft !== null && this.moveIndex > 0) return this.moves[this.moveIndex - 1]!.toolId;
     return this.currentMove?.toolId ?? null;
   }
@@ -297,6 +302,7 @@ export class ProgramRun {
 
   /** NC-Start */
   start(): void {
+    if (this.missingTool) return;
     if (this.state !== 'bereit' && this.state !== 'stopp' && this.state !== 'halt') return;
     this.state = 'laeuft';
     this.halt = null;
@@ -344,6 +350,14 @@ export class ProgramRun {
           break;
         }
         if (this.changeBefore.has(this.moveIndex) && !this.changesDone.has(this.moveIndex)) {
+          // Wie an der echten Steuerung: Das Werkzeug fehlt erst beim Wechsel auf
+          const wanted = move.toolId;
+          if (this.toolChangeLeft === null && wanted && this.config.inRevolver && !this.config.inRevolver(wanted)) {
+            this.missingTool = wanted;
+            this.state = 'stopp';
+            this.cut = null;
+            break;
+          }
           this.toolChangeLeft ??= machine.toolChangeSeconds;
           const used = Math.min(this.toolChangeLeft, budget * options.tempo);
           this.toolChangeLeft -= used;

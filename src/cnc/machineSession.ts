@@ -1572,7 +1572,8 @@ export class MachineSession {
     const used = [...new Set(job.program.steps.map((s) => s.tool))];
     for (const id of used) {
       const tool = findTool(this.toolTable, id);
-      if (!tool || !this.toolTable.slots.includes(id)) items.push({ ok: false, text: `${id} fehlt im Revolver` });
+      if (!tool) items.push({ ok: false, text: `${id} gibt es nicht` });
+      else if (!this.toolTable.slots.includes(id)) items.push({ ok: false, text: `${id} fehlt im Revolver (dort hält das Programm an)` });
       else if (tool.broken) items.push({ ok: false, text: `${id}: Schneide gebrochen` });
       else items.push({ ok: tool.measured, text: tool.measured ? `${id} vermessen` : `${id} nicht vermessen` });
     }
@@ -1596,6 +1597,7 @@ export class MachineSession {
     if (this.upkeep.broken) return { ok: false, message: BROKEN_TEXT };
     if (this.mode !== 'AUTO') return { ok: false, message: 'Programme laufen nur in AUTO.' };
     if (this.door === 'offen') return { ok: false, message: 'Die Tür ist offen.' };
+    if (this.run?.missingTool) return { ok: false, message: this.missingText(this.run.missingTool) };
     if (this.run && (this.run.state === 'halt' || this.run.state === 'stopp')) {
       this.onAction('nc-start');
       this.run.start();
@@ -1612,10 +1614,8 @@ export class MachineSession {
     if (this.clamp.remainder) return { ok: false, message: 'Im Futter steckt nur der Rest der Stange. Tür auf, Futter anklicken und nachschieben.' };
     const tools = toolCatalog(this.toolTable) as ReadonlyMap<string, ToolEntry>;
     const issues = validateProgram(job.program, tools, this.machine);
-    const missing = job.program.steps.find((s) => !this.toolTable.slots.includes(s.tool));
     if (hasErrors(issues)) return { ok: false, message: `Programmfehler: ${issues.find((i) => i.severity === 'fehler')!.message}` };
     if (job.program.steps.length === 0) return { ok: false, message: 'Das Programm hat keine Arbeitsschritte.' };
-    if (missing) return { ok: false, message: `${missing.tool} ist nicht im Revolver (OFS → Werkzeugliste).` };
 
     const broken = job.program.steps.find((s) => findTool(this.toolTable, s.tool)?.broken);
     if (broken) return { ok: false, message: `Die Schneide von ${broken.tool} ist gebrochen. Setz unter OFS → Werkzeugverschleiß eine neue Platte ein.` };
@@ -1644,6 +1644,7 @@ export class MachineSession {
       overhang: this.clamp.protrusion / Math.max(1, this.clamp.gripDiameter),
       coolant: { wear: coolantWear(this.upkeep.coolant), roughness: coolantRoughness(this.upkeep.coolant) },
       shiftOf: (t) => this.shiftOf(t),
+      inRevolver: (id) => this.toolTable.slots.includes(id),
       start: tool ? { toolId: tool.id, phys: this.centerFor(tool, this.pos) } : null,
     });
     this.run.start();
@@ -1651,6 +1652,11 @@ export class MachineSession {
     this.clamp.touched = true;
     this.contact = null;
     return zeroHint ? { ok: true, message: `Hinweis: ${zeroHint}.` } : { ok: true };
+  }
+
+  /** Was zu tun ist, wenn ein Werkzeug beim Wechsel nicht im Revolver steckt */
+  missingText(toolId: string): string {
+    return `${toolId} ist nicht im Revolver. Drück Reset, lade es unter OFS → Werkzeugliste, vermiss es und starte neu.`;
   }
 
   /** NC-Stopp hält Achsen und Spindel an; NC-Start fährt weiter. */
@@ -1771,6 +1777,10 @@ export class MachineSession {
       if (worst) this.say(`Programm fertig, aber es flogen Funken. ${this.describeOverload(worst)}. Das kostet Standzeit.`, 'warnung');
       else if (stuck) this.say('Programm fertig, aber das Teil hängt noch an der Stange. Ergänze den Abstich und starte noch einmal, oder öffne die Tür und säg es ab.', 'warnung');
       else this.say(`Programm fertig. Öffne die Tür und nimm das Teil ${where}.`, 'gut');
+    } else if (state === 'stopp' && run.missingTool) {
+      this.stopSpindle();
+      this.cut = null;
+      this.say(`Stopp beim Werkzeugwechsel: ${this.missingText(run.missingTool)}`, 'warnung');
     } else if (state === 'crash' && run.crash) {
       this.parkAtRun(run);
       this.closeRun(run, 'mit Crash');

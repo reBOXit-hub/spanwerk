@@ -63,7 +63,7 @@ export interface SimulationOptions {
   dz?: number;
   /** Bereits vorgedrehtes Teil für eine zweite Aufspannung. */
   initialStock?: StockProfile;
-  /** Werkzeuge im Revolver. Fehlt die Angabe, gelten alle Werkzeuge als eingebaut. */
+  /** Werkzeuge im Revolver (fehlende geben eine Warnung). Fehlt die Angabe, gelten alle Werkzeuge als eingebaut. */
   loadedTools?: ReadonlySet<string>;
 }
 
@@ -244,11 +244,12 @@ export function simulateProgram(program: Program, options: SimulationOptions): S
   if (loaded) {
     program.steps.forEach((step, index) => {
       if (tools.has(step.tool) && !loaded.has(step.tool)) {
+        // Wählen darf man es trotzdem: In AUTO hält das Programm erst beim Werkzeugwechsel an
         issues.push({
-          severity: 'fehler',
+          severity: 'warnung',
           step: index,
           field: 'T',
-          message: `Schritt ${index + 1}: ${step.tool} ist nicht im Revolver. Lade es unter OFS → Werkzeugliste auf einen freien Platz.`,
+          message: `Schritt ${index + 1}: ${step.tool} liegt im Werkzeugwagen. Lade es vor dem Start unter OFS → Werkzeugliste in den Revolver, sonst hält das Programm beim Werkzeugwechsel an.`,
         });
       }
     });

@@ -9,7 +9,7 @@ import type { SoundId } from '../data/sounds';
 import { STATIONS } from '../data/songs';
 import { HELP_LEVELS, type HelpLevel } from '../core/tutorialState';
 import { DIFFICULTIES, type DifficultyId } from '../data/difficulty';
-import { LESSONS } from '../data/lessons';
+import { MAIN_LESSONS, NEED_LESSONS } from '../data/lessons';
 import { el } from './dom';
 import { tokenName } from './keyBindings';
 import { keycap, keycapPressed } from './theme';
@@ -676,15 +676,21 @@ export class Menu {
     const game = this.host.game;
     if (!game) return this.panel('Tutorial', []);
     const t = game.tutorial;
-    const rows = LESSONS.map((lesson, i) => {
+    const row = (lesson: (typeof MAIN_LESSONS)[number], mark: string) => {
       const done = t.finished.includes(lesson.id);
       const running = t.lesson === lesson.id;
-      const row = el('div', done ? 'mn-lesson done' : 'mn-lesson');
+      const line = el('div', done ? 'mn-lesson done' : 'mn-lesson');
       const text = el('div');
       text.append(el('b', undefined, lesson.title), el('div', 'mn-note', lesson.summary));
-      row.append(el('i', undefined, done ? '✔' : String(i + 1)), text, this.button(running ? 'läuft' : done ? 'Wiederholen' : 'Beginnen', () => this.host.startLesson(lesson.id), running ? 'on' : done ? '' : 'go'));
-      return row;
-    });
+      line.append(el('i', undefined, done ? '✔' : mark), text, this.button(running ? 'läuft' : done ? 'Wiederholen' : 'Beginnen', () => this.host.startLesson(lesson.id), running ? 'on' : done ? '' : 'go'));
+      return line;
+    };
+    // Lektionen bei Bedarf bietet Heinz an, wenn man sie braucht; man kann sie aber jederzeit selbst starten
+    const rows = [
+      ...MAIN_LESSONS.map((lesson, i) => row(lesson, String(i + 1))),
+      el('div', 'mn-note', 'Bei Bedarf: Heinz zeigt sie dir, sobald du sie brauchst.'),
+      ...NEED_LESSONS.map((lesson) => row(lesson, '•')),
+    ];
     const help = this.row('Hilfe', ...HELP_LEVELS.filter((l) => l.id !== 'aus').map((l) => this.button(l.label, () => {
       this.host.setHelp(l.id);
       this.render();

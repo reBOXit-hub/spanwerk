@@ -25,7 +25,7 @@ export const CUSTOMERS: readonly CustomerData[] = [
     contact: 'Hanne Brinkmann',
     email: 'hof@brinkmann.example',
     reputation: 0,
-    parts: ['hb-0008', 'hb-0017', 'hb-0042', 'hb-0021', 'hb-0033', 'hb-0056', 'hb-0063', 'hb-0071', 'hb-0079', 'hb-0085'],
+    parts: ['hb-0008', 'hb-0017', 'hb-0042', 'hb-0021', 'hb-0033', 'hb-0056', 'hb-0063', 'hb-0071', 'hb-0079', 'hb-0085', 'hb-0090'],
     levels: [1, 2],
     quantity: [1, 5],
     greetings: [
@@ -42,7 +42,7 @@ export const CUSTOMERS: readonly CustomerData[] = [
     contact: 'Bernd Tornow',
     email: 'werkstatt@tornow.example',
     reputation: 0,
-    parts: ['tt-1004', 'tt-1011', 'tt-1018', 'tt-1025', 'tt-1032', 'tt-1040', 'tt-1047', 'tt-1054'],
+    parts: ['tt-1004', 'tt-1011', 'tt-1018', 'tt-1025', 'tt-1032', 'tt-1040', 'tt-1047', 'tt-1054', 'tt-1061'],
     levels: [1, 2],
     quantity: [2, 6],
     greetings: [

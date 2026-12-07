@@ -302,7 +302,7 @@ export class TutorialOverlay {
     }
     const head = el('div', 'tu-head');
     head.append(
-      el('span', 'tu-lesson', tall || slim ? `${card.lessonNr}/${card.lessonCount} ${card.lesson}` : `Lektion ${card.lessonNr} von ${card.lessonCount} · ${card.lesson}`),
+      el('span', 'tu-lesson', card.lessonNr === 0 ? `Bei Bedarf · ${card.lesson}` : tall || slim ? `${card.lessonNr}/${card.lessonCount} ${card.lesson}` : `Lektion ${card.lessonNr} von ${card.lessonCount} · ${card.lesson}`),
       this.button('☰', () => {
         this.menuOpen = !this.menuOpen;
       }, 'tu-mini'),
@@ -334,11 +334,16 @@ export class TutorialOverlay {
     if (card.tip) body.append(el('div', 'tu-tip', card.tip));
     if (card.advice) body.append(el('div', 'tu-advice', card.advice));
     const foot = el('div', 'tu-foot');
-    const bar = el('div', 'tu-bar');
-    const fill = el('i');
-    fill.style.width = `${Math.round((100 * (card.nr - (card.done ? 0 : 1))) / Math.max(1, card.total))}%`;
-    bar.append(fill);
-    foot.append(bar, el('span', 'tu-head', `${card.nr}/${card.total}`));
+    if (card.kind === 'angebot') {
+      foot.append(el('span', 'tu-bar'));
+    } else {
+      const bar = el('div', 'tu-bar');
+      const fill = el('i');
+      fill.style.width = `${Math.round((100 * (card.nr - (card.done ? 0 : 1))) / Math.max(1, card.total))}%`;
+      bar.append(fill);
+      foot.append(bar, el('span', 'tu-head', `${card.nr}/${card.total}`));
+    }
+    if (card.canDecline) foot.append(this.button('Kann ich schon', () => this.tutorial.decline()));
     if (card.canTip) foot.append(this.button('Tipp', () => this.tutorial.showTip()));
     if (card.kind === 'geschafft') foot.append(this.button('Später', () => this.tutorial.stop()));
     if (card.canContinue) foot.append(this.button(card.continueLabel, () => this.tutorial.next(), 'tu-btn go'));
@@ -552,7 +557,7 @@ export class TutorialOverlay {
     if (this.paper) return;
     const paper = el('div', 'tu-paper');
     const list = el('ul');
-    for (const text of ['Werkstatt und Lager', 'Maschine bedienen', 'Einrichten und Einmessen', 'Programmieren', 'Einfahren und Messen', 'Zwei Spannungen', 'Aufträge abwickeln', 'Maschine pflegen']) list.append(el('li', undefined, text));
+    for (const text of ['Werkstatt und Lager', 'Maschine bedienen', 'Einrichten und Einmessen', 'Programmieren', 'Einfahren und Messen', 'Zwei Spannungen', 'Aufträge abwickeln', 'Feierabend und Üben']) list.append(el('li', undefined, text));
     const sign = el('div', 'tu-sign');
     const heinz = el('canvas');
     heinz.width = PORTRAIT_SIZE;

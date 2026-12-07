@@ -14,7 +14,7 @@ import { machineStatus, type MachineStatus } from '../core/machineStatus';
 import type { Order } from '../core/orders';
 import { describeStock } from '../core/materialStore';
 import { GAME_HEIGHT, GAME_WIDTH } from '../core/scaling';
-import { LESSONS } from '../data/lessons';
+import { MAIN_LESSONS } from '../data/lessons';
 import { CHIP_COLORS } from '../data/materials';
 import { findPart } from '../data/parts';
 import { CONDITION_LOW, COOLANT_LOW } from '../data/upkeep';
@@ -389,13 +389,13 @@ export class WorkshopScene extends Phaser.Scene {
   private talkToHeinz(): void {
     this.state.track('heinz');
     const paused = this.state.tutorial.paused;
-    const lesson = LESSONS.find((l) => l.id === paused?.lesson);
+    const lesson = MAIN_LESSONS.find((l) => l.id === paused?.lesson);
     if (lesson) {
       this.onBlur();
       this.ui?.openWindow(
         'Meister Heinz',
         [
-          el('div', undefined, `Schön, dass du wiederkommst! Wir waren bei Lektion ${LESSONS.indexOf(lesson) + 1}, „${lesson.title}“.`),
+          el('div', undefined, `Schön, dass du wiederkommst! Wir waren bei Lektion ${MAIN_LESSONS.indexOf(lesson) + 1}, „${lesson.title}“.`),
           el('div', 'pc-dim', 'Sollen wir dort weitermachen?'),
         ],
         'Jetzt nicht',

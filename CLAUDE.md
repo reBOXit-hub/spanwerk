@@ -43,3 +43,4 @@ Vereinfachen ja, verfälschen nie.
 - Alle Firmen-, Kunden-, Händler- und Maschinennamen sind erfunden (siehe Konzept).
 - Spieltexte auf Deutsch, Dezimalkomma und -punkt bei Eingaben beide annehmen.
 - Mentor-Sprechblasen (Meister Heinz) höchstens drei Sätze.
+- Tutorial: Jede neue Funktion bekommt eine eigene **Lektion bei Bedarf** (`need` mit Auslöser in `src/data/lessons/`), die Heinz erst anbietet, wenn die Funktion im Spiel gebraucht wird. Die feste Lektionsreihe nicht verlängern. Braucht eine Lektion Werkzeuge, kommt vor dem Programmieren `loadToolsStep` (zeigt das Laden unter OFS, wenn eins nur im Werkzeugwagen liegt).

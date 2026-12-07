@@ -1,4 +1,6 @@
 import { formatDecimal } from '../core/decimal';
+import { DIAMETERS } from '../data/prices';
+import { BAUER_DL180 } from '../data/machines';
 import { din509, din76, DIN509_ANGLES, DIN76_FLANK_ANGLE, threadLimits, threadName, undercutName, type UndercutForm } from '../data/norms';
 import type { PartDefinition, PartDimension, PartFeature, PartNote, PartOutlinePoint, PartSurface } from '../data/parts';
 import type { FormPoint } from '../data/parts';
@@ -442,6 +444,9 @@ export function buildPart(spec: PartSpec): PartDefinition {
   if (sections.some((s) => s.toDiameter !== undefined || s.radius)) features.add('kontur');
   if (sections.some((s) => s.thread)) features.add('gewinde');
   if (sections.some((s) => s.undercut)) features.add('freistich');
+  // Die übliche Stange passt nicht durch den Spindeldurchlass: Es wird ein Stück abgesägt
+  const stock = DIAMETERS.find((d) => d >= Math.max(...sections.map((s) => s.diameter)) + 2) ?? DIAMETERS.at(-1)!;
+  if (stock > BAUER_DL180.spindleBore) features.add('dick');
 
   const part: PartDefinition = {
     id: spec.id,

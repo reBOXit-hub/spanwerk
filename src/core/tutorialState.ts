@@ -36,10 +36,12 @@ export interface TutorialData {
   intro: boolean;
   /** Beim ersten Durchgang verlassen: Hier geht es weiter, wenn man Heinz anspricht */
   paused: { lesson: string; step: string | null } | null;
+  /** Lektion bei Bedarf, die Heinz gerade anbietet */
+  offer: string | null;
 }
 
 export function createTutorialData(help: HelpLevel, firstLesson: string | null): TutorialData {
-  return { help, lesson: help === 'aus' ? null : firstLesson, step: null, finished: [], skipped: [], order: null, certificate: false, intro: false, paused: null };
+  return { help, lesson: help === 'aus' ? null : firstLesson, step: null, finished: [], skipped: [], order: null, certificate: false, intro: false, paused: null, offer: null };
 }
 
 const isText = (v: unknown): v is string => typeof v === 'string';
@@ -60,6 +62,7 @@ export function parseTutorial(value: unknown): TutorialData | null {
     certificate: v.certificate === true,
     intro: v.intro === true,
     paused: parsePaused(v.paused),
+    offer: isText(v.offer) ? v.offer : null,
   };
 }
 
@@ -69,7 +72,7 @@ function parsePaused(value: unknown): TutorialData['paused'] {
   return isText(v.lesson) ? { lesson: v.lesson, step: isText(v.step) ? v.step : null } : null;
 }
 
-/** Hat der Spieler alle Lektionen hinter sich (geschafft oder übersprungen)? */
+/** Hat der Spieler alle Lektionen der festen Reihe hinter sich (geschafft oder übersprungen)? */
 export function tutorialDone(t: TutorialData, lessons: readonly string[]): boolean {
   return t.certificate || lessons.every((id) => t.finished.includes(id) || t.skipped.includes(id));
 }

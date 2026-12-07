@@ -72,6 +72,9 @@ function clock(minutes: number): string {
   return `${Math.floor(total / 60)} h ${String(total % 60).padStart(2, '0')} min`;
 }
 
+/** So viele Sätze zeigt die Liste in AUTO, damit nichts gescrollt werden muss */
+const AUTO_ROWS = 4;
+
 export class MachineUI {
   private readonly display = el('div', 'mc-display');
   private readonly head = el('div', 'mc-head');
@@ -81,7 +84,7 @@ export class MachineUI {
   private readonly restZ = el('span', 'mc-rest');
   private readonly tech = el('div', 'mc-tech');
   private techKey = '';
-  private readonly lines = el('div');
+  private readonly lines = el('div', 'mc-lines');
   private readonly sub = el('div', 'mc-sub');
   private readonly orderBox = el('div', 'mc-order');
   private readonly panel = el('div', 'mc-panel');
@@ -558,6 +561,8 @@ export class MachineUI {
         ? 'NOT-AUS'
         : s.mode === 'JOG'
           ? header?.workOffset ?? ''
+          : run?.missingTool
+            ? 'T fehlt'
           : run
             ? { bereit: 'bereit', laeuft: 'läuft', halt: run.halt === 'pruefpunkt' ? 'Prüfpunkt' : 'Halt', stopp: 'Stopp', fertig: 'fertig', crash: 'CRASH' }[run.state]
             : 'bereit';
@@ -643,7 +648,7 @@ export class MachineUI {
       if (this.panelMode === 'werkstueck') {
         if (s.autoZeroPossible) return 'Von der Stange reicht „Auto“: Backenkante plus Bearbeitungsmaß. Von Hand geht es auch.';
         if (s.scratchDepth > 0.1) return `Du hast schon ${fixed(s.scratchDepth, 2)} mm weggenommen. Zieh das vom Aufmaß ab, sonst wird das Teil zu kurz.`;
-        return s.contact ? 'Angekratzt! Trag ein, wie viel Aufmaß hier noch steht, und setze den Nullpunkt.' : 'Spindel an, Handrad auf Z: mit Schritt 0,1 bis etwa 0,5 mm vor die Planfläche, dann auf 0,01 umschalten und langsam heran, bis Späne fliegen. Dann das Aufmaß eintragen.';
+        return s.contact ? 'Angekratzt! Trag bei „Z hier =“ ein, wie viel noch übersteht, und drück Enter.' : 'Spindel an, Handrad auf Z: mit 0,1 bis kurz vor die Fläche, dann mit 0,01 heran, bis Späne fliegen.';
       }
       if (this.panelMode === 'tsm') return 'T antippen und Werkzeug wählen, dann „Übernehmen“. Mit S läuft die Spindel los, ohne S wird nur gewechselt. Reset schaltet sie aus.';
       if (!s.clamp || s.clamp.remainder) return load;
@@ -654,6 +659,7 @@ export class MachineUI {
       return 'Alles eingerichtet! Drück AUTO und fahr das Programm ein.';
     }
     const run = s.run;
+    if (run?.missingTool) return `Stopp: ${s.missingText(run.missingTool)}`;
     if (run?.state === 'halt' && run.halt === 'pruefpunkt') return 'Prüfpunkt. Sieht der Abstand richtig aus? Zum Nachmessen: NC-Stopp, Tür auf, Lineal. Sonst weiter mit NC-Start.';
     if (run?.state === 'halt') return 'Satz fertig. Alles gut? Dann weiter mit NC-Start.';
     if (run?.state === 'stopp') return s.door === 'offen' ? 'Nimm das Lineal und miss nach. Danach Tür zu und NC-Start, oder Reset, wenn etwas nicht stimmt.' : 'Angehalten. Tür auf zum Messen, NC-Start fährt weiter, Reset bricht ab.';
@@ -673,6 +679,8 @@ export class MachineUI {
     const s = this.session;
     // Am Messplatz braucht das Protokoll den ganzen Bildschirm
     this.display.classList.toggle('bench', this.bench !== null);
+    // Eingaben brauchen Platz: Dann weichen Handrad-Zeile und Auftragsfortschritt
+    this.display.classList.toggle('form', s.mode === 'JOG' && this.panelMode !== 'start' && !this.bench);
     if (this.bench && s.inspection) {
       this.renderProtocol();
       return;
@@ -829,6 +837,10 @@ export class MachineUI {
     ];
   }
 
+  /**
+   * Werkstück vermessen: Die Eingabe steht oben, darunter in drei kurzen Zeilen, was zu tun ist.
+   * Alles passt ohne Scrollen auf den Bildschirm.
+   */
   private renderWorkMeasure(): void {
     const s = this.session;
     const header = s.job?.program.header;
@@ -837,19 +849,23 @@ export class MachineUI {
     const form = el('div', 'mc-form');
     const input = el('input', 'dt-input');
     input.value = this.manualValue;
+    input.placeholder = 'Aufmaß';
     input.addEventListener('input', () => {
       this.manualValue = input.value;
     });
-    form.append(el('span', 'mc-dim', 'Z hier ='), input);
+    form.append(el('span', undefined, '2 Z hier ='), input);
+    const status = zeroOk ? `✔ gesetzt (${s.zero?.source})` : s.zeroState === 'fremd' ? `✖ gehört ${s.zeroOwner}` : '✖ fehlt';
+    const title = el('div', 'mc-title mc-split');
+    title.append(el('span', undefined, `Nullpunkt Z · ${name}`), el('span', zeroOk ? 'mc-ok' : 'mc-bad', status));
+    const known = s.clamp?.knownAllowance ?? null;
     this.sub.replaceChildren(
-      el('div', 'mc-title', `Werkstück vermessen · ${name}`),
-      el('div', undefined, s.clamp ? BLANK_LABEL[s.clamp.kind] : 'Futter leer'),
-      el('div', zeroOk ? 'mc-ok' : 'mc-bad', `${zeroOk ? '✔' : '✖'} Z ${fixed(s.workOffsets[name].Z)}${zeroOk ? ` (${s.zero?.source})` : s.zeroState === 'fremd' ? ` (von ${s.zeroOwner})` : ' (noch nicht gesetzt)'}`),
-      ...(s.zeroHint ? [el('div', 'mc-hint', `! ${s.zeroHint}`)] : []),
-      el('div', 'mc-dim', s.autoZeroPossible ? `Auto: Backen + Bearbeitungsmaß ${num(Math.abs(header?.ZB ?? 0))} mm` : this.allowanceText()),
-      el('div', 'mc-title', 'Manuell (Z ankratzen)'),
+      title,
+      el('div', s.contact ? 'mc-ok' : undefined, s.contact ? `1 ✔ angekratzt, ${fixed(s.scratchDepth, 2)} mm tief` : '1 Planfläche ankratzen (Handrad Z)'),
       form,
-      el('div', s.contact ? 'mc-ok' : 'mc-dim', s.contact ? `● angekratzt, ${fixed(s.scratchDepth, 2)} mm tief` : '○ noch kein Kontakt'),
+      el('div', 'mc-dim', `   = so viel steht noch über${known !== null ? `, gemessen ${fixed(known, 2)}` : ''}`),
+      el('div', undefined, '3 „Nullpunkt setzen“ (Enter)'),
+      ...(s.zeroHint ? [el('div', 'mc-hint', `! ${s.zeroHint}`)] : []),
+      el('div', 'mc-dim', s.autoZeroPossible ? `Oder „Auto“: Backen + ${num(Math.abs(header?.ZB ?? 0))} mm` : this.allowanceText()),
     );
   }
 
@@ -859,7 +875,7 @@ export class MachineUI {
     const known = s.clamp?.knownAllowance ?? null;
     if (known !== null) return `Aufmaß gemessen: ${fixed(known, 2)} mm`;
     if (s.clamp?.kind === 'halbfertig') return `Aufmaß laut Programm (ZA): ${num(s.job?.program.header.ZA ?? 0)} mm`;
-    return 'Auto nicht möglich: Aufmaß unbekannt';
+    return '„Auto“ geht nur von der Stange.';
   }
 
   /** Abstand Schneide – Werkstück: Soll (Steuerung) gegen Ist (Lineal) */
@@ -888,12 +904,21 @@ export class MachineUI {
     const nodes: HTMLElement[] = [];
     const current = run && s.busy ? run.stepIndex : -1;
     const steps = el('div', 'mc-steps');
-    program?.steps.forEach((step, i) => {
-      const done = run ? run.state === 'fertig' || (current >= 0 && i < current) : false;
+    // Fertige Sätze verschwinden, der laufende steht immer oben; was nicht mehr passt, wird gezählt
+    const all = program?.steps ?? [];
+    const finished = run?.state === 'fertig';
+    const from = finished ? all.length : Math.max(0, current);
+    const shown = all.slice(from, from + AUTO_ROWS);
+    shown.forEach((step, k) => {
+      const i = from + k;
       const over = run?.overloads.has(i) ?? false;
-      steps.append(el('div', `mc-step${i === current ? ' on' : done ? ' done' : ''}${over ? ' over' : ''}`, `${over ? '! ' : ''}N${i + 1} ${describeStep(step).replace('Abspanen ', '')} · ${step.tool}`));
+      steps.append(el('div', `mc-step${i === current ? ' on' : ''}${over ? ' over' : ''}`, `${over ? '! ' : ''}N${i + 1} ${describeStep(step).replace('Abspanen ', '')} · ${step.tool}`));
     });
-    nodes.push(el('div', 'mc-title', program?.name ?? ''), steps);
+    const rest = all.length - from - shown.length;
+    if (rest > 0) steps.append(el('div', 'mc-step mc-dim', `… noch ${rest} ${rest === 1 ? 'Satz' : 'Sätze'}`));
+    if (finished) steps.append(el('div', 'mc-step mc-ok', '✔ Programm durchgelaufen'));
+    nodes.push(el('div', 'mc-title', `${program?.name ?? ''}${from > 0 && !finished ? ` · ${from} fertig` : ''}`), steps);
+    if (run?.missingTool) nodes.push(el('div', 'mc-bad', `✖ ${run.missingTool} fehlt im Revolver. Reset, laden, neu starten.`));
     const checking = run && run.halt === 'pruefpunkt' && (run.state === 'halt' || run.state === 'stopp');
     if (checking || this.rulerOn) {
       nodes.push(...this.gapNodes());

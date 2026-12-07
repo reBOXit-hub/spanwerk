@@ -80,14 +80,15 @@ describe('Werkzeugtabelle', () => {
     expect(normalizeWorkOffsets({ G54: { X: 0, Z: 123.4 }, G55: 'kaputt' }).G54.Z).toBe(123.4);
   });
 
-  it('die Simulation meldet einen Fehler, wenn ein Werkzeug nicht im Revolver steckt', () => {
+  it('die Simulation warnt nur, wenn ein Werkzeug nicht im Revolver steckt', () => {
     const table = ok(unloadTool(start, 3));
     const result = simulateProgram(createTutorialT2(), {
       materialId: EXAMPLE_MATERIAL_ID,
       tools: toolCatalog(table),
       loadedTools: loadedToolIds(table),
     });
-    expect(result.valid).toBe(false);
-    expect(result.issues.some((issue) => issue.field === 'T' && issue.message.includes('ABSTECHER_3 ist nicht im Revolver'))).toBe(true);
+    expect(result.valid).toBe(true);
+    expect(result.crash).toBeNull();
+    expect(result.issues.some((issue) => issue.severity === 'warnung' && issue.field === 'T' && issue.message.includes('ABSTECHER_3 liegt im Werkzeugwagen'))).toBe(true);
   });
 });

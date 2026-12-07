@@ -7,7 +7,7 @@ import { chapterLabel, chapterProgress, chapterTitle } from '../core/chapters';
 import { workshopTip } from '../core/tips';
 import type { PcView } from '../core/tutorial';
 import { findCustomer } from '../data/customers';
-import { LESSONS } from '../data/lessons';
+import { MAIN_LESSONS } from '../data/lessons';
 import { findPart } from '../data/parts';
 import { el } from './dom';
 import { actionKey } from './keyBindings';
@@ -229,11 +229,11 @@ export class WorkshopUI {
     if (key === this.questKey) return;
     this.questKey = key;
     const nodes: Node[] = [];
-    const lesson = LESSONS.find((l) => l.id === paused?.lesson);
+    const lesson = MAIN_LESSONS.find((l) => l.id === paused?.lesson);
     if (lesson) {
       const card = el('div', 'ws-quest lesson');
       const head = el('div', 'ws-quest-head');
-      head.append(el('span', undefined, 'Meister Heinz'), el('span', undefined, `${LESSONS.indexOf(lesson) + 1}/${LESSONS.length}`));
+      head.append(el('span', undefined, 'Meister Heinz'), el('span', undefined, `${MAIN_LESSONS.indexOf(lesson) + 1}/${MAIN_LESSONS.length}`));
       card.append(head, el('b', undefined, `Tutorial: ${lesson.title}`), el('div', 'state', 'unterbrochen'), el('div', 'due', 'Sprich mit Heinz, dann geht es weiter.'));
       nodes.push(el('div', 'ws-quests-title', 'Tutorial'), card);
     }

@@ -1,17 +1,22 @@
 import { programDone } from '../../core/programTasks';
+import { orderWithFeature } from './needHelpers';
 import type { Lesson } from '../../core/tutorial';
-import { activeProgram, cycleStep, headerStep, newProgramMarks, onPart, ownProgram, programAdvice } from './helpers';
+import { activeProgram, cycleStep, headerStep, newProgramMarks, onPart, ownProgram, programAdvice, loadToolsStep, taskTools } from './helpers';
 import { CONE } from './tasks';
 
-/** Lektion 10 (früher T5): Konturdrehen an einem Kegelzapfen, dazu Freiwinkel, Gewinde und Freistich */
+/** Lektion bei Bedarf (früher T5): Konturdrehen an einem Kegelzapfen, dazu der Freiwinkel */
 export const LESSON_10: Lesson = {
   id: 'kontur',
   title: 'Konturdrehen',
-  summary: 'Kontur aus Elementen, Konturrechner, Freiwinkel, Gewinde, Freistich, Ecke drehen',
+  summary: 'Kontur aus Elementen, Konturrechner, Freiwinkel',
+  need: {
+    when: (game) => orderWithFeature(game, 'kontur'),
+    offer: 'Ein Kunde will ein Teil mit Kegel und Radius. Das geht mit einer Kontur, ich zeig es dir am Kegelzapfen.',
+  },
   learned: [
     'Eine Kontur besteht aus Geraden und Kreisbögen; Fasen und Radien sitzen an den Ecken.',
     'Fällt die Kontur Richtung Futter ab, braucht es eine spitze Platte, sonst fehlt der Freiwinkel.',
-    'Ein Gewinde endet im Freistich, und ob es passt, sagt der Lehrring.',
+    'Den Kegel gibst du mit Endpunkt oder Winkel an; den Rest rechnet der Konturrechner.',
   ],
   steps: [
     {
@@ -19,6 +24,7 @@ export const LESSON_10: Lesson = {
       voll: 'Bisher waren alle Absätze gerade. Jetzt drehst du einen Kegelzapfen mit Kegel, Hohlkehle und Schulter in einem einzigen Zyklus. Dafür beschreibst du die Kontur Stück für Stück.',
       normal: 'Ein Kegelzapfen: Kegel, Radius und Schulter als eine Kontur.',
     },
+    loadToolsStep(taskTools(CONE)),
     {
       id: 'pm', goal: 'Öffne den Programm-Manager', place: 'steuerung', teaches: ['programm-manager'],
       voll: 'Drück PM unten rechts.',
@@ -82,21 +88,6 @@ export const LESSON_10: Lesson = {
       id: 'freiwinkel', goal: 'Freiwinkel: welche Platte wohin passt', place: 'programm', mood: 'zeigt', teaches: ['freiwinkel'],
       voll: 'Dein Kegel steigt Richtung Futter, das schafft jede Platte. Fällt eine Kontur aber ab, muss die Platte dahinter frei bleiben: die 80°-Platte kaum, die 35°-Platte bis etwa 50°. Die Prüfung warnt dich, bevor es Ausschuss gibt.',
       normal: 'Fällt eine Kontur Richtung Futter ab, braucht es eine spitze Platte; die Prüfung warnt dich.',
-    },
-    {
-      id: 'innenkontur', goal: 'Konturen gibt es auch innen', place: 'programm', mood: 'zeigt', teaches: ['innenkontur'],
-      voll: 'Dieselbe Kontur geht auch in einer Bohrung: Lage „innen“ und die Bohrstange. XA ist dann die vorhandene Bohrung, von der aus nach außen geschruppt wird. Ein Innenkegel wird so in einem Zyklus fertig.',
-      normal: 'Kontur drehen, Lage „innen“ mit der Bohrstange; XA ist die vorhandene Bohrung.',
-    },
-    {
-      id: 'gewinde', goal: 'Bald kommen Gewinde', place: 'programm', mood: 'zeigt', teaches: ['gewinde', 'freistich'],
-      voll: 'Bald wollen Kunden auch Gewinde, dafür gibt es „Drehen → Gewinde“ und einen Gewindedrehmeißel beim Händler. Ein Gewinde endet in einem Freistich nach DIN 76, sonst fährt die Spitze in die Schulter. Ob es passt, sagt der Lehrring: Gut-Seite geht drauf, Ausschuss-Seite nicht.',
-      normal: 'Gewinde: „Drehen → Gewinde“, am Ende ein Freistich DIN 76, geprüft mit dem Lehrring.',
-    },
-    {
-      id: 'ecke', goal: 'Platten sparen: Ecke drehen', place: 'programm', mood: 'zeigt', teaches: ['ecke-drehen', 'platte-wechseln'],
-      voll: 'Noch ein Tipp zum Sparen: Eine Wendeplatte hat mehrere Ecken. Unter OFS, Werkzeugverschleiß, holt „Ecke drehen“ die nächste nach vorn, ganz ohne neue Platte. Danach vermisst du das Werkzeug neu.',
-      normal: 'OFS → Werkzeugverschleiß → „Ecke drehen“: nächste Ecke, keine neue Platte, danach neu vermessen.',
     },
   ],
 };

@@ -1,10 +1,9 @@
 import { createDefaultHeader } from '../../cnc/program';
-import { findTool } from '../../cnc/toolTable';
 import { formatDecimal } from '../../core/decimal';
 import { buildProgram, programDone } from '../../core/programTasks';
 import type { Game } from '../../core/game';
 import type { Lesson, LessonStep, StepContext } from '../../core/tutorial';
-import { scratchWheel, activeProgram, badParts, barSetupSteps, beforeFace, benchMarks, cycleStep, doorShut, faceMove, firstProgramId, headerStep, isScrap, lastProblems, newProgramMarks, onPart, ownProgram, programAdvice, programMarks, programValues, runInSteps, secondProgramId, tsmAdvice, tsmDone, tsmMarks, wheelArrow } from './helpers';
+import { scratchWheel, activeProgram, badParts, barSetupSteps, beforeFace, benchMarks, cycleStep, doorShut, faceMove, firstProgramId, headerStep, isScrap, lastProblems, newProgramMarks, onPart, ownProgram, programAdvice, programMarks, programValues, runInSteps, secondProgramId, tsmAdvice, tsmDone, tsmMarks, wheelArrow, loadToolsStep, taskTools } from './helpers';
 import { BOLT, SPACER_1, SPACER_2 } from './tasks';
 
 const PART = 'distanzbolzen';
@@ -71,6 +70,7 @@ export const LESSON_6: Lesson = {
       id: 'ziel', goal: 'Ein neues, ganz ähnliches Teil: der Distanzbolzen', place: 'programm', mood: 'zeigt', teaches: ['kopieren', 'zwei-spannungen'],
       voll: 'Als Nächstes drehst du einen Distanzbolzen, der sieht fast aus wie dein Anschlagbolzen. Wir schreiben dafür gleich ein neues Programm. Damit du nicht von vorn anfängst, kopieren wir vorher die Zyklen aus dem Programm, das gerade offen ist.',
     },
+    loadToolsStep([...taskTools(SPACER_1), ...taskTools(SPACER_2)]),
     {
       id: 'butzen', goal: 'Warum zwei Spannungen?', place: 'programm', mood: 'ernst', teaches: ['zwei-spannungen', 'butzen'],
       voll: 'Beim Abstechen bleibt hinten in der Mitte ein kleiner Butzen. Beim Anschlagbolzen war das ausnahmsweise erlaubt, normalerweise darf er nicht stehen bleiben. Darum wird das Teil umgedreht gespannt und die zweite Seite bearbeitet.',
@@ -154,16 +154,6 @@ export const LESSON_6: Lesson = {
       done: (c) => (benchSide(c) === 1 && session(c).inspection!.rows.every((r) => r.reading !== null)) || firstDone(c),
       requires: ['entnehmen1'],
       fallback: lostPart,
-    },
-    {
-      id: 'korrektur-zeigt', goal: 'Was die Werkzeugkorrektur gemacht hat', place: 'maschine', mood: 'zeigt', teaches: ['verschleisskorrektur'],
-      voll: (c) => {
-        const wear = findTool(session(c).toolTable, FINISHER)?.wearX ?? 0;
-        const row = session(c).inspection?.rows.find((r) => r.dimension.kind === 'diameter');
-        if (wear >= -0.0005 || !row || row.reading === null) return 'Schau auf den Durchmesser im Protokoll. Er darf zwischen 19,8 und 20,2 mm liegen, kleine Abweichungen sind also in Ordnung.';
-        return `Siehst du den Durchmesser? Er ist ${formatDecimal(-wear, 2)} mm kleiner geworden, das kommt von der Korrektur ΔX, die du beim Schlichter eingetragen hast. Schlimm ist das hier nicht, die Toleranz reicht von 19,8 bis 20,2 mm.`;
-      },
-      marks: ['sel:.mc-protocol'],
     },
     {
       id: 'halb', goal: 'Entscheide über das Teil', place: 'maschine', teaches: ['entscheiden', 'zwei-spannungen'],

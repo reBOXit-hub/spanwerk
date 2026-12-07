@@ -17,7 +17,7 @@ import type { Program } from '../cnc/program';
 import { addSamples, createDefaultTestbenchState, emptyProgram, createTutorialLibrary, createTutorialPrograms, type ManagedProgram, type TestbenchState } from './programStore';
 import { createTutorialData, type HelpLevel, type TutorialData } from './tutorialState';
 import { findDifficulty, type DifficultyData, type DifficultyId } from '../data/difficulty';
-import { FIRST_LESSON } from '../data/lessonIds';
+import { FIRST_LESSON, LESSON_IDS } from '../data/lessonIds';
 import { addProduct, plateType, startPlates, type Plates, type PlateType } from './toolStore';
 import { findTool, replaceCuttingEdge, rotateCorner } from '../cnc/toolTable';
 import { insertCorners } from '../data/tools';
@@ -147,7 +147,8 @@ export class Game {
   /** Läuft das Tutorial und hat der erste Auftrag noch Zeit? Dann kommen keine Anfragen. */
   get teaching(): boolean {
     const { lesson, finished, skipped } = this.tutorial;
-    return lesson !== null && lesson !== 'auftrag' && lesson !== 'betrieb' && ![...finished, ...skipped].includes('auftrag');
+    const early: readonly string[] = LESSON_IDS.slice(0, LESSON_IDS.indexOf('auftrag'));
+    return lesson !== null && early.includes(lesson) && ![...finished, ...skipped].includes('auftrag');
   }
 
   /** Lektion begonnen oder beendet: Anfragen öffnen, sobald der Betrieb losgeht */

@@ -325,3 +325,85 @@ export const CONE: ProgramTask = {
     partOff(25, -28, 'der Zapfen ist 28 mm lang, hier ist seine Rückseite'),
   ],
 };
+
+/** Lektion „Einstich“: eine Nut in einem freien Programm (ohne Zeichnung, Rohteil Ø 25) */
+export const GROOVE: ProgramTask = {
+  partId: '',
+  header: [],
+  steps: [
+    {
+      id: 'einstich', label: 'Einstich', kind: 'einstechen', machining: null,
+      fields: [
+        tool('ABSTECHER_3', 'das Stechwerkzeug ist 3 mm breit und sticht gerade ins Material'),
+        f('F', 'F (Vorschub)', 0.08, 'beim Stechen ist die Schneide ganz im Eingriff, darum wenig Vorschub', 0.04, 0.15),
+        f('X1', 'X1 (Außen-Ø)', 25, 'die Nut beginnt am Rohteil-Ø 25'),
+        f('X2', 'X2 (Grund-Ø)', 20, 'so tief geht die Nut, X ist immer ein Durchmesser'),
+        f('Z0', 'Z0 (Kante)', -10, 'die rechte Kante der Nut liegt 10 mm hinter der Planfläche'),
+        f('B', 'B (Breite)', 4, 'die Nut ist 4 mm breit und damit breiter als die 3-mm-Schneide'),
+      ],
+    },
+  ],
+};
+
+/** Gewindebolzen M12 × 1,75: Vor dem Gewinde wird der Bolzen etwas unter Nenn-Ø gedreht (6g: 11,70 bis 11,97) */
+export const THREAD_MAJOR = 11.85;
+
+/** Freistich DIN 76 für den Gewindebolzen */
+const UNDERCUT: StepTask = {
+  id: 'freistich', label: 'Freistich DIN 76', kind: 'freistich', machining: null,
+  fields: [
+    FINE,
+    f('F', 'F (Vorschub)', 0.08, 'die spitze Platte fährt die Form des Freistichs ab, darum wenig Vorschub', 0.04, 0.12),
+    CONST_V,
+    f('speed', 'V (Schnittgeschwindigkeit)', 180, 'etwas weniger als beim Schlichten, etwa 120 bis 240 m/min', 120, 240),
+    { key: 'form', label: 'Form', value: 'DIN76', why: 'am Ende eines Gewindes sitzt ein Gewindefreistich nach DIN 76', names: { DIN76: 'DIN 76', E: 'DIN 509-E', F: 'DIN 509-F' } },
+    f('X0', 'X0 (Ø am Freistich)', 12, 'bei DIN 76 ist das der Nenn-Ø des Gewindes, also 12'),
+    f('Z0', 'Z0 (Planschulter)', -18, 'die Schulter zum Ø 20 liegt bei Z −18'),
+    f('P', 'P (Steigung)', 1.75, 'M12 hat die Regelsteigung 1,75 mm, daraus folgen die Maße des Freistichs'),
+  ],
+};
+
+/** Außengewinde M12 × 1,75 */
+const THREAD: StepTask = {
+  id: 'gewinde', label: 'Gewinde M12', kind: 'gewinde', machining: null,
+  fields: [
+    tool('GEWINDE_A60', 'der Gewindedrehmeißel hat die 60°-Spitze für metrische Gewinde'),
+    f('speed', 'S (Drehzahl)', 800, 'beim Gewinde fährt die Achse mit voller Steigung, darum lieber langsam, etwa 400 bis 1500 1/min', 400, 1500),
+    f('P', 'P (Steigung)', 1.75, 'M12 hat die Regelsteigung 1,75 mm'),
+    f('X0', 'X0 (Nenn-Ø)', 12, 'der Nenn-Ø von M12'),
+    f('Z0', 'Z0 (Anfang)', 0, 'das Gewinde beginnt an der Planfläche', 0, 2),
+    f('Z1', 'Z1 (Ende)', -14, 'das Gewinde endet im Freistich, der von Z −11,9 bis −18 reicht', -16, -12.5),
+    f('H1', 'H1 (Gewindetiefe)', 1.07, 'nach ISO ist die Tiefe außen 0,613 × P, bei 1,75 also 1,07 mm', 1.04, 1.1),
+    f('cuts', 'NR (Schnitte)', 12, 'die Gewindeplatte verträgt nur etwa 0,3 mm je Schnitt, bei 1,07 mm Tiefe also rund 12 Schnitte', 10, 16),
+    { key: 'infeedMode', label: 'Zustellung', value: 'degressiv', why: 'degressiv nimmt jeder Schnitt gleich viel Span, die Zustellung wird kleiner', names: { degressiv: 'degressiv', linear: 'linear' } },
+    f('idle', 'NN (Leerschnitte)', 1, 'ein Leerschnitt auf voller Tiefe glättet die Flanken', 0, 2),
+  ],
+};
+
+/** Lektion „Gewinde drehen“: Gewindebolzen M12 aus Ø 25. Die Außenform bereitet Heinz vor, Freistich und Gewinde schreibt der Spieler. */
+export const THREAD_BOLT: ProgramTask = {
+  partId: 'gewindebolzen',
+  header: [
+    f('XA', 'XA (Außen-Ø)', 25, 'so dick ist die Stange im Lager'),
+    f('ZA', 'ZA (Rohteilbeginn)', 1, '1 mm Aufmaß zum Planen', 0.5, 2),
+    f('ZB', 'ZB (Bearbeitungsmaß)', -34, 'hier fangen die Backen an: 28 mm Bolzen, 3 mm Abstecher und etwas Luft', -50, -33),
+  ],
+  steps: [
+    faceRough(25, 1),
+    { ...turnRough(25, 20, -32, '28 mm Bolzen, 3 mm für den Abstecher und 1 mm Luft'), id: 'schruppen-20' },
+    { ...turnRough(20, THREAD_MAJOR, -18, 'der Gewindezapfen ist 18 mm lang'), id: 'schruppen-12', label: `Ø ${THREAD_MAJOR} schruppen` },
+    faceFine(25, 1),
+    { ...turnFine(20, THREAD_MAJOR, -18, 'der Gewindezapfen ist 18 mm lang', 1), id: 'schlichten-12' },
+    {
+      ...turnFine(25, 20, -32, '28 mm Bolzen, 3 mm für den Abstecher und 1 mm Luft'),
+      id: 'schlichten-20',
+      fields: turnFine(25, 20, -32, '28 mm Bolzen, 3 mm für den Abstecher und 1 mm Luft').fields.map((x) => (x.key === 'Z0' ? f('Z0', 'Z0 (Start Z)', -18, 'der Ø 20 beginnt an der Schulter') : x)),
+    },
+    UNDERCUT,
+    THREAD,
+    partOff(25, -28, 'der Bolzen ist 28 mm lang, hier ist seine Rückseite'),
+  ],
+};
+
+/** Was Heinz vorbereitet: alles außer Freistich und Gewinde */
+export const THREAD_PREPARED: ProgramTask = { ...THREAD_BOLT, steps: THREAD_BOLT.steps.filter((t) => t.kind !== 'freistich' && t.kind !== 'gewinde') };

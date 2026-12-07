@@ -8,6 +8,7 @@ import { keyAction } from './keyBindings';
 import { Menu, MENU_CSS } from './menu';
 import { settings } from './settingsStore';
 import { FONT } from './theme';
+import { MACHINE_LAYOUT } from './machineStyles';
 import { TutorialOverlay } from './tutorialOverlay';
 import type { Box } from './tutorialMarks';
 
@@ -71,6 +72,8 @@ class PlaySession {
       viewKey: () => this.viewKey(),
       bounds: () => {
         const v = this.view();
+        // vor der Maschine nur im Sichtfenster: Bildschirm und Bedientafel bleiben immer frei
+        if (v.control?.mode === 'machine') return MACHINE_LAYOUT.window;
         if (v.place === 'steuerung') return { x: 4, y: 15, width: 582, height: 307 };
         return v.window ? { x: 4, y: 22, width: 632, height: 334 } : { x: 2, y: 23, width: 146, height: 320 };
       },

@@ -131,6 +131,14 @@ export interface LessonStep {
   teaches?: readonly MechanicId[];
 }
 
+/** Wann eine Lektion bei Bedarf fällig ist und wie Heinz sie anbietet */
+export interface LessonNeed {
+  /** Braucht der Spieler das gerade? */
+  when: (game: Game, ui: UiView) => boolean;
+  /** Angebot von Heinz (höchstens drei Sätze) */
+  offer: string;
+}
+
 export interface Lesson {
   id: string;
   title: string;
@@ -146,14 +154,17 @@ export interface Lesson {
   wanted?: (c: StepContext, stepId: string) => string | null;
   /** Musterprogramme, die nach der Lektion in der Bibliothek liegen */
   samples?: readonly string[];
+  /** Lektion bei Bedarf: kommt nicht in der festen Reihe, sondern wenn man sie braucht */
+  need?: LessonNeed;
   steps: readonly LessonStep[];
 }
 
 // ------------------------------------------------------------------ Karte
 
 export interface TutorialCard {
-  kind: 'schritt' | 'geschafft' | 'abschluss';
+  kind: 'schritt' | 'geschafft' | 'abschluss' | 'angebot';
   lesson: string;
+  /** Nummer in der festen Reihe; 0 = Lektion bei Bedarf */
   lessonNr: number;
   lessonCount: number;
   /** Schritt 1 … total */
@@ -170,6 +181,8 @@ export interface TutorialCard {
   canContinue: boolean;
   continueLabel: string;
   canTip: boolean;
+  /** „Kann ich schon“: Angebot ablehnen */
+  canDecline: boolean;
   done: boolean;
   mood: HeinzMood;
   object: WorkshopObjectId | null;
@@ -299,7 +312,18 @@ export class Tutorial {
   }
 
   get active(): boolean {
-    return this.lesson !== null || this.phase === 'abschluss';
+    return this.lesson !== null || this.phase === 'abschluss' || this.offered !== null;
+  }
+
+  /** Lektionen der festen Reihe */
+  private get main(): readonly Lesson[] {
+    return this.lessons.filter((l) => !l.need);
+  }
+
+  /** Lektion bei Bedarf, die Heinz gerade anbietet */
+  get offered(): Lesson | null {
+    const id = this.game.tutorial.offer;
+    return id === null || this.game.tutorial.lesson !== null ? null : (this.lessons.find((l) => l.id === id && l.need) ?? null);
   }
 
   get step(): LessonStep | null {
@@ -317,7 +341,8 @@ export class Tutorial {
     if (!lesson) return;
     this.game.tutorial.lesson = id;
     if (this.game.tutorial.help === 'aus') this.game.tutorial.help = 'normal';
-    this.game.tutorial.paused = null;
+    if (!lesson.need) this.game.tutorial.paused = null;
+    this.game.tutorial.offer = null;
     this.memo.clear();
     this.resume = null;
     this.again = false;
@@ -330,9 +355,12 @@ export class Tutorial {
   stop(): void {
     const t = this.game.tutorial;
     const lesson = this.lesson;
-    if (lesson && !tutorialDone(t, this.lessons.map((l) => l.id))) {
-      const here = this.lessons.indexOf(lesson);
-      const open = this.phase === 'geschafft' || t.finished.includes(lesson.id) ? this.lessons.slice(here + 1).find((l) => !t.finished.includes(l.id)) : undefined;
+    // Eine Lektion bei Bedarf, die man abbricht, bietet Heinz nicht noch einmal an; im Pausenmenü gibt es sie weiter.
+    if (lesson?.need) {
+      if (!t.finished.includes(lesson.id) && !t.skipped.includes(lesson.id)) t.skipped.push(lesson.id);
+    } else if (lesson && !tutorialDone(t, this.main.map((l) => l.id))) {
+      const here = this.main.indexOf(lesson);
+      const open = this.phase === 'geschafft' || t.finished.includes(lesson.id) ? this.main.slice(here + 1).find((l) => !t.finished.includes(l.id)) : undefined;
       if (this.phase !== 'geschafft' && !t.finished.includes(lesson.id)) t.paused = { lesson: lesson.id, step: t.step };
       else if (this.phase === 'geschafft' && open) t.paused = { lesson: open.id, step: null };
     }
@@ -362,8 +390,21 @@ export class Tutorial {
     this.tipOpen = false;
   }
 
-  /** „Weiter“ */
+  /** Angebot ablehnen: „Kann ich schon“ */
+  decline(): void {
+    const lesson = this.offered;
+    const t = this.game.tutorial;
+    t.offer = null;
+    if (lesson && !t.skipped.includes(lesson.id) && !t.finished.includes(lesson.id)) t.skipped.push(lesson.id);
+  }
+
+  /** „Weiter“ (beim Angebot: „Zeig’s mir“) */
   next(): void {
+    const offered = this.offered;
+    if (offered) {
+      this.startLesson(offered.id);
+      return;
+    }
     if (this.phase === 'abschluss') {
       this.phase = 'schritt';
       return;
@@ -389,6 +430,11 @@ export class Tutorial {
   skipLesson(): void {
     const lesson = this.lesson;
     if (!lesson) return;
+    if (lesson.need) {
+      this.finishSamples(lesson);
+      this.stop();
+      return;
+    }
     const { skipped, finished } = this.game.tutorial;
     if (!skipped.includes(lesson.id) && !finished.includes(lesson.id)) skipped.push(lesson.id);
     this.finishSamples(lesson);
@@ -457,13 +503,19 @@ export class Tutorial {
 
   private nextLesson(): void {
     const t = this.game.tutorial;
-    const here = this.lessons.findIndex((l) => l.id === t.lesson);
-    const open = this.lessons.slice(here + 1).find((l) => !t.finished.includes(l.id));
+    // nach einer Lektion bei Bedarf geht es mit dem Spiel weiter, nicht mit der nächsten Lektion
+    if (this.lesson?.need) {
+      this.stop();
+      return;
+    }
+    const main = this.main;
+    const here = main.findIndex((l) => l.id === t.lesson);
+    const open = main.slice(here + 1).find((l) => !t.finished.includes(l.id));
     if (open) {
       this.startLesson(open.id);
       return;
     }
-    const complete = this.lessons.every((l) => t.finished.includes(l.id));
+    const complete = main.every((l) => t.finished.includes(l.id));
     this.stop();
     if (complete && !t.certificate) {
       t.certificate = true;
@@ -476,6 +528,7 @@ export class Tutorial {
     this.ui = ui;
     this.game.session.freeTravel = this.lesson !== null;
     const lesson = this.lesson;
+    if (!lesson) this.checkNeeds(ui);
     if (!lesson || this.phase === 'geschafft' || this.phase === 'abschluss') return;
     lesson.guard?.(this.game);
     const step = lesson.steps[this.index];
@@ -538,6 +591,20 @@ export class Tutorial {
     this.doneAt = this.now();
   }
 
+  /** Braucht der Spieler gerade eine Lektion bei Bedarf? Dann bietet Heinz sie an. */
+  private checkNeeds(ui: UiView): void {
+    const t = this.game.tutorial;
+    const open = (l: Lesson) => !t.finished.includes(l.id) && !t.skipped.includes(l.id);
+    if (t.offer !== null) {
+      const offered = this.lessons.find((l) => l.id === t.offer);
+      if (!offered?.need || !open(offered)) t.offer = null;
+      return;
+    }
+    if (t.help === 'aus' || this.phase === 'abschluss') return;
+    const due = this.lessons.find((l) => l.need && open(l) && l.need.when(this.game, ui));
+    if (due) t.offer = due.id;
+  }
+
   // ------------------------------------------------------------ Anzeige
 
   /** An der Maschine liegt das falsche Programm: erst das richtige öffnen */
@@ -559,7 +626,7 @@ export class Tutorial {
         ? 'Kein Drama, dafür üben wir. Im Fenster steht die Ursache; mit „Zeitreise“ machst du den Crash ungeschehen, im Tutorial kostet das nichts.'
         : 'Kein Drama, das ist jedem schon passiert. Im Fenster steht die Ursache; „Reparieren“ kostet Zeit und Geld, danach geht es weiter.',
       marks: [travel ? 'text:Zeitreise' : 'text:Reparieren'],
-      canContinue: false, continueLabel: 'Weiter', canTip: false, done: false, mood: 'ernst', object: null, arrow: null,
+      canContinue: false, continueLabel: 'Weiter', canTip: false, canDecline: false, done: false, mood: 'ernst', object: null, arrow: null,
     };
   }
 
@@ -571,18 +638,25 @@ export class Tutorial {
     if (this.phase === 'abschluss') {
       return {
         kind: 'abschluss', lesson: 'Spanführerschein', lessonNr: 0, lessonCount: this.lessons.length, nr: 0, total: 0, goal: '', text: '', tip: null, advice: null, values: [], learned: [], marks: [],
-        canContinue: true, continueLabel: 'Danke, Heinz!', canTip: false, done: true, mood: 'freut', object: null, arrow: null,
+        canContinue: true, continueLabel: 'Danke, Heinz!', canTip: false, canDecline: false, done: true, mood: 'freut', object: null, arrow: null,
+      };
+    }
+    const offered = this.offered;
+    if (offered?.need) {
+      return {
+        kind: 'angebot', lesson: offered.title, lessonNr: 0, lessonCount: this.main.length, nr: 0, total: 0, goal: offered.title, text: offered.need.offer, tip: null, advice: null, values: [], learned: [], marks: [],
+        canContinue: true, continueLabel: 'Zeig’s mir', canTip: false, canDecline: true, done: false, mood: 'zeigt', object: null, arrow: null,
       };
     }
     const lesson = this.lesson;
     if (!lesson) return null;
-    const lessonNr = this.lessons.indexOf(lesson) + 1;
-    const base = { lesson: lesson.title, lessonNr, lessonCount: this.lessons.length, total: lesson.steps.filter((x) => !x.hidden).length };
+    const lessonNr = lesson.need ? 0 : this.main.indexOf(lesson) + 1;
+    const base = { lesson: lesson.title, lessonNr, lessonCount: this.main.length, total: lesson.steps.filter((x) => !x.hidden).length };
     if (this.phase === 'geschafft') {
-      const last = this.lessons.every((l) => this.game.tutorial.finished.includes(l.id));
+      const last = lesson.need !== undefined || this.main.every((l) => this.game.tutorial.finished.includes(l.id));
       return {
         ...base, kind: 'geschafft', nr: lesson.steps.length, goal: 'Lektion geschafft!', text: 'Gut gemacht. Das nimmst du mit:', tip: null, advice: null, values: [], learned: lesson.learned, marks: [],
-        canContinue: true, continueLabel: last ? 'Weiter' : 'Nächste Lektion', canTip: false, done: true, mood: 'freut', object: null, arrow: null,
+        canContinue: true, continueLabel: last ? 'Weiter' : 'Nächste Lektion', canTip: false, canDecline: false, done: true, mood: 'freut', object: null, arrow: null,
       };
     }
     const step = lesson.steps[this.index];
@@ -611,6 +685,7 @@ export class Tutorial {
       canContinue: !step.done,
       continueLabel: 'Weiter',
       canTip: help !== 'voll' && !this.tipOpen && step.done !== undefined && !done,
+      canDecline: false,
       done,
       mood: done ? 'freut' : (step.mood ?? 'normal'),
       object,

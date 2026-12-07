@@ -47,6 +47,9 @@ export const MACHINE_CSS = `
 .mc-hint { color:${P.warnYellow}; }
 .mc-dim { color:${P.screenDim}; }
 .mc-form { display:grid; grid-template-columns:64px 1fr; gap:2px 4px; align-items:center; margin:2px 0; }
+.mc-split { display:flex; justify-content:space-between; gap:4px; white-space:nowrap; }
+.mc-display.form .mc-lines, .mc-display.form .mc-order, .mc-display.form .mc-tile-sub { display:none; }
+.mc-display.form .mc-tech { margin:1px 0 0; }
 .mc-form .dt-tool-button { height:14px; }
 .mc-steps { border:1px solid ${P.screenLine}; margin-top:2px; }
 .mc-step { padding:0 3px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }

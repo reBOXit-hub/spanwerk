@@ -17,6 +17,7 @@ const LIST = [
   ['signalleuchte', 'Signalleuchte der Maschine', false],
   ['lager', 'Materiallager', true],
   ['saegen', 'Material sägen', true],
+  ['dickes-material', 'Dickes Material: absägen und kurz spannen', true],
   ['werkzeugwagen', 'Werkzeugbestand', true],
   ['quests', 'Auftragskarten am Rand', false],
   ['radio', 'Radio und Lautstärke', true],

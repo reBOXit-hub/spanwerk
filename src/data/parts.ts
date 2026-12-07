@@ -87,7 +87,7 @@ export interface PartDefinition {
 }
 
 /** Was das Teil an Bearbeitung verlangt */
-export type PartFeature = 'bohrung' | 'innendrehen' | 'kontur' | 'gewinde' | 'gewinde-innen' | 'freistich' | 'gewindebohren' | 'innenkontur';
+export type PartFeature = 'bohrung' | 'innendrehen' | 'kontur' | 'gewinde' | 'gewinde-innen' | 'freistich' | 'gewindebohren' | 'innenkontur' | 'dick';
 
 /** Prüfpunkt der Form: Bei z muss der Außen-Ø (bzw. Bohrungs-Ø) auf ± tolerance stimmen */
 export interface FormPoint {
@@ -173,6 +173,21 @@ export const TUTORIAL_PARTS: readonly PartDefinition[] = [
       chamferBack: 0,
       bore: { steps: [{ diameter: 14, depth: 6 }, { diameter: 10, depth: 20 }], through: true, chamfer: 0.5, backChamfer: 0 },
       hint: 'Erst außen fertig drehen, dann mit Ø 10 durchbohren, den Absatz Ø 14 mit der Bohrstange innen drehen und anfasen, zuletzt abstechen. Durch die Bohrung bleibt kein Butzen.',
+    }),
+    nubAllowed: true,
+  },
+  // Lektion bei Bedarf „Gewinde drehen“: M12 mit Gewindefreistich DIN 76 an der Schulter
+  {
+    ...buildPart({
+      id: 'gewindebolzen',
+      name: 'Gewindebolzen M12',
+      drawingNumber: 'T6-001',
+      material: '11SMnPb30',
+      difficulty: 2,
+      sections: [{ diameter: 12, length: 18, thread: { pitch: 1.75 }, undercut: 'DIN76' }, { diameter: 20, length: 10 }],
+      chamferFront: 1,
+      chamferBack: 0,
+      hint: 'Außen unter Nenn-Ø vordrehen, dann Freistich DIN 76 und Gewinde, zuletzt abstechen. Geprüft wird mit dem Gewindelehrring.',
     }),
     nubAllowed: true,
   },

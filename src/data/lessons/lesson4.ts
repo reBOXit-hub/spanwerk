@@ -1,6 +1,6 @@
 import { headerDeviations, programDone } from '../../core/programTasks';
 import type { Lesson } from '../../core/tutorial';
-import { activeProgram, cycleStep, headerStep, newProgramMarks, onPart, ownProgram, programAdvice } from './helpers';
+import { activeProgram, cycleStep, headerStep, newProgramMarks, onPart, ownProgram, programAdvice, loadToolsStep, taskTools } from './helpers';
 import { BOLT } from './tasks';
 
 /** Lektion 4: das erste eigene Programm (Anschlagbolzen T2) */
@@ -19,6 +19,7 @@ export const LESSON_4: Lesson = {
       id: 'ziel', goal: 'Dein erstes Programm', place: 'steuerung', mood: 'freut', teaches: ['neues-programm'],
       voll: 'Jetzt schreibst du dein erstes Programm: einen Anschlagbolzen, Ø 20 und 30 mm lang. Die DIALOG-T braucht keinen Code, du füllst Masken aus.',
     },
+    loadToolsStep(taskTools(BOLT)),
     {
       id: 'pm', goal: 'Öffne den Programm-Manager', place: 'steuerung', teaches: ['programm-manager'],
       voll: 'Alle Programme liegen im Programm-Manager. Drück PM unten rechts.',

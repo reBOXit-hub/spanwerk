@@ -1,9 +1,8 @@
-import { findTool } from '../../cnc/toolTable';
 import { buildProgram, programDone } from '../../core/programTasks';
 import { createDefaultHeader } from '../../cnc/program';
 import type { Lesson, StepContext } from '../../core/tutorial';
 import type { Game } from '../../core/game';
-import { barSetupSteps, inAuto, inJog, offsetTool, TOOLS } from './helpers';
+import { barSetupSteps, inAuto, inJog, loadToolsStep, taskTools } from './helpers';
 import { BOLT } from './tasks';
 
 const session = (c: StepContext) => c.game.session;
@@ -34,14 +33,14 @@ function ensureBolt(game: Game, fresh: boolean): void {
 export const LESSON_5: Lesson = {
   id: 'einfahren',
   title: 'Einfahren und Messen',
-  summary: 'Einzelsatz, Vorschubregler, Lineal, Messplatz, Korrektur',
+  summary: 'Einzelsatz, Vorschubregler, Lineal, Messplatz, Freigabe',
   learned: [
     'Einfahren heißt: Einzelsatz an, Vorschub runter, am Prüfpunkt den Abstand kontrollieren.',
     'Das Erstteil wird gemessen, erst dann ist das Programm für die Serie freigegeben.',
-    'Liegt ein Maß daneben, korrigiert man den Verschleiß ΔX des Schlichters, nicht das Programm.',
+    'Gleichmäßiges Rauschen ist gut; Wummern heißt Rattern, Pfeifen eine stumpfe Platte.',
   ],
   prepare: ensureBolt,
-  wanted: (c, stepId) => (stepId.startsWith('korrektur') ? null : (c.game.library.managerPrograms.find((f) => f.partId === BOLT.partId && programDone(f.program, BOLT))?.id ?? null)),
+  wanted: (c) => c.game.library.managerPrograms.find((f) => f.partId === BOLT.partId && programDone(f.program, BOLT))?.id ?? null,
   steps: [
     {
       id: 'jog', goal: 'Geh in JOG vor die Maschine', place: 'steuerung', teaches: ['bedientasten'],
@@ -49,6 +48,7 @@ export const LESSON_5: Lesson = {
       marks: ['mode:JOG'],
       done: (c) => (inJog(c) || inAuto(c)) && session(c).job?.part?.id === BOLT.partId,
     },
+    loadToolsStep(taskTools(BOLT)),
     {
       id: 'liste', goal: 'Die Prüfliste „Einrichten“', place: 'maschine', mood: 'zeigt', teaches: ['spannen', 'nullpunkt-auto', 'werkzeug-vermessen'],
       voll: 'Auf dem Bildschirm steht die Prüfliste: Rohteil, Werkzeuge, Nullpunkt, Simulation. Alles muss grün sein, bevor du startest. Ein rotes Kreuz sagt dir genau, was noch fehlt.',
@@ -164,33 +164,6 @@ export const LESSON_5: Lesson = {
       id: 'gehoer', goal: 'Hör auf deine Maschine', place: 'maschine', mood: 'zeigt', teaches: ['maschinengeraeusche'],
       voll: 'Ein guter Dreher hört, was los ist. Gleichmäßiges Rauschen und feines Knistern heißt: Der Schnitt sitzt. Wummert es, rattert das Teil, pfeift es, ist die Platte stumpf, und prasselt es, ist das Werkzeug überlastet.',
       normal: 'Hör hin: Wummern ist Rattern, Pfeifen eine stumpfe Platte, Prasseln Überlast. Gleichmäßiges Rauschen ist gut.',
-    },
-    {
-      id: 'korrektur', goal: 'Trag unter OFS → Verschleiß eine Korrektur ein', place: 'offset', teaches: ['verschleisskorrektur', 'ofs'],
-      voll: 'Angenommen, Ø 20 wird 0,02 mm zu dick, weil die Platte verschleißt. Öffne OFS, Reiter „Werkzeugverschleiß“, wähl den SCHLICHTER_35 und „Ändern ΔX / ΔZ“. Trag ΔX −0,02 ein: Zu dick heißt minus, zu dünn heißt plus.',
-      normal: 'OFS → Werkzeugverschleiß → SCHLICHTER_35: ΔX −0,02. Zu dick heißt minus, zu dünn plus, immer als Durchmesser.',
-      values: () => [['Werkzeug', 'SCHLICHTER_35'], ['ΔX Verschleiß', '−0,02'], ['ΔZ Verschleiß', '0']],
-      marks: (c) => {
-        const o = c.ui.control?.offset;
-        if (!o) return ['mode:OFS'];
-        if (o.tab !== 'verschleiss') return ['soft:Werkzeugverschleiß'];
-        if (offsetTool(c) !== TOOLS[1]) return o.form ? ['soft:Abbrechen'] : ['text:SCHLICHTER_35'];
-        return o.form === 'verschleiss' ? ['offset:wearX', 'soft:Übernehmen'] : ['soft:Ändern ΔX / ΔZ'];
-      },
-      advice: (c) => {
-        const o = c.ui.control?.offset;
-        if (o?.form === 'verschleiss' && offsetTool(c) !== TOOLS[1]) return `Das ist ${offsetTool(c) ?? 'kein Werkzeug'}. Brich ab und wähl den SCHLICHTER_35.`;
-        const t = findTool(session(c).toolTable, TOOLS[1]);
-        return t && t.wearX > 0 ? 'Das Vorzeichen stimmt nicht: Zu dick heißt minus.' : t && t.wearX < -0.1 ? 'Das ist viel. Ein paar Hundertstel reichen, zum Beispiel −0,02.' : null;
-      },
-      done: (c) => {
-        const w = findTool(session(c).toolTable, TOOLS[1])?.wearX ?? 0;
-        return w < -0.001 && w >= -0.1;
-      },
-    },
-    {
-      id: 'korrektur-ende', goal: 'Wofür das gut ist', place: 'steuerung', mood: 'freut', teaches: ['verschleisskorrektur'],
-      voll: 'Ab jetzt rechnet die Steuerung die 0,02 mm immer mit ein. So bleibt die Serie auf Maß, ohne dass du das Programm anfasst. Im Prüfprotokoll schlägt dir der Messplatz den Wert sogar vor.',
     },
   ],
 };

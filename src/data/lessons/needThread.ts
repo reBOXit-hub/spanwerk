@@ -1,9 +1,9 @@
 import { createDefaultHeader } from '../../cnc/program';
 import { findTool } from '../../cnc/toolTable';
 import type { Game } from '../../core/game';
-import { buildProgram, findStep, programDone } from '../../core/programTasks';
+import { buildProgram, findStep, orderProblem, programDone } from '../../core/programTasks';
 import type { Lesson, LessonStep, StepContext } from '../../core/tutorial';
-import { activeProgram, barSetupSteps, benchMarks, cycleStep, isScrap, measured, onPart, probeMove, programAdvice, runInSteps, loadToolsStep, taskTools } from './helpers';
+import { activeProgram, badParts, barSetupSteps, benchMarks, cycleStep, isScrap, measured, needsSecondSide, onPart, probeMove, programAdvice, runInSteps, loadToolsStep, taskTools } from './helpers';
 import { orderWithFeature } from './needHelpers';
 import { THREAD_BOLT, THREAD_MAJOR, THREAD_PREPARED } from './tasks';
 
@@ -42,6 +42,13 @@ function insertStep(index: number, text: Parameters<typeof cycleStep>[2]): Lesso
   const base = cycleStep(THREAD_BOLT, index, text);
   return {
     ...base,
+    // Freistich und Gewinde gehören ans Ende, hinter die fertig gedrehte Kontur und vor den Abstich
+    done: (c) => (base.done?.(c) ?? false) && (ran(c) || orderProblem(activeProgram(c), THREAD_BOLT) === null),
+    advice: (c, exact) => {
+      const wrong = findStep(activeProgram(c), THREAD_BOLT.steps[index]!) ? orderProblem(activeProgram(c), THREAD_BOLT) : null;
+      if (wrong && c.ui.control?.mode !== 'mask') return `N${wrong.later + 1} steht zu früh: Freistich und Gewinde kommen erst auf die fertig gedrehte Fläche, also hinter die Schlichtschnitte und vor den Abstich. Schneid die Zeile aus und füg sie dort ein.`;
+      return base.advice?.(c, exact) ?? null;
+    },
     marks: (c) => {
       const control = c.ui.control;
       const row = partOffRow(c);
@@ -101,7 +108,9 @@ export const LESSON_THREAD: Lesson = {
       normal: 'Lass die Simulation ganz durchlaufen.',
       advice: (c, exact) => programAdvice(c, THREAD_BOLT, exact),
       marks: (c) => (c.ui.control?.mode === 'sim' ? [] : c.ui.control?.mode === 'plan' ? ['soft:Simulation'] : ['mode:PRG']),
-      done: (c) => (c.since('sim-gut') > 0 && onPart(c, PART) && programDone(activeProgram(c), THREAD_BOLT)) || ran(c),
+      // erst wenn das ganze Programm stimmt und fehlerfrei simuliert ist, geht es an die Maschine
+      done: (c) => onPart(c, PART) && programDone(activeProgram(c), THREAD_BOLT) && (c.since('sim-gut') > 0 || ran(c)),
+      holds: (c) => ran(c) || (onPart(c, PART) && programDone(activeProgram(c), THREAD_BOLT)),
     },
     {
       id: 'vermessen', goal: 'Vermiss den Gewindedrehmeißel', place: 'jog', teaches: ['werkzeug-vermessen'], quiet: true,
@@ -115,7 +124,7 @@ export const LESSON_THREAD: Lesson = {
       intro: 'Der Bolzen braucht 35 mm Ausspannlänge: ZB 34 plus ZA 1. Tür auf, Futter anklicken, 35 mm, „Spannen“, Tür zu.',
     }),
     ...runInSteps({
-      key: '1', requires: ['spannen1'], past: ran,
+      key: '1', requires: ['simulation', 'spannen1'], past: ran,
       intro: 'Alles eingerichtet: Drück AUTO. Wir fahren den Bolzen im Einzelsatz ein, das Gewinde schaust du dir in Ruhe an.',
     }),
     {
@@ -142,14 +151,20 @@ export const LESSON_THREAD: Lesson = {
     },
     {
       id: 'ergebnis', goal: 'Was der Lehrring sagt', place: 'maschine', mood: 'zeigt', teaches: ['gewinde'],
-      voll: (c) => (isScrap(c, PART)
-        ? 'Hier hat etwas nicht gepasst; im Protokoll steht, welche Seite der Lehre ging. Eine Lehre sagt nur „passt“ oder „passt nicht“, kein Maß in Hundertsteln.'
-        : 'Gut-Seite geht, Ausschuss-Seite nicht: Das Gewinde passt. Mehr sagt eine Lehre nicht, kein Maß in Hundertsteln. Ginge die Gut-Seite nicht drauf, hilft beim nächsten Teil eine Korrektur ΔX am Gewindemeißel.'),
+      voll: (c) => {
+        if (isScrap(c, PART)) return `Das Teil ist Ausschuss: ${badParts(c, PART).slice(0, 2).join(' und ')}. Eine Lehre sagt nur „passt“ oder „passt nicht“, kein Maß in Hundertsteln.`;
+        const gauge = 'Gut-Seite geht, Ausschuss-Seite nicht: Das Gewinde passt. Mehr sagt eine Lehre nicht, kein Maß in Hundertsteln.';
+        return needsSecondSide(c, PART) ? `${gauge} Das Teil ist gut, nur die 2. Seite fehlt noch, die kannst du jetzt machen.` : `${gauge} Ginge die Gut-Seite nicht drauf, hilft beim nächsten Teil eine Korrektur ΔX am Gewindemeißel.`;
+      },
       marks: ['sel:.mc-protocol'],
     },
     {
       id: 'entscheiden', goal: 'Entscheide über den Bolzen', place: 'maschine', teaches: ['entscheiden'],
-      voll: (c) => (isScrap(c, PART) ? 'Das Teil ist Ausschuss: Drück „Ausschuss“.' : 'Der Bolzen ist fertig: „Teil verwenden, komplett fertig“.'),
+      voll: (c) => {
+        if (isScrap(c, PART)) return 'Das Teil ist nicht zu retten: Drück „Ausschuss“.';
+        if (needsSecondSide(c, PART)) return 'Der Bolzen ist gut, nur die Rückseite fehlt. Mit „Teil verw. 1. Spannung fertig“ legst du ihn für die 2. Seite zurück, oder du verschrottest ihn mit „Ausschuss“.';
+        return 'Der Bolzen ist fertig: „Teil verwenden, komplett fertig“.';
+      },
       marks: (c) => benchMarks(c, PART, 'soft:Teil verw. komplett fertig'),
       done: (c) => ['fertig', 'spannung1', 'ausschuss'].some((d) => c.since(`entschieden-${d}`) > 0),
       requires: ['entnehmen'],

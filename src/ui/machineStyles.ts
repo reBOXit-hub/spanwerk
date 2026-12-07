@@ -85,6 +85,7 @@ export const MACHINE_CSS = `
 .mc-bubble[hidden] { display:none; }
 .mc-step.over { color:${P.alarm}; }
 .mc-note { margin-top:2px; padding:1px 3px; color:${P.night}; background:${P.white}; }
+.mc-protocol tr.mc-gauge td { text-align:left; white-space:normal; }
 .mc-protocol tr.mc-allowance td { color:${P.warnYellow}; border-bottom:1px solid ${P.screenLine}; }
 .mc-dialog.mc-clamp { border-color:${P.warnYellow}; left:152px; top:20px; width:240px; }
 .mc-clamp-row { display:grid; grid-template-columns:1fr 70px; gap:6px; align-items:center; }

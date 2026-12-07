@@ -29,9 +29,10 @@ const LIST = [
   ['annehmen', 'Anfrage annehmen oder absagen', true],
   ['machbarkeit', 'Machbarkeit prüfen', false],
   ['erp', 'Fertigungsauftrag im ERP', true],
-  ['reservieren', 'Material reservieren', true],
+  ['reservieren', 'Material an die Maschine buchen', true],
   ['material-kaufen', 'Material bestellen', false],
-  ['freigeben', 'Auftrag für die Maschine freigeben', true],
+  ['freigeben', 'Auftrag auf die Maschine buchen', true],
+  ['wiederholteil', 'Wiederholteil: vorhandenes Programm dem neuen Auftrag zuordnen', false],
   ['werkzeughaendler', 'Werkzeuge und Platten kaufen', true],
   // Steuerung: Bedienung
   ['bildschirm', 'Bildschirm, Statuszeile und Softkeys', false],

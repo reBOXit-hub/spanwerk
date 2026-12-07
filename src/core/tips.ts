@@ -22,10 +22,10 @@ export function workshopTip(game: Game): string | null {
   if (upkeep.coolant < COOLANT_LOW / 2) return 'Der Kühlschmierstoff geht zur Neige. So verschleißen die Platten schneller und die Flächen werden rau. Füll ihn an der Werkbank nach.';
   if (upkeep.condition < CONDITION_LOW) return 'Die Maschine braucht eine Wartung, sonst fällt sie dir mitten im Auftrag aus. Das machst du an der Werkbank.';
   if (ready) return `${ready.number} ist fertig. Verschick ihn am Versandtisch, dann kommt Geld in die Kasse.`;
-  const open = waiting.find((o) => o.status === 'angenommen' && !o.supply);
-  if (open) return `${open.number} wartet auf Material. Reservier es im ERP am Büro-PC und gib den Auftrag für die Maschine frei.`;
-  const supplied = waiting.find((o) => o.status === 'angenommen');
-  if (supplied && !orders.onMachine) return `${supplied.number} hat Material. Gib ihn im ERP für die Maschine frei.`;
+  const hungry = orders.atMachine.find((o) => !game.supplyFor(o));
+  if (hungry) return `${hungry.number} ist auf der Maschine, aber es liegt kein Material dafür bereit. Buch es im ERP am Büro-PC an die Maschine.`;
+  const open = waiting.find((o) => o.status === 'angenommen');
+  if (open && orders.atMachine.length === 0) return `${open.number} wartet. Buch ihn im ERP am Büro-PC auf die Maschine, dann kannst du ihn programmieren.`;
   if (orders.active.length === 0 && orders.orders.some((o) => o.status === 'anfrage')) return 'Im Posteingang warten Anfragen. Sieh sie dir am Büro-PC an.';
   return null;
 }

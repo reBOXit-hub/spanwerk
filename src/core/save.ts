@@ -1,3 +1,5 @@
+import type { MachineSupply } from '../cnc/supply';
+import { isPurchase, type Purchase } from './purchases';
 import { parseMachine, type SavedMachine } from '../cnc/machineState';
 import { normalizeToolTable, normalizeWorkOffsets, type ToolTable, type WorkOffsets } from '../cnc/toolTable';
 import { BAUER_DL180 } from '../data/machines';
@@ -37,8 +39,12 @@ export interface SaveData {
   workOffsets: WorkOffsets | null;
   library: TestbenchState | null;
   machine: SavedMachine | null;
-  /** Auftrag, dessen Material an der Maschine liegt */
+  /** Auftrag, an dem die Maschine gerade arbeitet */
   attachedId: number | null;
+  /** Material an der Maschine (fehlt bei älteren Spielständen: dann lag es bei den Aufträgen) */
+  machineStock?: MachineSupply[];
+  /** Einkaufsaufträge (fehlt bei älteren Spielständen) */
+  purchases?: Purchase[];
   tutorial: TutorialData | null;
   day: number;
   minute: number;
@@ -69,6 +75,8 @@ export function createSave(game: Game, savedAt = Date.now()): SaveData {
     library: copyLibrary(game.library),
     machine: game.session.saveState(),
     attachedId: game.attachedOrder?.id ?? null,
+    machineStock: structuredClone(game.machineStock),
+    purchases: game.purchases.map((p) => ({ ...p })),
     tutorial: structuredClone(game.tutorial),
     day: game.clock.day,
     minute: game.clock.minute,
@@ -92,6 +100,8 @@ function saveOrders(game: Game): OrderBookData {
 
 const isNumber = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
+const isSupply = (v: unknown): v is MachineSupply =>
+  isRecord(v) && typeof v.materialId === 'string' && isNumber(v.diameter) && Array.isArray(v.pieces) && v.pieces.every((p) => isRecord(p) && isNumber(p.length) && isNumber(p.count));
 
 /** Gespeicherten Text lesen; null = unbrauchbar, dann beginnt ein neues Spiel. */
 export function parseSave(text: string | null): SaveData | null {
@@ -119,6 +129,8 @@ export function parseSave(text: string | null): SaveData | null {
     library: parseLibrary(data.library),
     machine: parseMachine(data.machine, machineZeros),
     attachedId: isNumber(data.attachedId) ? data.attachedId : null,
+    machineStock: Array.isArray(data.machineStock) ? data.machineStock.filter(isSupply) : [],
+    purchases: Array.isArray(data.purchases) ? data.purchases.filter(isPurchase) : [],
     tutorial: parseTutorial(data.tutorial),
     day: Math.floor(data.day),
     minute: Math.min(SHIFT_END, Math.max(SHIFT_START, data.minute)),

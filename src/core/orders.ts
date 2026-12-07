@@ -103,6 +103,32 @@ export interface OrderBookData {
 
 /** So viele offene Anfragen liegen höchstens im Postfach. */
 const MAX_OPEN = 5;
+
+/**
+ * Stückzahl ohne Automation: Jedes Teil wird von Hand gespannt, entnommen und gemessen. Darum
+ * bestellen die Kunden 1 bis 3 Stück, nur selten 4.
+ */
+export const HAND_QUANTITIES: readonly (readonly [number, number])[] = [
+  [1, 0.3],
+  [2, 0.35],
+  [3, 0.3],
+  [4, 0.05],
+];
+
+export function handQuantity(random: () => number): number {
+  let rest = random();
+  for (const [count, share] of HAND_QUANTITIES) {
+    rest -= share;
+    if (rest < 0) return count;
+  }
+  return HAND_QUANTITIES.at(-1)![0];
+}
+
+/** Stückzahl mit Automation: der Bereich, den der Kunde üblicherweise bestellt */
+function serialQuantity(random: () => number, customer: CustomerData): number {
+  const [lo, hi] = customer.quantity;
+  return lo + Math.floor(random() * (hi - lo + 1));
+}
 /** So viele Anfragen zurück zählt, wer sich zuletzt gemeldet hat */
 const CUSTOMER_MEMORY = 8;
 /** Mindestzugabe am Durchmesser (mm) */
@@ -184,6 +210,8 @@ export class OrderBook {
   orders: Order[] = [];
   mails: Mail[] = [];
   reputation = 0;
+  /** Gibt es schon Automation (Teilefänger, Stangenlader)? Erst dann kommen größere Stückzahlen. */
+  automation = false;
   private nextOrder = 1;
   private nextMail = 1;
 
@@ -217,8 +245,14 @@ export class OrderBook {
     return this.orders.filter((o) => o.status === 'geliefert').sort((a, b) => (b.delivery?.day ?? 0) - (a.delivery?.day ?? 0) || b.id - a.id);
   }
 
+  /** erster Auftrag auf der Maschine */
   get onMachine(): Order | null {
     return this.orders.find((o) => o.status === 'maschine') ?? null;
+  }
+
+  /** alle Aufträge, die auf die Maschine gebucht sind */
+  get atMachine(): Order[] {
+    return this.orders.filter((o) => o.status === 'maschine');
   }
 
   // ------------------------------------------------------------ Anfragen
@@ -307,8 +341,7 @@ export class OrderBook {
       const level = lo + Math.floor(random() * (hi - lo + 1));
       const own = this.pickPart(random, customer, day);
       const partId = own && random() < 0.7 ? own : this.generatedFor(level, day, random);
-      const [qLo, qHi] = customer.quantity;
-      this.addInquiry(day, customer, partId, qLo + Math.floor(random() * (qHi - qLo + 1)), random, fresh ? `${REFERRAL_TEXT}\n` : '');
+      this.addInquiry(day, customer, partId, this.automation ? serialQuantity(random, customer) : handQuantity(random), random,fresh ? `${REFERRAL_TEXT}\n` : '');
     }
   }
 
@@ -413,7 +446,7 @@ export class OrderBook {
       case 'anfrage':
         return 'offen';
       case 'angenommen':
-        return order.supply ? 'Arbeitsplatz offen' : order.parts.length > 0 ? 'unterbrochen, Material offen' : 'Material offen';
+        return order.parts.length > 0 ? 'unterbrochen, nicht gebucht' : 'nicht gebucht';
       case 'maschine':
         return findMachine(order.machineId)?.shortName ?? 'Maschine';
       case 'fertig':

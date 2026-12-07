@@ -199,6 +199,67 @@ export function maxDescent(insertAngle: number | null): number {
   return Math.max(0, 87 - (insertAngle ?? 80) - 2);
 }
 
+/**
+ * Was eine Platte von einem Linienzug erreicht: Fällt er Richtung Futter steiler ab, als die
+ * Nebenschneide erlaubt (maxDescent), bleibt die Schneide auf der steilsten erlaubten Linie und
+ * darunter bleibt Material stehen. Ergebnis: dichter Linienzug, von der Planseite zum Futter.
+ */
+export function reachableProfile(points: readonly Pt[], insertAngle: number | null): Pt[] {
+  if (points.length < 2) return [...points];
+  const slope = Math.tan((maxDescent(insertAngle) * Math.PI) / 180);
+  const step = 0.05;
+  const zStart = points[0]!.z;
+  const zEnd = points.at(-1)!.z;
+  const out: Pt[] = [{ ...points[0]! }];
+  let r = points[0]!.r;
+  for (let z = zStart - step; z > zEnd + 1e-9; z -= step) {
+    const wanted = radiusAt(points, z);
+    r = Math.max(wanted, r - slope * step);
+    out.push({ z, r });
+  }
+  // senkrechte Stücke am Ende (Schulter): ganz hinauf
+  const last = points.at(-1)!;
+  out.push({ z: zEnd, r: Math.max(last.r, r - slope * Math.max(0, out.at(-1)!.z - zEnd)) });
+  return out;
+}
+
+/** Radius des Linienzugs bei z; an senkrechten Stücken der kleinste (dort, wo die Schneide hinunter will) */
+function radiusAt(points: readonly Pt[], z: number): number {
+  let best: number | null = null;
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1]!;
+    const c = points[i]!;
+    const lo = Math.min(a.z, c.z);
+    const hi = Math.max(a.z, c.z);
+    if (z < lo - 1e-9 || z > hi + 1e-9) continue;
+    const r = hi - lo < 1e-9 ? Math.min(a.r, c.r) : a.r + ((c.r - a.r) * (z - a.z)) / (c.z - a.z);
+    best = best === null ? r : Math.min(best, r);
+  }
+  return best ?? points.at(-1)!.r;
+}
+
+/** Bleibt hinter der Platte Material stehen? Größte Abweichung in mm (Radius). */
+export function unreachedDepth(points: readonly Pt[], insertAngle: number | null): number {
+  const reach = reachableProfile(points, insertAngle);
+  return Math.max(0, ...reach.map((p) => p.r - radiusAt(points, p.z)));
+}
+
+/**
+ * Der Teil der Kontur, den ein Drehmeißel fährt: Endet die Kontur mit einer senkrechten Linie
+ * Richtung Achse (die Rückseite des Teils, dort wird abgestochen), fällt sie weg. Eine Fläche,
+ * die zum Futter zeigt, kann kein Drehmeißel drehen, das macht der Abstecher.
+ */
+export function turnedPoints(points: readonly Pt[]): Pt[] {
+  let end = points.length;
+  while (end >= 2) {
+    const a = points[end - 2]!;
+    const b = points[end - 1]!;
+    if (Math.abs(a.z - b.z) > 1e-6 || b.r >= a.r - 1e-9) break;
+    end--;
+  }
+  return points.slice(0, end);
+}
+
 /** Prüft eine aufgelöste Kontur gegen das Werkzeug */
 export function checkContour(contour: ResolvedContour, elements: readonly ContourElement[], insertAngle: number | null, noseRadius: number): ContourProblem[] {
   const problems: ContourProblem[] = [];
@@ -222,8 +283,8 @@ export function checkContour(contour: ResolvedContour, elements: readonly Contou
       if (turnsRight) problems.push({ severity: 'warnung', element: k, message: `Element ${k + 1}: Der Radius ${fmt(e.transition.value)} in der Ecke ist kleiner als der Schneidenradius ${fmt(noseRadius)}.` });
     }
   }
-  // Abfall gegen den Freiwinkel: am feinen Linienzug, damit auch Bögen zählen
-  const pts = contour.points;
+  // Abfall gegen den Freiwinkel: am feinen Linienzug, damit auch Bögen zählen; die senkrechte Rückseite am Ende macht der Abstecher
+  const pts = turnedPoints(contour.points);
   let worst = 0;
   let where = 0;
   for (let i = 0; i < pts.length - 1; i++) {
@@ -239,11 +300,16 @@ export function checkContour(contour: ResolvedContour, elements: readonly Contou
     }
   }
   if (worst > limit + 0.01) {
-    const element = elementAt(contour, pts[where]!);
+    const a = pts[where]!;
+    const b = pts[where + 1]!;
+    const element = elementAt(contour, { z: (a.z + b.z) / 2, r: (a.r + b.r) / 2 });
+    const plate = insertAngle === 0 ? 'Die Rundplatte' : `Die ${insertAngle ?? 80}°-Platte`;
+    // steiler als jede Platte (die Rundplatte schafft am meisten): das geht nur von der anderen Seite
+    const nobody = worst > maxDescent(0) + 0.01;
     problems.push({
       severity: 'fehler',
       element,
-      message: `Die Kontur fällt ${element !== null ? `bei Element ${element + 1} ` : ''}mit ${fmt(Math.round(worst))}° Richtung Futter ab. ${insertAngle === 0 ? 'Die Rundplatte' : `Die ${insertAngle ?? 80}°-Platte`} schafft nur ${fmt(limit)}°, sonst schneidet die Nebenschneide in die Kontur (Freiwinkel). Nimm eine spitzere Platte.`,
+      message: `Die Kontur fällt ${element !== null ? `bei Element ${element + 1} ` : ''}mit ${fmt(Math.round(worst))}° Richtung Futter ab. ${plate} schafft nur ${fmt(limit)}°, sonst schneidet die Nebenschneide in die Kontur (Freiwinkel). ${nobody ? 'Das schafft keine Drehplatte: So eine Fläche entsteht beim Abstechen oder in der 2. Spannung.' : 'Nimm eine spitzere Platte.'}`,
     });
   }
   return problems;
@@ -252,6 +318,16 @@ export function checkContour(contour: ResolvedContour, elements: readonly Contou
 /** Element, zu dem ein Punkt des Linienzugs gehört (nach Z) */
 function elementAt(contour: ResolvedContour, p: Pt): number | null {
   const { corners } = contour;
+  // zuerst: liegt der Punkt genau auf der Geraden zwischen zwei Ecken (wichtig bei senkrechten Elementen)?
+  for (let k = 0; k < corners.length - 1; k++) {
+    const a = corners[k]!;
+    const b = corners[k + 1]!;
+    const len = Math.hypot(b.z - a.z, b.r - a.r);
+    if (len < 1e-9) continue;
+    const cross = Math.abs((b.z - a.z) * (p.r - a.r) - (b.r - a.r) * (p.z - a.z)) / len;
+    const along = ((p.z - a.z) * (b.z - a.z) + (p.r - a.r) * (b.r - a.r)) / (len * len);
+    if (cross < 1e-6 && along >= -1e-9 && along <= 1 + 1e-9) return k;
+  }
   for (let k = 0; k < corners.length - 1; k++) {
     if (p.z <= corners[k]!.z + 1e-6 && p.z >= corners[k + 1]!.z - 1e-6) return k;
   }

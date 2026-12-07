@@ -68,6 +68,9 @@ export interface SavedMachine {
   benchJob: string;
   benchSide: 1 | 2;
   partComplete: boolean;
+  /** alle Teile auf dem Messplatz (ältere Spielstände haben nur bench) */
+  benchList?: { inspection: SavedInspection; job: string; complete: boolean }[];
+  benchIndex?: number;
   parts: SavedInspection[];
   halves: { partId: string; list: SavedHalf[] }[];
   crash: ActiveCrash | null;
@@ -171,6 +174,10 @@ export function parseMachine(v: unknown, zeros: SavedZeros | null): SavedMachine
     benchJob: isText(v.benchJob) ? v.benchJob : '',
     benchSide: v.benchSide === 2 ? 2 : 1,
     partComplete: v.partComplete === true,
+    benchList: Array.isArray(v.benchList)
+      ? v.benchList.filter((b): b is NonNullable<SavedMachine['benchList']>[number] => isRecord(b) && isInspection(b.inspection) && isText(b.job)).map((b) => ({ inspection: b.inspection, job: b.job, complete: b.complete === true }))
+      : [],
+    benchIndex: num(v.benchIndex, 0),
     parts: Array.isArray(v.parts) ? v.parts.filter(isInspection) : [],
     halves: Array.isArray(v.halves) ? v.halves.filter((h): h is SavedMachine['halves'][number] => isRecord(h) && isText(h.partId) && Array.isArray(h.list) && h.list.every(isHalf)) : [],
     crash: isCrash(v.crash) ? v.crash : null,

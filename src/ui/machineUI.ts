@@ -28,7 +28,7 @@ import { el, EMPTY, keyName, NO_KEYS, type Softkey } from './dom';
 import { keyAction } from './keyBindings';
 import type { ControlView } from '../core/tutorial';
 import { InspectionBench, STATUS_TEXT } from './inspectionBench';
-import { progressPanel } from './orderProgress';
+import { progressTag, progressText } from './orderProgress';
 import { FONT } from './theme';
 import { toolIcon } from './toolIcons';
 import { ToolPicker } from './toolWindows';
@@ -128,7 +128,7 @@ export class MachineUI {
   ) {
     const pos = el('div', 'mc-pos');
     pos.append(el('span', undefined, 'X'), this.posX, this.restX, el('span', undefined, 'Z'), this.posZ, this.restZ);
-    this.display.append(this.head, pos, this.tech, this.lines, this.sub, this.orderBox);
+    this.display.append(this.head, pos, this.tech, this.lines, this.sub);
     this.buildPanel();
     this.bubble.hidden = true;
     window.addEventListener('blur', this.releaseJog);
@@ -147,7 +147,7 @@ export class MachineUI {
     this.session.endToolMeasure();
     if (!this.display.isConnected) {
       this.root.classList.add('dt-machine-mode');
-      for (const element of [this.display, this.panel, this.bubble]) this.root.insertBefore(element, this.anchor);
+      for (const element of [this.display, this.panel, this.bubble, this.orderBox]) this.root.insertBefore(element, this.anchor);
     }
     this.slowKey = '';
     this.render();
@@ -162,7 +162,7 @@ export class MachineUI {
     this.dropRuler();
     this.host.setCursor('default');
     this.root.classList.remove('dt-machine-mode');
-    for (const element of [this.display, this.panel, this.bubble]) element.remove();
+    for (const element of [this.display, this.panel, this.bubble, this.orderBox]) element.remove();
   }
 
   /** Was gerade offen ist (fürs Tutorial) */
@@ -536,11 +536,17 @@ export class MachineUI {
     this.host.refresh();
   }
 
-  /** Fortschritt des Auftrags unten auf dem Bildschirm */
+  /**
+   * Fortschritt des Auftrags als kleines Schild oben im Sichtfenster. Das gibt es nur im Spiel,
+   * darum steht es nicht auf dem Bildschirm der Steuerung.
+   */
   private renderOrder(): void {
     const order = this.host.order();
     this.orderBox.hidden = !order;
-    if (order) this.orderBox.replaceChildren(...progressPanel(order.progress, order.title));
+    if (order) {
+      this.orderBox.replaceChildren(...progressTag(order.progress, order.title));
+      this.orderBox.title = progressText(order.progress);
+    }
   }
 
   private renderLamps(): void {
@@ -971,7 +977,7 @@ export class MachineUI {
         { label: 'Teil verw.\nkomplett\nfertig', action: () => this.decide('fertig') },
         { label: 'Aus-\nschuss', action: () => this.decide('ausschuss') },
         { label: 'Nächstes\nMaß', action: () => this.bench?.measureNext() },
-        EMPTY,
+        s.bench.length > 1 ? { label: `Nächstes\nTeil\n(${s.benchIndex + 1}/${s.bench.length})`, action: () => this.nextBenchPart() } : EMPTY,
         { label: 'Zur\nMaschine', action: () => this.leaveBench() },
         { label: 'Rüst-\nprotokoll', action: () => this.toggleLedger() },
         EMPTY,
@@ -981,7 +987,7 @@ export class MachineUI {
     const common: Softkey[] = [
       this.zoomKey(),
       { label: 'Lineal', active: this.rulerOn, action: () => this.toggleRuler(), disabled: !s.canUseRuler && !this.rulerOn },
-      { label: s.inspection ? 'Messplatz\n(1 Teil)' : 'Messplatz', action: () => this.openBench(), disabled: !s.inspection },
+      { label: s.bench.length > 0 ? `Messplatz\n(${s.bench.length} ${s.bench.length === 1 ? 'Teil' : 'Teile'})` : 'Messplatz', action: () => this.openBench(), disabled: !s.inspection },
       { label: 'Rüst-\nprotokoll', action: () => this.toggleLedger(), active: this.dialogKind === 'protokoll' },
       { label: 'Simu-\nlation', action: () => this.host.simulate(), disabled: s.busy || (s.job?.program.steps.length ?? 0) === 0 },
     ];
@@ -1299,7 +1305,7 @@ export class MachineUI {
   /** Liegt noch ein Teil auf dem Messplatz? Dann zeigen. */
   private openBench(): void {
     const s = this.session;
-    const part = s.job?.part;
+    const part = s.benchPart();
     if (!s.inspection || !part) return;
     this.closeBench();
     this.bench = new InspectionBench(s.inspection, part, (row, first) => {
@@ -1308,6 +1314,13 @@ export class MachineUI {
     });
     this.root.insertBefore(this.bench.element, this.anchor);
     this.render();
+  }
+
+  /** Das nächste Teil auf dem Messplatz nach vorn holen */
+  private nextBenchPart(): void {
+    const s = this.session;
+    s.selectBench((s.benchIndex + 1) % s.bench.length);
+    this.openBench();
   }
 
   /** Zurück an die Maschine, ohne schon über das Teil zu entscheiden */
@@ -1344,10 +1357,18 @@ export class MachineUI {
         el('td', 'mc-nr', String(index + 1)),
         el('td', undefined, name),
         el('td', undefined, thread ? (d.inner ? '6H (Lehrdorn)' : '6g (Lehrring)') : `${num(d.nominal, 2)} ${tolerance}`),
-        el('td', undefined, row.reading === null ? '–' : thread ? gaugeText(d.inner === true, row.status) : fixed(row.reading, 2)),
+        el('td', undefined, row.reading === null && !thread ? '–' : thread ? gaugeShort(d.inner === true, row.status) : fixed(row.reading ?? 0, 2)),
         el('td', row.status === null ? 'mc-dim' : hint ? 'mc-hint' : good ? 'mc-ok' : 'mc-bad', row.status === null ? 'offen' : hint ? 'Hinweis' : row.carried ? `${STATUS_TEXT[row.status]} (1. Sp.)` : STATUS_TEXT[row.status]),
       );
       table.append(tr);
+      // Was die Lehre gezeigt hat, ausgeschrieben in einer eigenen Zeile (passt nicht in die Spalte „Ist“)
+      if (thread && row.status !== null) {
+        const extra = el('tr', 'mc-gauge');
+        const cell = el('td', good ? 'mc-ok' : 'mc-bad', `Lehre: ${gaugeText(d.inner === true, row.status)}`);
+        cell.colSpan = 4;
+        extra.append(el('td', undefined, ''), cell);
+        table.append(extra);
+      }
       // Zwischenmaß: Aufmaß für die zweite Seite eigens ausweisen
       const planned = plannedAllowance(row);
       if (planned !== null) {
@@ -1397,7 +1418,8 @@ export class MachineUI {
       notes.push(el('div', 'mc-dim', `${open} Maße offen. Ungeprüft verwenden geht, aber Fehler merkt dann erst der Kunde.`));
     }
     if (rough && !rough.nub) notes.push(el('div', 'mc-bad', `${rough.surface.label}: zu rau. Kleinerer Vorschub, größerer Eckenradius, passende Schnittgeschwindigkeit oder frische Platte helfen.${s.upkeep.coolant < COOLANT_LOW ? ' Es fehlt auch Kühlschmierstoff.' : ''}`));
-    this.sub.replaceChildren(el('div', 'mc-title', `Prüfprotokoll · Teil ${inspection.nr}`), table, ...notes);
+    const place = s.bench.length > 1 ? ` · Platz ${s.benchIndex + 1} von ${s.bench.length}` : '';
+    this.sub.replaceChildren(el('div', 'mc-title', `Prüfprotokoll · Teil ${inspection.nr}${place}`), table, ...notes);
   }
 
   /** Vorschlag von Heinz nach dem Messen; entscheiden darf der Spieler frei. */
@@ -1418,6 +1440,12 @@ export class MachineUI {
     const first = !s.released;
     s.decide(decision);
     this.closeBench();
+    // Liegen noch Teile auf dem Messplatz, bleibt man dort beim nächsten
+    if (s.inspection && !(decision !== 'ausschuss' && first && s.released)) {
+      this.openBench();
+      this.tell(decision === 'ausschuss' ? 'Ausschuss. Nächstes Teil auf dem Messplatz.' : 'Entschieden. Nächstes Teil auf dem Messplatz.', decision === 'ausschuss' ? 'warnung' : 'gut');
+      return;
+    }
     if (decision !== 'ausschuss' && first && s.released) {
       s.single = 'aus';
       this.tell('Programm freigegeben! Ab jetzt läuft es ohne Halt durch.' + (decision === 'spannung1' ? ' Das Teil liegt für die 2. Spannung bereit.' : ' Nach jedem Teil: herausnehmen, neu spannen, NC-Start.'), 'gut');
@@ -1584,4 +1612,13 @@ export class MachineUI {
     this.slowKey = '';
     this.render();
   }
+}
+
+/** Kurz fürs Protokoll: was die Gewindelehre über das Gewinde sagt */
+function gaugeShort(inner: boolean, status: ProtocolRow['status']): string {
+  if (status === null) return '–';
+  if (status === 'passend') return 'passt';
+  if (status === 'nicht messbar') return 'fehlt';
+  const tight = inner ? status === 'untermaß' : status === 'uebermass';
+  return tight ? (inner ? 'zu eng' : 'zu dick') : inner ? 'zu weit' : 'zu dünn';
 }

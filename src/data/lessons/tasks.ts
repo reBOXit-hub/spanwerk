@@ -177,7 +177,7 @@ export const SPACER_2: ProgramTask = backSide('distanzbolzen', 20, -10, '10 mm s
 export const CAP_1: ProgramTask = {
   partId: 'hb-0008',
   header: [
-    f('XA', 'XA (Außen-Ø)', 30, 'so dick ist die Stange, die du reserviert hast'),
+    f('XA', 'XA (Außen-Ø)', 30, 'so dick ist die Stange, die du an die Maschine gebucht hast'),
     f('ZA', 'ZA (Rohteilbeginn)', 1, '1 mm Aufmaß zum Planen', 0.5, 2),
     f('ZB', 'ZB (Bearbeitungsmaß)', -26, 'hier fangen die Backen an, der Abstecher braucht davor noch Platz', -45, -24),
   ],

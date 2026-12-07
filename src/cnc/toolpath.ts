@@ -1,6 +1,6 @@
 import { TAP_CHAMFER_PITCHES, TOOL_CATALOG, type ToolCatalog, type ToolData } from '../data/tools';
 import { contourFor, drillTipZ, type AbspanenStep, type BohrenStep, type EdgeTreatment, type FreistichStep, type GewindeBohrenStep, type GewindeStep, type KonturAbspanenStep, type KonturStechenStep, type KonturStep, type Program, type ProgramHeader, type SpeedMode, type StechenStep } from './program';
-import { offsetPath, resolveContour, roughPasses, type Pt } from './contour';
+import { offsetPath, reachableProfile, resolveContour, roughPasses, turnedPoints, type Pt } from './contour';
 import { shoulderProfile } from './partBuilder';
 import { threadInsertRadius } from '../data/norms';
 import { activeTreatment, cornerContour, edgeCorners, type EdgeCorner } from './edges';
@@ -208,8 +208,12 @@ function gewinde(b: PathBuilder, h: ProgramHeader, s: GewindeStep): void {
   b.frame = 1;
 }
 
-/** Freistich: Form aus der Norm, als Kontur einmal mit Schneidenradiuskorrektur abgefahren */
-function freistich(b: PathBuilder, h: ProgramHeader, s: FreistichStep, rho: number): void {
+/**
+ * Freistich: Form aus der Norm. Schruppen in Ebenen mit Zustellung D bis aufs Aufmaß U, dann ein Schnitt
+ * entlang der Form; Schlichten nur der Schnitt entlang der Form. Die Schneide fährt nur, so weit die
+ * Platte reicht (Freiwinkel der Nebenschneide); darunter bleibt Material stehen.
+ */
+function freistich(b: PathBuilder, h: ProgramHeader, s: FreistichStep, rho: number, insertAngle: number | null): void {
   const profile = shoulderProfile({ diameter: s.X0, length: 0, undercut: s.form, ...(s.form === 'DIN76' ? { thread: { pitch: s.P } } : {}) });
   const first = profile[0]!;
   const last = profile.at(-1)!;
@@ -219,7 +223,23 @@ function freistich(b: PathBuilder, h: ProgramHeader, s: FreistichStep, rho: numb
     // ein Stück die Planschulter hinauf, damit der Übergang sauber ist
     { z: s.Z0 + Math.max(0, last.u), r: last.r + 0.3 },
   ];
-  const path = offsetPath(points, rho);
+  const reach = reachableProfile(points, insertAngle);
+  const rough = s.machining === 'schruppen';
+  if (rough) {
+    const top = s.X0 / 2 + h.SC + rho;
+    for (const pass of roughPasses(reach, s.X0 / 2, s.infeed, s.U, s.U, rho)) {
+      if (pass.plunge) {
+        b.approach(pass.from.z, top);
+        b.cut(pass.from.z, pass.from.r);
+      } else {
+        b.approach(pass.from.z + h.SC, pass.from.r);
+      }
+      b.cut(pass.to.z, pass.to.r);
+      b.cut(pass.to.z + 0.3, pass.to.r + 0.3);
+      b.rapid(b.pos.z, top);
+    }
+  }
+  const path = offsetPath(reach, rho + (rough ? s.U : 0));
   const start = path[0]!;
   b.approach(start.z + h.SC, start.r + h.SC);
   b.rapid(start.z + h.SC, start.r);
@@ -237,7 +257,7 @@ function kontur(b: PathBuilder, h: ProgramHeader, s: KonturAbspanenStep, ref: Ko
   const raw = inner ? -s.XA / 2 : s.XA / 2;
   const top = raw + h.SC + rho;
   if (s.machining === 'schruppen') {
-    for (const pass of roughPasses(contour.points, raw, s.infeed, s.UX, s.UZ, rho)) {
+    for (const pass of roughPasses(turnedPoints(contour.points), raw, s.infeed, s.UX, s.UZ, rho)) {
       if (pass.plunge) {
         b.approach(pass.from.z, top);
         b.cut(pass.from.z, pass.from.r);
@@ -251,7 +271,7 @@ function kontur(b: PathBuilder, h: ProgramHeader, s: KonturAbspanenStep, ref: Ko
     }
   }
   const allowance = s.machining === 'schruppen' ? Math.max(s.UX, s.UZ) : 0;
-  const path = offsetPath(contour.points, rho + allowance);
+  const path = offsetPath(turnedPoints(contour.points), rho + allowance);
   const start = path[0]!;
   b.approach(start.z + h.SC, start.r);
   for (const p of path) b.cut(p.z, p.r);
@@ -808,7 +828,7 @@ export function generateToolpath(program: Program, tools: ToolCatalog = TOOL_CAT
     } else if (step.kind === 'gewinde') {
       gewinde(b, h, step);
     } else if (step.kind === 'freistich') {
-      freistich(b, h, step, tool.noseRadius);
+      freistich(b, h, step, tool.noseRadius, tool.insertAngle ?? null);
     } else if (step.kind === 'konturabspanen') {
       kontur(b, h, step, ref!, tool.noseRadius);
     } else if (step.kind === 'konturstechen') {

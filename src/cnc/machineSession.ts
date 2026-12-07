@@ -148,6 +148,18 @@ export const JOG_MAX_FEED = 0.6;
 export const HANDWHEEL_STEPS = [0.001, 0.01, 0.1, 1] as const;
 /** freier Abstand zum Werkstück, den der Revolver zum Drehen braucht */
 const TURRET_CLEARANCE = 15;
+
+/** So viele Teile haben auf dem Messplatz Platz */
+export const BENCH_PLACES = 6;
+
+/** Ein Teil auf dem Messplatz und woher es kam */
+export interface BenchItem {
+  inspection: PartInspection;
+  /** Programm, aus dem das Teil kam */
+  job: string;
+  /** kam aus einem vollständigen Programmlauf */
+  complete: boolean;
+}
 /** freier Abstand zum ausgeklappten Messtaster beim Schwenken */
 const PROBE_CLEARANCE = 6;
 
@@ -198,8 +210,12 @@ export class MachineSession {
   freeTravel = false;
   /** Was der Spieler gerade getan hat (fürs Tutorial), z. B. „handrad“ */
   onAction: (name: string) => void = () => {};
+  /** Zeichnung zu einer Teilenummer (die Session kennt nur die des offenen Programms) */
+  partLookup: (partId: string) => PartDefinition | null = () => null;
   ledger: LedgerEntry[] = [];
-  inspection: PartInspection | null = null;
+  /** Teile auf dem Messplatz (höchstens BENCH_PLACES); benchIndex = das Teil, das gerade vorn liegt */
+  bench: BenchItem[] = [];
+  benchIndex = 0;
   /** abgestochenes Teil, das in den Spänen liegt; z = Lage der Rückseite beim Abfallen */
   fallen: { stock: StockProfile; z: number } | null = null;
   /** Zerspante Fläche seit dem Einrichten, für den Spänehaufen */
@@ -218,9 +234,12 @@ export class MachineSession {
   /** Ein Teil wurde als verwendbar angenommen; finished = fertig (sonst nur Seite 1) */
   onPart: (inspection: PartInspection, finished: boolean) => void = () => {};
   /** Ein Teil wurde als Ausschuss erklärt */
-  onScrap: () => void = () => {};
+  /** Ein Teil wurde zu Ausschuss erklärt (Zeichnung des Teils) */
+  onScrap: (partId: string) => void = () => {};
   /** Material des laufenden Auftrags; null = freies Üben mit Material ohne Ende */
   supply: MachineSupply | null = null;
+  /** Gehört das Programm zu einem Auftrag ohne Material an der Maschine, steht hier, warum nichts gespannt werden kann */
+  missingMaterial: string | null = null;
   /** Stange, die gerade nicht gespannt ist, aber in der Spindel steckt */
   private bar: Bar | null = null;
   private nextClampId = 1;
@@ -230,15 +249,13 @@ export class MachineSession {
   private lastClampId = 0;
   /** eingefahrene Programme (Kennung → Programmtext) */
   private readonly proven = new Map<string, string>();
-  /** Programm, aus dem das Teil auf dem Messplatz kam */
-  private benchJob = '';
-  /** Das Teil auf dem Messplatz kam aus der 1. oder der 2. Spannung */
+  /** Das Teil, das gerade entnommen wird, kam aus der 1. oder der 2. Spannung */
   private benchSide: 1 | 2 = 1;
   private cutAge = 0;
   private lastFree = { x: HOME.x as number, z: HOME.z as number };
   private runSnapshot: { stock: StockProfile; touched: boolean; pos: { x: number; z: number }; toolId: string | null } | null = null;
   private startConfirmed = '';
-  /** Das Teil auf dem Messplatz kam aus einem vollständigen Programmlauf */
+  /** Das Teil, das gerade entnommen wird, kam aus einem vollständigen Programmlauf */
   private partComplete = false;
   private nominalCache: { key: string; result: SimulationResult; expected: Map<number, { front: number; maxR: number }> } | null = null;
   private shapeCache = new Map<string, ToolShape>();
@@ -279,7 +296,7 @@ export class MachineSession {
     this.unclamp();
     this.parts = [];
     this.ledger = [];
-    this.inspection = null;
+    this.bench = [];
     this.contact = null;
     this.stopSpindle();
     this.endToolMeasure();
@@ -464,7 +481,6 @@ export class MachineSession {
     this.fallen = null;
     this.run = null;
     this.lastClamp = null;
-    this.inspection = null;
   }
 
   /** Material, das gerade an der Maschine steckt (zum Speichern) */
@@ -513,7 +529,7 @@ export class MachineSession {
     if (!this.supply) return { materialId, diameter, length: 3000, end: null };
     const longest = longestPiece(this.supply);
     const best = Math.max(longest?.length ?? 0, fits ? old.length : 0);
-    if (best < need) return best > 0 ? `Das längste Stück ist noch ${fmt(best, 1)} mm lang, hier braucht es ${fmt(need, 1)} mm. Kauf Material nach oder spann kürzer aus.` : 'Für diesen Auftrag liegt kein Material mehr bereit. Reservier im ERP neues.';
+    if (best < need) return best > 0 ? `Das längste Stück ist noch ${fmt(best, 1)} mm lang, hier braucht es ${fmt(need, 1)} mm. Kauf Material nach oder spann kürzer aus.` : 'Für diesen Auftrag liegt kein Material mehr an der Maschine. Buch im ERP neues an die Maschine.';
     if (old && this.clamp?.kind !== 'stange') giveBack(this.supply, old.length, old.end);
     else if (old) giveBack(this.supply, old.length, old.end);
     const piece = takeLongest(this.supply)!;
@@ -1022,10 +1038,12 @@ export class MachineSession {
       nextClampId: this.nextClampId,
       clampFront: this.clampFront,
       fallen: !before && this.fallen ? { stock: this.fallen.stock.saveRaw(), z: this.fallen.z } : null,
-      bench: this.inspection ? saveInspection(this.inspection) : null,
-      benchJob: this.benchJob,
+      bench: null,
+      benchJob: '',
       benchSide: this.benchSide,
       partComplete: this.partComplete,
+      benchList: this.bench.map((b) => ({ inspection: saveInspection(b.inspection), job: b.job, complete: b.complete })),
+      benchIndex: this.benchIndex,
       parts: this.parts.slice(-60).map(saveInspection),
       halves: [...this.halfParts].filter(([, list]) => list.length > 0).map(([partId, list]) => ({ partId, list: list.map(half) })),
       crash: this.crash ? structuredClone(this.crash) : null,
@@ -1078,8 +1096,13 @@ export class MachineSession {
     this.clampFront = saved.clampFront;
     const fallen = saved.fallen ? StockProfile.loadRaw(saved.fallen.stock) : null;
     this.fallen = saved.fallen && fallen ? { stock: fallen, z: saved.fallen.z } : null;
-    this.inspection = saved.bench ? loadInspection(saved.bench) : null;
-    this.benchJob = saved.benchJob;
+    const old = saved.bench ? loadInspection(saved.bench) : null;
+    this.bench = old ? [{ inspection: old, job: saved.benchJob, complete: saved.partComplete }] : [];
+    for (const b of saved.benchList ?? []) {
+      const inspection = loadInspection(b.inspection);
+      if (inspection) this.bench.push({ inspection, job: b.job, complete: b.complete });
+    }
+    this.benchIndex = Math.min(saved.benchIndex ?? 0, Math.max(0, this.bench.length - 1));
     this.benchSide = saved.benchSide;
     this.partComplete = saved.partComplete;
     this.parts = saved.parts.map(loadInspection).filter((p): p is PartInspection => p !== null);
@@ -1259,6 +1282,7 @@ export class MachineSession {
     if (!this.job) return { ok: false, message: 'Öffne zuerst ein Programm.' };
     if (this.door !== 'offen') return { ok: false, message: 'Öffne zuerst die Tür.' };
     if (this.fallen) return { ok: false, message: 'Nimm zuerst das Teil aus den Spänen.' };
+    if (this.missingMaterial && kind !== 'halbfertig') return { ok: false, message: this.missingMaterial };
     if (this.partInChuck) return { ok: false, message: 'Im Futter steckt noch ein bearbeitetes Teil. Nimm es zuerst heraus.' };
     const h = this.job.program.header;
     const diameter = this.blankDiameter;
@@ -1268,7 +1292,7 @@ export class MachineSession {
     const owned = half && this.job.part ? this.halfParts.get(this.job.part.id)?.[0] : undefined;
     if (half && this.supply && !owned) return { ok: false, message: 'Für die 2. Spannung liegt noch kein Teil bereit. Fertige zuerst ein Teil und verwende es als „1. Spannung fertig“.' };
     const size = this.blankLength(kind) ?? 0;
-    if (kind === 'gesaegt' && this.supply && size <= 0) return { ok: false, message: 'Für diesen Auftrag liegt kein Material mehr bereit. Reservier im ERP neues.' };
+    if (kind === 'gesaegt' && this.supply && size <= 0) return { ok: false, message: 'Für diesen Auftrag liegt kein Material mehr an der Maschine. Buch im ERP neues an die Maschine.' };
     if (kind !== 'stange' && size < 10) return { ok: false, message: `Das Teil ist nur ${fmt(size, 1)} mm lang, das lässt sich nicht spannen.` };
     const stop = this.stopFor(kind);
     const protrusion = kind === 'stange' ? (length ?? this.requiredProtrusion) : this.insertProtrusion(kind);
@@ -1327,7 +1351,7 @@ export class MachineSession {
     if (!ready.ok) return ready;
     if (this.door !== 'offen') return { ok: false, message: 'Öffne zuerst die Tür.' };
     if (!this.job) return { ok: false, message: 'Öffne zuerst ein Programm.' };
-    if (this.inspection) return { ok: false, message: 'Auf dem Messplatz liegt noch das letzte Teil. Entscheide zuerst darüber.' };
+    if (this.bench.length >= BENCH_PLACES) return { ok: false, message: `Auf dem Messplatz liegen schon ${BENCH_PLACES} Teile. Entscheide zuerst über eins davon.` };
     let made: MadePart | null;
     let carried: Record<string, number> | undefined;
     this.benchSide = this.clamp?.kind === 'halbfertig' ? 2 : 1;
@@ -1355,7 +1379,7 @@ export class MachineSession {
   /** Kann man das Teil von der Stange absägen? (Tür offen, bearbeitet, noch nicht abgetrennt) */
   get canSawOff(): boolean {
     const c = this.clamp;
-    return this.door === 'offen' && this.ready().ok && c !== null && c.kind === 'stange' && c.touched && !c.remainder && !this.fallen && this.inspection === null && !canPullOut(c);
+    return this.door === 'offen' && this.ready().ok && c !== null && c.kind === 'stange' && c.touched && !c.remainder && !this.fallen && this.bench.length < BENCH_PLACES && !canPullOut(c);
   }
 
   /** Nicht abgestochenes Teil dicht vor den Backen von der Stange sägen. */
@@ -1395,9 +1419,41 @@ export class MachineSession {
     }
     // Seite 2 wurde umgedreht gespannt; gemessen wird in der Lage der Zeichnung
     const asDrawn = this.benchSide === 2 ? turnAround(made.stock) : made.stock;
-    this.inspection = createInspection(this.parts.length + 1, part, this.benchSide, asDrawn, carried);
-    this.benchJob = this.job.id;
-    return { ok: true, part: made, message: 'Teil liegt am Messplatz.' };
+    const nr = this.parts.length + this.bench.length + 1;
+    this.bench.push({ inspection: createInspection(nr, part, this.benchSide, asDrawn, carried), job: this.job.id, complete: this.partComplete });
+    this.benchIndex = this.bench.length - 1;
+    const others = this.bench.length - 1;
+    return { ok: true, part: made, message: others > 0 ? `Teil liegt am Messplatz (dort liegen jetzt ${this.bench.length} Teile).` : 'Teil liegt am Messplatz.' };
+  }
+
+  /** Das Teil, das gerade vorn auf dem Messplatz liegt */
+  get inspection(): PartInspection | null {
+    return this.bench[this.benchIndex]?.inspection ?? null;
+  }
+
+  /** Teil vorn auf dem Messplatz ersetzen; null nimmt es weg */
+  set inspection(value: PartInspection | null) {
+    if (value === null) {
+      this.bench.splice(this.benchIndex, 1);
+      this.benchIndex = Math.max(0, Math.min(this.benchIndex, this.bench.length - 1));
+    } else if (this.bench[this.benchIndex]) {
+      this.bench[this.benchIndex]!.inspection = value;
+    } else {
+      this.bench.push({ inspection: value, job: this.job?.id ?? '', complete: false });
+      this.benchIndex = this.bench.length - 1;
+    }
+  }
+
+  /** Anderes Teil auf dem Messplatz nach vorn holen */
+  selectBench(index: number): void {
+    if (index >= 0 && index < this.bench.length) this.benchIndex = index;
+  }
+
+  /** Zeichnung zum Teil auf dem Messplatz: die des Programms, aus dem es kam */
+  benchPart(item: BenchItem | undefined = this.bench[this.benchIndex]): PartDefinition | null {
+    if (!item) return null;
+    if (this.job?.part?.id === item.inspection.partId) return this.job.part;
+    return this.partLookup(item.inspection.partId);
   }
 
   /** Ein Merkmal wurde gemessen (Zeit buchen). */
@@ -1412,18 +1468,20 @@ export class MachineSession {
    * @returns true, wenn das Programm (jetzt) für die Serie freigegeben ist
    */
   decide(decision: PartDecision): boolean {
-    const inspection = this.inspection;
-    if (!inspection || !this.job) return false;
-    const part = this.job.part;
+    const item = this.bench[this.benchIndex];
+    if (!item || !this.job) return false;
+    const { inspection } = item;
+    const part = this.benchPart(item);
     this.onAction(`entschieden-${decision}`);
     inspection.decision = decision === 'ausschuss' ? 'ausschuss' : 'verwendet';
     inspection.finished = decision === 'fertig';
     if (inspection.finished && part) judgeFinished(inspection, part);
     this.parts.push(inspection);
-    this.inspection = null;
+    this.bench.splice(this.benchIndex, 1);
+    this.benchIndex = Math.max(0, Math.min(this.benchIndex, this.bench.length - 1));
     if (decision !== 'ausschuss') {
       // nur ein ganz durchgelaufenes Programm gilt als eingefahren
-      if (this.partComplete && this.benchJob === this.job.id) this.prove();
+      if (item.complete && item.job === this.job.id) this.prove();
       if (decision === 'spannung1' && part) {
         const list = this.halfParts.get(part.id) ?? [];
         list.push({ stock: inspection.stock, allowance: measuredAllowance(inspection), measured: readingsOf(inspection) });
@@ -1431,7 +1489,7 @@ export class MachineSession {
       }
       this.onPart(inspection, inspection.finished);
     } else {
-      this.onScrap();
+      this.onScrap(inspection.partId);
     }
     return this.released;
   }
@@ -1608,7 +1666,7 @@ export class MachineSession {
     const job = this.job;
     const material = this.material;
     if (!job || !material) return { ok: false, message: 'Öffne zuerst ein Programm.' };
-    if (this.inspection && !this.released) return { ok: false, message: 'Miss zuerst das Teil auf dem Messplatz und entscheide darüber. Erst danach ist das Programm eingefahren.' };
+    if (this.bench.length > 0 && !this.released) return { ok: false, message: 'Miss zuerst das Teil auf dem Messplatz und entscheide darüber. Erst danach ist das Programm eingefahren.' };
     if (this.fallen) return { ok: false, message: 'Das Teil liegt noch in den Spänen. Tür auf und herausnehmen.' };
     if (!this.clamp) return { ok: false, message: 'Es ist kein Rohteil gespannt. Tür auf und das Futter anklicken.' };
     if (this.clamp.remainder) return { ok: false, message: 'Im Futter steckt nur der Rest der Stange. Tür auf, Futter anklicken und nachschieben.' };
@@ -1735,6 +1793,11 @@ export class MachineSession {
       this.ncStop();
       this.say('Beim Einfahren bleibt man an der Maschine: Das Programm wurde angehalten. NC-Start fährt weiter.', 'warnung');
     }
+  }
+
+  /** Läuft gerade ein Programm, das ohne Bediener weiterlaufen darf? */
+  get running(): boolean {
+    return this.run?.state === 'laeuft' && this.mode === 'AUTO' && !this.crash && !this.emergency;
   }
 
   /** Programm ohne Bediener um dt Sekunden Maschinenzeit weiterlaufen lassen. */

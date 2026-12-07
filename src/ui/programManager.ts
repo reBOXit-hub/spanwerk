@@ -18,7 +18,7 @@ import { findMaterial, MATERIALS } from '../data/materials';
 import type { ProgramHeader } from '../cnc/program';
 import type { DrawingArchive, DrawingDirectory } from '../core/drawings';
 import { findPart } from '../data/parts';
-import { DrawingDirectoryWindow } from './drawingDirectory';
+import { DrawingDirectoryWindow, itemKey } from './drawingDirectory';
 import { el, EMPTY, NO_KEYS, type Softkey } from './dom';
 import type { ManagedProgram } from '../core/programStore';
 
@@ -42,15 +42,23 @@ export interface ProgramManagerHost {
   drawings: DrawingArchive;
   directory(): DrawingDirectory;
   /** Startwerte für den Programmkopf zu einem Teil */
-  blankFor(partId: string): Partial<ProgramHeader>;
+  blankFor(partId: string, orderId: number | null): Partial<ProgramHeader>;
+  /** Auftragsnummer zur Anzeige, null = den Auftrag gibt es nicht (mehr) */
+  orderNumber(orderId: number): string | null;
 }
 
 type Form =
-  | { type: 'programm'; name: string; materialId: string; partId: string }
+  | { type: 'programm'; name: string; materialId: string; partId: string; orderId: number | null }
   | { type: 'ordner'; name: string }
   | { type: 'umbenennen'; name: string }
   /** Einfügen, aber der Name ist im Zielordner schon vergeben */
   | { type: 'einfuegen'; name: string; taken: string };
+
+/** Programm einem Auftrag zuordnen (null = keinem) */
+function withOrder(file: ManagedProgram, orderId: number | null): ManagedProgram {
+  const { orderId: _old, ...rest } = file;
+  return orderId === null ? rest : { ...rest, orderId };
+}
 
 function uniqueId(programs: readonly ManagedProgram[]): string {
   const ids = new Set(programs.map((p) => p.id));
@@ -181,15 +189,15 @@ export class ProgramManager {
     }
     const part = findPart(form.partId);
     const program = emptyProgram(name);
-    if (part) Object.assign(program.header, this.host.blankFor(part.id));
-    const file: ManagedProgram = {
+    if (part) Object.assign(program.header, this.host.blankFor(part.id, form.orderId));
+    const file: ManagedProgram = withOrder({
       id: uniqueId(this.programs),
       program,
       materialId: part?.material ?? form.materialId,
       partId: part?.id ?? '',
       tutorial: false,
       folder: this.folder,
-    };
+    }, part ? form.orderId : null);
     this.programs.push(file);
     this.selectedId = file.id;
     this.form = null;
@@ -321,7 +329,8 @@ export class ProgramManager {
     row.type = 'button';
     const part = findPart(file.partId);
     const steps = file.program.steps.length;
-    row.append(el('span', 'dt-manager-info', `${part ? `${part.drawingNumber} ${part.name}` : 'frei'} · ${findMaterial(file.materialId)?.name ?? '?'} · ${steps} ${steps === 1 ? 'Schritt' : 'Schritte'}`));
+    const order = file.orderId === undefined ? null : this.host.orderNumber(file.orderId);
+    row.append(el('span', 'dt-manager-info', `${order ? `${order} · ` : ''}${part ? `${part.drawingNumber} ${part.name}` : 'frei'} · ${findMaterial(file.materialId)?.name ?? '?'} · ${steps} ${steps === 1 ? 'Schritt' : 'Schritte'}`));
     row.classList.toggle('dt-selected', file.id === this.selectedId);
     row.classList.toggle('dt-cut', this.clipboard?.action === 'cut' && this.clipboard.file.id === file.id);
     // Das Neuzeichnen verschluckt den Doppelklick des Browsers, darum selbst erkennen
@@ -371,12 +380,13 @@ export class ProgramManager {
       const drawing = el('button', 'dt-input dt-tool-button');
       drawing.type = 'button';
       drawing.title = 'Zeichnungsverzeichnis öffnen';
-      drawing.append(el('span', undefined, part ? `${part.drawingNumber} ${part.name}` : 'keine (freies Programm)'), el('span', 'dt-tool-button-arrow', '▸'));
+      const order = form.orderId === null ? null : this.host.orderNumber(form.orderId);
+      drawing.append(el('span', undefined, part ? `${order ? `${order} · ` : ''}${part.drawingNumber} ${part.name}` : 'keine (freies Programm)'), el('span', 'dt-tool-button-arrow', '▸'));
       drawing.addEventListener('click', () => this.openDirectory());
       grid.append(
         label('Zeichnung'),
         drawing,
-        el('span', 'dt-unit', part ? '' : 'ohne Prüfmaße'),
+        el('span', 'dt-unit', part ? (order ? 'Auftrag' : '') : 'ohne Prüfmaße'),
         label('Werkstoff'),
         select(MATERIALS.map((m) => [m.id, m.name] as const), part?.material ?? form.materialId, (v) => {
           form.materialId = v;
@@ -400,7 +410,7 @@ export class ProgramManager {
     const file = this.selected;
     this.host.setSoftkeys([
       { label: 'Öffnen', action: () => this.openSelected(), disabled: !file },
-      { label: 'Neu', action: () => this.openForm({ type: 'programm', name: '', materialId: '11SMnPb30', partId: '' }) },
+      { label: 'Neu', action: () => this.openForm({ type: 'programm', name: '', materialId: '11SMnPb30', partId: '', orderId: null }) },
       { label: 'Neuer\nOrdner', action: () => this.openForm({ type: 'ordner', name: '' }), disabled: folderDepth(this.folder) >= MAX_DEPTH },
       { label: 'Kopieren', action: () => this.copy(), disabled: !file },
       { label: 'Aus-\nschneiden', action: () => this.cut(), disabled: !file },
@@ -426,18 +436,20 @@ export class ProgramManager {
       directory: () => this.host.directory(),
       acceptLabel: form ? 'Über-\nnehmen' : file ? 'Zu-\nordnen' : 'Neues\nProgramm',
       cancel: () => this.closeDirectory(),
-      choose: (partId) => {
+      choose: (partId, orderId) => {
         const part = findPart(partId);
         this.directory = null;
         if (form) {
           form.partId = partId;
+          form.orderId = orderId;
           this.render();
         } else if (file) {
-          this.programs = this.programs.map((p) => (p.id === file.id ? { ...p, partId, materialId: part?.material ?? p.materialId } : p));
-          this.commit(`${file.program.name}: ${part ? `Zeichnung ${part.drawingNumber} zugeordnet` : 'ohne Zeichnung'}.`);
-        } else this.openForm({ type: 'programm', name: '', materialId: part?.material ?? '11SMnPb30', partId });
+          this.programs = this.programs.map((p) => (p.id === file.id ? withOrder({ ...p, partId, materialId: part?.material ?? p.materialId }, orderId) : p));
+          const order = orderId === null ? null : this.host.orderNumber(orderId);
+          this.commit(`${file.program.name}: ${part ? `Zeichnung ${part.drawingNumber}${order ? `, Auftrag ${order}` : ''} zugeordnet` : 'ohne Zeichnung'}.`);
+        } else this.openForm({ type: 'programm', name: '', materialId: part?.material ?? '11SMnPb30', partId, orderId });
       },
-    }, form?.partId ?? file?.partId ?? '');
+    }, form ? itemKey(form.partId, form.orderId) : file ? itemKey(file.partId, file.orderId ?? null) : '');
     this.render();
   }
 

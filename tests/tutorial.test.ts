@@ -202,8 +202,8 @@ class Bot {
 
   header(partId: string): ProgramHeader {
     const part = findPart(partId)!;
-    const order = this.game.orders.active.find((o) => o.partId === partId && o.supply);
-    const XA = order?.supply?.diameter ?? Math.max(usualDiameter(part), Math.ceil(partMaxDiameter(part)));
+    const order = this.game.orders.active.find((o) => o.partId === partId && this.game.supplyFor(o));
+    const XA = (order ? this.game.supplyFor(order)?.diameter : undefined) ?? Math.max(usualDiameter(part), Math.ceil(partMaxDiameter(part)));
     const ZB = -(Math.ceil(partLength(part)) + 8);
     return { ...createDefaultHeader(), XA, ZA: 1, ZB, ZI: ZB - 20, XRA: XA + 6 };
   }
@@ -1174,7 +1174,7 @@ describe('Wer vom Weg abweicht', () => {
     expect(bot.tutorial.card()!.marks).toEqual(['sel:.pc-tab[data-site="erp"]']);
     bot.pc('erp', { orderId: order(bot).id });
     bot.tick();
-    expect(bot.tutorial.card()!.marks).toEqual(['text:Freigeben für']);
+    expect(bot.tutorial.card()!.marks).toEqual(['text:Auf Bauer']);
   });
 });
 
@@ -1362,7 +1362,7 @@ describe('Lektionen bei Bedarf', () => {
     bot.game.returnMaterial(o);
     bot.play('dick');
     expect(bot.tutorial.card()!.kind).toBe('geschafft');
-    expect(o.supply!.pieces.every((p) => p.length <= 300)).toBe(true);
+    expect(bot.game.supplyFor(o)!.pieces.every((p) => p.length <= 300)).toBe(true);
     bot.tutorial.next();
     // die einfache Säge-Lektion kommt danach nicht mehr
     bot.game.tutorial.finished = bot.game.tutorial.finished.filter((id) => id !== 'saege');
@@ -1446,6 +1446,68 @@ describe('Lektionen bei Bedarf', () => {
       expect(bot.tutorial.card()!.kind, id).toBe('geschafft');
     }
   }, 60000);
+
+  it('lässt Freistich und Gewinde nicht vor der Kontur stehen und nicht ohne Simulation an die Maschine', () => {
+    const bot = afterTutorial('voll');
+    bot.tutorial.startLesson('gewinde');
+    bot.toControl();
+    for (const t of ['SCHRUPPER_80', 'SCHLICHTER_35', 'ABSTECHER_3']) bot.probe(t);
+    bot.s.endToolMeasure();
+    bot.plan();
+    bot.play('gewinde', 'zyklus-gewindebolzen-7');
+    // beide Zyklen ganz oben eingefügt, vor der Außenkontur
+    const full = buildProgram('GEWINDEBOLZEN', bot.game.library.program.header, THREAD_BOLT);
+    const late = full.steps.filter((s) => s.kind === 'freistich' || s.kind === 'gewinde');
+    bot.game.editProgram((p) => p.steps.unshift(...structuredClone(late)));
+    for (let i = 0; i < 5; i++) bot.tick();
+    expect(bot.tutorial.step?.id).toBe('zyklus-gewindebolzen-7');
+    expect(orderProblem(bot.game.library.program, THREAD_BOLT)).not.toBeNull();
+    // an die richtige Stelle: dann geht es weiter, aber erst nach der Simulation an die Maschine
+    bot.game.editProgram((p) => {
+      p.steps = p.steps.filter((s) => s.kind !== 'freistich' && s.kind !== 'gewinde');
+      p.steps.splice(p.steps.length - 1, 0, ...structuredClone(late));
+    });
+    for (let i = 0; i < 20 && bot.tutorial.step?.id !== 'simulation'; i++) {
+      bot.tick();
+      if (bot.tutorial.card()?.kind !== 'schritt' || bot.tutorial.step?.done === undefined) bot.tutorial.next();
+    }
+    expect(bot.tutorial.step?.id).toBe('simulation');
+    for (let i = 0; i < 5; i++) bot.tick();
+    expect(bot.tutorial.step?.id).toBe('simulation');
+  }, 60000);
+
+  it('bietet „Schon halb fertig“ beim ersten Wiederholteil an und führt bis zum ersten Teil', () => {
+    const bot = afterTutorial('voll');
+    // ein früherer Auftrag über den Anschlagbolzen ist geliefert, das Programm liegt noch da
+    request(bot, 'anschlagbolzen');
+    const old = bot.game.orders.orders.at(-1)!;
+    old.status = 'geliefert';
+    bot.game.library.managerPrograms.push({ id: 'alt-bolzen', program: buildProgram('BOLZEN_ALT', bot.game.library.program.header, BOLT), materialId: '11SMnPb30', partId: 'anschlagbolzen', tutorial: false, folder: 'Kunden' });
+    bot.tick();
+    expect(bot.tutorial.card()).toBeNull();
+    request(bot, 'anschlagbolzen');
+    const order = bot.game.orders.orders.at(-1)!;
+    bot.tick();
+    expect(bot.tutorial.card()!.lesson).toBe('Schon halb fertig');
+    bot.tutorial.next();
+    bot.play('wiederholteil', 'buchen');
+    expect(bot.game.orders.accept(order.id)).toBe(true);
+    bot.ok(bot.game.startOrder(order.id));
+    bot.game.materials.add('11SMnPb30', 25, 500);
+    bot.ok(bot.game.bookMaterial(bot.game.materials.items.find((i) => i.length === 500)!.id, 1));
+    bot.play('wiederholteil', 'zuordnen');
+    expect(bot.tutorial.step?.id).toBe('zuordnen');
+    const file = bot.game.library.managerPrograms.find((f) => f.id === 'alt-bolzen')!;
+    file.orderId = order.id;
+    bot.play('wiederholteil', 'oeffnen');
+    expect(bot.tutorial.step?.id).toBe('oeffnen');
+    bot.game.activateProgram('alt-bolzen');
+    bot.play('wiederholteil', 'einfahren');
+    expect(bot.tutorial.step?.id).toBe('einfahren');
+    order.parts.push({ ok: true, bad: [] });
+    bot.play('wiederholteil');
+    expect(bot.tutorial.card()!.kind).toBe('geschafft');
+  });
 
   it('hält auch die Angebote kurz', () => {
     for (const lesson of NEED_LESSONS) expect(sentences(lesson.need!.offer), lesson.id).toBeLessThanOrEqual(MAX_SENTENCES);

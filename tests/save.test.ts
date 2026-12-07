@@ -107,7 +107,7 @@ describe('Spielstand mit Maschine', () => {
     expect(t.zeroState).toBe('ok');
     expect(t.zeroHint).toBeNull();
     expect(t.workOffsets).toEqual(s.workOffsets);
-    expect(t.supply).toBe(loaded.attachedOrder!.supply);
+    expect(t.supply).toBe(loaded.supplyFor(loaded.attachedOrder!));
     // weiterarbeiten, als wäre nichts gewesen
     t.setMode('AUTO');
     t.single = 'aus';

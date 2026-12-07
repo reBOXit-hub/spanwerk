@@ -177,7 +177,7 @@ describe('Auftrag fertigen', () => {
     expect(game.justCompleted).toBe(order);
     expect(game.orders.onMachine).toBeNull();
     expect(game.session.clamp).toBeNull();
-    expect(order.supply).toBeNull();
+    expect(game.machineStock).toEqual([]);
     const rest = game.materials.items.find((i) => i.diameter === 25 && i.end)!;
     expect(rest.length).toBeLessThan(300 - 3 * 33);
     expect(rest.length).toBeGreaterThan(300 - 3 * 38);
@@ -210,7 +210,7 @@ describe('Auftrag fertigen', () => {
     expect(game.abortOrder().ok).toBe(true);
     expect(order.status).toBe('angenommen');
     expect(order.parts).toHaveLength(1);
-    expect(order.supply).toBeNull();
+    expect(game.machineStock).toEqual([]);
     expect(game.session.clamp).toBeNull();
     const rest = game.materials.items.find((i) => i.diameter === 25 && i.end)!;
     // mit dem Rest geht es weiter
@@ -230,13 +230,13 @@ describe('Auftrag fertigen', () => {
     game.startOrder(order.id);
     makeOne(game);
     game.session.decide('fertig');
-    expect(order.supply!.pieces).toEqual([]);
+    expect(game.supplyFor(order)!.pieces).toEqual([]);
     const save = parseSave(JSON.stringify(createSave(game)))!;
     const loaded = newGame(save, { toolTable: game.session.toolTable, workOffsets: game.session.workOffsets });
     const again = loaded.orders.find(order.id)!;
     expect(again.parts).toHaveLength(1);
     // die Stange steckt noch genauso in der Maschine
-    expect(again.supply!.pieces).toEqual([]);
+    expect(loaded.supplyFor(again)!.pieces).toEqual([]);
     expect(loaded.attachedOrder?.id).toBe(order.id);
     expect(loaded.session.materialInside()!.length).toBeCloseTo(game.session.materialInside()!.length, 2);
     expect(loaded.session.materialInside()!.length).toBeGreaterThan(255);

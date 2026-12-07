@@ -58,7 +58,7 @@ Automation und Personal übernehmen nach und nach Einrichten, Fertigen und Liefe
 - Ein Arbeitstag im Einschichtbetrieb hat 10 Stunden (6 bis 16 Uhr) und dauert in der Werkstatt bei 1× etwa 8 Minuten Echtzeit; „Feierabend“ beendet ihn früher.
 - Geschwindigkeiten: Pause, 1×, 2×, 4×. Nachts laufen nur automatisierte Maschinen weiter.
 - An der Steuerung, in der Zeichnung und am PC steht die Zeit still (Einstellung, Standard: an); an der Maschine vergeht sie durch Handgriffe und echte Laufzeit. Reicht eine Arbeit über den Feierabend, geht sie am nächsten Morgen weiter.
-- Verlässt man die Maschine, läuft nur ein eingefahrenes Programm bis zum Ende durch; sie ist dabei in der Werkstatt sichtbar in Bewegung. Beim Einfahren hält sie an und wartet. Umspannen, Entnehmen und Messen macht man ohne Automation immer selbst.
+- Verlässt man die Maschine, läuft nur ein eingefahrenes Programm bis zum Ende durch; sie ist dabei in der Werkstatt sichtbar in Bewegung. Solange es läuft, geht die Uhr bei 1× im Takt der Maschine (etwa 5× schneller als echt, bei 2× und 4× entsprechend schneller). Beim Einfahren hält sie an und wartet. Umspannen, Entnehmen und Messen macht man ohne Automation immer selbst.
 - Bearbeitungszeiten berechnet das Spiel echt aus deinem Programm; die Spieluhr läuft nur schneller als die Echtzeit.
 
 ### Ein typischer Spieltag
@@ -148,8 +148,8 @@ Aufträge sind die Haupteinnahmequelle; ob sich einer lohnt, entscheidest du anh
 
 ### Entscheidungen
 
-- **Annehmen:** Der Auftrag landet im ERP und als Quest am Rand der Werkstatt. Im ERP weist man Material zu (nur der bestellte Werkstoff, beliebige Längen) und gibt ihn an die Maschine; das Programm legt man dort über „Neu“ selbst an. Heinz sagt, wenn ein Werkzeug fehlt, und verweist auf den Händler.
-- **An der Maschine:** Der Auftrag verbraucht sein zugewiesenes Material. Geht man weg und kommt wieder, kann man ihn fortsetzen oder abbrechen. Mit dem letzten verwendeten Teil ist er fertig: Das Spiel meldet Termin und Stückzahl, der Materialrest kommt ins Lager, die Maschine ist frei.
+- **Annehmen:** Der Auftrag landet im ERP und als Quest am Rand der Werkstatt. Im ERP bucht man ihn auf eine Maschine, auch mehrere Aufträge auf dieselbe, und bucht Material an die Maschine (nur der bestellte Werkstoff, beliebige Längen). Jeder gebuchte Auftrag mit passendem Werkstoff und Ø nimmt von diesem Material; Material und Maschine lassen sich im ERP ändern. Programmieren geht sofort, gespannt wird erst mit Material an der Maschine. Das Programm legt man dort über „Neu“ an und wählt dabei den Auftrag aus dem Zeichnungsverzeichnis; im Programm-Manager lässt er sich einem Programm neu zuordnen. Heinz sagt, wenn ein Werkzeug fehlt, und verweist auf den Händler.
+- **An der Maschine:** Die Maschine arbeitet für den Auftrag des offenen Programms und nimmt das passende Material an der Maschine. Der Messplatz hat Platz für 6 Teile. Geht man weg und kommt wieder, kann man ihn fortsetzen oder abbrechen. Mit dem letzten verwendeten Teil ist er fertig: Das Spiel meldet Termin und Stückzahl, der Materialrest kommt ins Lager, die Maschine ist frei.
 - **Fortschritt:** Die Quest in der Werkstatt hat eine Leiste mit einem Abschnitt je Zustand. Auf dem Bildschirm der Maschine stehen dieselben Zustände mit Zahlen: komplett fertig, am Messplatz, 1. Spannung, in der Maschine, noch offen, dazu Ausschuss.
 - **Ablehnen:** keine Strafe. Wer einen Kunden oft ablehnt, bekommt von ihm seltener Anfragen.
 - **Nachverhandeln** (ab „Gefragter Zulieferer“): Preis oder Termin ändern; der Erfolg hängt von Marktstellung und Kundenbeziehung ab.
@@ -188,8 +188,8 @@ Anfragen wechseln ab: nie zweimal hintereinander derselbe Kunde, wer sich lange 
 
 ### Stückzahlen und Wiederholaufträge
 
-- Die Mengen wachsen mit dem Fortschritt: Einzelteil (1–5), Kleinserie (10–50), Mittelserie (100–1.000), Großserie (5.000+), Rahmenvertrag (z. B. 500 Stück pro Monat über 6 Monate).
-- Bestellt ein Kunde ein Teil erneut, nutzt du dein gespeichertes Programm aus der Programmbibliothek. Mitarbeiter dürfen freigegebene Programme fahren, aber keine neuen schreiben.
+- Die Mengen wachsen mit dem Fortschritt: ohne Automation 1–3 Stück, selten 4; danach Einzelteil (1–5), Kleinserie (10–50), Mittelserie (100–1.000), Großserie (5.000+), Rahmenvertrag (z. B. 500 Stück pro Monat über 6 Monate).
+- Bestellt ein Kunde ein Teil erneut, nutzt du dein gespeichertes Programm aus der Programmbibliothek. Beim ersten Wiederholteil bietet Heinz die Lektion „Schon halb fertig“ an: altes Programm dem neuen Auftrag zuordnen, einfahren, fertigen. Mitarbeiter dürfen freigegebene Programme fahren, aber keine neuen schreiben.
 
 ## 6. Zeichnungen & Bauteile
 
@@ -269,7 +269,7 @@ Beispiel: Rundstahl Ø 30 mm wiegt bei ρ = 7,85 g/cm³ etwa 5,55 kg pro Meter.
 - Lieferung sofort (+40 %), am nächsten Morgen (Normalpreis) oder als Großmenge (−15 %, 3 Tage).
 - Die Säge am Materiallager zersägt jedes Stück; das kostet 2 min und 2 mm Schnittverlust je Schnitt. Reste ab 20 mm bleiben im Lager.
 - Das Regal hat Platz für 24 lange Stücke (ab 500 mm). Zuschnitte kann man auch fertig kaufen (1,50 € je Stück Zuschlag); Großmenge gibt es ab 50 kg.
-- Gekauft wird am Büro-PC im Browser. Das ERP zeigt Bestand, Lieferungen und Konto; die Suche findet alle Werkstoffe und führt zum Händler.
+- Gekauft wird am Büro-PC im Browser. Das ERP zeigt Bestand, Einkaufsaufträge mit Lieferstand, Lieferungen und Konto; die Suche findet alle Werkstoffe und führt zum Händler.
 - Späne sammelst du im Container und verkaufst sie als Schrott; Messingspäne bringen am meisten.
 
 ## 8. Werkzeuge & Werkzeugshop

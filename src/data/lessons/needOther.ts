@@ -35,7 +35,7 @@ export const LESSON_MATERIAL: Lesson = {
   learned: [
     'Fehlt Material, führt „Bedarf bestellen“ im ERP zum Stahlkontor Eisenmann.',
     'Express kommt sofort und kostet mehr, Standard kommt am nächsten Morgen um 6.',
-    'Was ankommt, liegt im Materiallager und wird im ERP reserviert wie immer.',
+    'Was ankommt, liegt im Materiallager und wird im ERP an die Maschine gebucht wie immer.',
   ],
   steps: [
     {
@@ -55,7 +55,7 @@ export const LESSON_MATERIAL: Lesson = {
     },
     {
       id: 'lieferung', goal: 'Was dann passiert', place: 'pc', mood: 'freut', teaches: ['reservieren'],
-      voll: 'Was ankommt, liegt im Materiallager. Dann reservierst du es im ERP beim Auftrag, wie gewohnt.',
+      voll: 'Was ankommt, liegt im Materiallager. Dann buchst du es im ERP beim Auftrag an die Maschine, wie gewohnt.',
     },
   ],
 };
@@ -94,7 +94,7 @@ export const LESSON_SAW: Lesson = {
     },
     {
       id: 'reste', goal: 'Stücke und Reste', place: 'werkstatt', mood: 'freut', teaches: ['saegen', 'lager'],
-      voll: 'Das Stück und ein Rest ab 20 mm liegen wieder im Lager. Im ERP reservierst du sie wie eine Stange, an der Maschine spannst du dann ein gesägtes Stück.',
+      voll: 'Das Stück und ein Rest ab 20 mm liegen wieder im Lager. Im ERP buchst du sie wie eine Stange an die Maschine, an der Maschine spannst du dann ein gesägtes Stück.',
     },
   ],
 };
@@ -106,7 +106,7 @@ function thickStock(c: StepContext): { order: ReturnType<typeof thickOrder>; mat
   const order = thickOrder(c);
   const part = order ? findPart(order.partId) : undefined;
   if (order && part) {
-    const diameter = order.supply?.diameter ?? c.game.materials.items.filter((i) => i.materialId === part.material && i.diameter > c.game.session.machine.spindleBore && i.diameter >= partMaxDiameter(part)).sort((a, b) => a.diameter - b.diameter)[0]?.diameter ?? usualDiameter(part);
+    const diameter = (order ? c.game.supplyFor(order)?.diameter : undefined) ?? c.game.materials.items.filter((i) => i.materialId === part.material && i.diameter > c.game.session.machine.spindleBore && i.diameter >= partMaxDiameter(part)).sort((a, b) => a.diameter - b.diameter)[0]?.diameter ?? usualDiameter(part);
     return { order, materialId: part.material, diameter, length: Math.ceil(partLength(part) + 1 + 3 + JAW_DEPTH + 2) };
   }
   const header = c.game.session.job?.program.header;
@@ -120,7 +120,7 @@ const short = (length: number, c: StepContext) => length <= c.game.session.machi
 export const LESSON_THICK: Lesson = {
   id: 'dick',
   title: 'Dickes Material',
-  summary: 'Spindeldurchlass, kurz spannen, Stück absägen und reservieren',
+  summary: 'Spindeldurchlass, kurz spannen, Stück absägen und an die Maschine buchen',
   need: {
     when: (game) => thickOrder({ game }) !== null || (game.session.job !== null && !game.session.fitsSpindle),
     offer: 'Das Teil ist dicker, als die Stange durch die Spindel passt. Ich zeig dir, wie du so etwas trotzdem drehst.',
@@ -128,7 +128,7 @@ export const LESSON_THICK: Lesson = {
   learned: [
     'Was dicker ist als der Spindeldurchlass Ø 45, wird als abgesägtes Stück gespannt.',
     'Es steckt nur so tief im Futter, wie die Backen breit sind (12 mm): ZI höchstens ZB − 12.',
-    'Das Stück ist so lang wie das Rohteil im Programmkopf, von ZA bis ZI; im ERP reservierst du die gesägten Stücke.',
+    'Das Stück ist so lang wie das Rohteil im Programmkopf, von ZA bis ZI; im ERP buchst du die gesägten Stücke an die Maschine.',
   ],
   steps: [
     {
@@ -143,11 +143,12 @@ export const LESSON_THICK: Lesson = {
       voll: `Das Stück steckt nur ${JAW_DEPTH} mm tief in den Backen, dahinter ist kein Halt. Im Programmkopf liegt ZI darum höchstens ${JAW_DEPTH} mm hinter ZB, sonst warnt die Prüfung. Das Stück ist so lang wie von ZA bis ZI.`,
     },
     {
-      id: 'zurueck', goal: 'Gib die lange Stange im ERP zurück', place: 'pc', teaches: ['reservieren'], quiet: true,
-      voll: 'Für den Auftrag ist schon eine lange Stange reserviert, die passt nicht in die Maschine. Im ERP beim Auftrag: „Reservierung aufheben“.',
-      marks: (c) => (c.ui.pc?.site === 'erp' ? ['text:Reservierung aufheben||text:Anzeigen'] : ['sel:.pc-tab[data-site="erp"]']),
+      id: 'zurueck', goal: 'Leg die lange Stange im ERP zurück ins Lager', place: 'pc', teaches: ['reservieren'], quiet: true,
+      voll: 'An der Maschine liegt schon eine lange Stange, die passt nicht durch die Spindel. Im ERP beim Auftrag: „Zurück ins Lager“.',
+      marks: (c) => (c.ui.pc?.site === 'erp' ? ['text:Zurück ins Lager||text:Anzeigen'] : ['sel:.pc-tab[data-site="erp"]']),
       done: (c) => {
-        const supply = thickStock(c)?.order?.supply;
+        const order = thickStock(c)?.order;
+        const supply = order ? c.game.supplyFor(order) : null;
         return !supply || supply.pieces.every((p) => short(p.length, c));
       },
     },
@@ -169,17 +170,17 @@ export const LESSON_THICK: Lesson = {
       marks: (c) => (c.ui.window === 'saege' || c.ui.window === 'materiallager' ? ['text:Sägen'] : ['object:saege']),
       done: (c) => {
         const stock = thickStock(c);
-        if (stock?.order?.supply?.pieces.some((p) => short(p.length, c))) return true;
+        if (stock?.order && c.game.supplyFor(stock.order)?.pieces.some((p) => short(p.length, c))) return true;
         return c.since('gesaegt') > 0 && (!stock || c.game.materials.items.some((i) => i.materialId === stock.materialId && i.diameter === stock.diameter && short(i.length, c)));
       },
     },
     {
-      id: 'reservieren', goal: 'Reservier die gesägten Stücke im ERP', place: 'pc', teaches: ['reservieren'],
-      voll: 'Am PC im ERP beim Auftrag stehen jetzt auch die kurzen Stücke, mit Spannart „Futter“. Klick dahinter auf „Reservieren“.',
-      marks: (c) => (c.ui.pc?.site === 'erp' ? ['text:Reservieren||text:Anzeigen'] : ['sel:.pc-tab[data-site="erp"]']),
+      id: 'reservieren', goal: 'Buch die gesägten Stücke an die Maschine', place: 'pc', teaches: ['reservieren'],
+      voll: 'Am PC im ERP beim Auftrag stehen jetzt auch die kurzen Stücke, mit Spannart „Futter“. Klick dahinter auf „An Maschine buchen“.',
+      marks: (c) => (c.ui.pc?.site === 'erp' ? ['text:An Maschine buchen||text:Anzeigen'] : ['sel:.pc-tab[data-site="erp"]']),
       done: (c) => {
         const stock = thickStock(c);
-        return !stock?.order || (stock.order.supply?.pieces.some((p) => short(p.length, c)) ?? false);
+        return !stock?.order || (c.game.supplyFor(stock.order)?.pieces.some((p) => short(p.length, c)) ?? false);
       },
     },
     {

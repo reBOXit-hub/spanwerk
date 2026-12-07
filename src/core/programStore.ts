@@ -23,6 +23,8 @@ export interface ManagedProgram {
   tutorial: boolean;
   /** Ordner im Programm-Manager (Pfad) */
   folder: string;
+  /** Auftrag, für den das Programm geschrieben ist (fehlt = ohne Auftrag, dann zählt nur die Zeichnung) */
+  orderId?: number;
 }
 
 export interface TestbenchState {
@@ -114,7 +116,13 @@ function normalizeNewStep(value: Record<string, unknown>): ProgramStep | Program
     const keys = ['edge', 'F', 'speed', 'X0', 'Z0', 'P'];
     if (typeof value.tool !== 'string' || !speedMode || !keys.every((k) => num(value[k]))) return null;
     if (value.form !== 'E' && value.form !== 'F' && value.form !== 'DIN76') return null;
-    return { kind: 'freistich', form: value.form, tool: value.tool, edge: value.edge as number, F: value.F as number, speedMode, speed: value.speed as number, X0: value.X0 as number, Z0: value.Z0 as number, P: value.P as number };
+    return {
+      kind: 'freistich', form: value.form, tool: value.tool, edge: value.edge as number, F: value.F as number, speedMode, speed: value.speed as number, X0: value.X0 as number, Z0: value.Z0 as number, P: value.P as number,
+      // ältere Programme kannten nur den Schnitt entlang der Form
+      machining: value.machining === 'schruppen' ? 'schruppen' : 'schlichten',
+      infeed: num(value.infeed) ? (value.infeed as number) : 0.5,
+      U: num(value.U) ? (value.U as number) : 0.2,
+    };
   }
   if (value.kind === 'kontur') {
     const elements = normalizeElements(value.elements);
@@ -266,6 +274,7 @@ function normalizeManagedProgram(value: unknown): ManagedProgram | null {
     partId: value.partId,
     tutorial: value.tutorial,
     folder: typeof value.folder === 'string' && value.folder !== '' ? value.folder : TUTORIAL_FOLDER,
+    ...(typeof value.orderId === 'number' && Number.isFinite(value.orderId) ? { orderId: value.orderId } : {}),
   };
 }
 

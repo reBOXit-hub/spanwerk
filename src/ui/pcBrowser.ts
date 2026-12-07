@@ -10,6 +10,7 @@ import { TOOL_PRODUCTS, type ToolCategory } from '../data/toolShop';
 import { el } from './dom';
 import { mailView, ORDER_CSS, ordersView, type OrderHost } from './orderViews';
 import { deliveriesView, SHIPPING_CSS } from './shippingViews';
+import { purchasesView } from './purchaseView';
 import { allPlateTypes, field, materialView, selectInput, table, textInput, toolView, uiButton } from './warehouseViews';
 
 /** Büro-PC: ein kleiner Browser mit Händlern, Postfach und Lagersystem. */
@@ -41,6 +42,7 @@ export const PC_CSS = ORDER_CSS + SHIPPING_CSS + `
 .pc-empty { padding:6px; color:${P.machineGrey}; }
 .pc-good, .pc-bad { padding:1px 4px; }
 .pc-good { color:${P.greenDark}; font-weight:bold; }
+.pc-warn { color:${P.woodDark}; font-weight:bold; }
 .pc-bad { color:#a3281a; font-weight:bold; }
 .pc-card { margin:3px 0; padding:4px 6px; background:#f7f0df; border:1px solid ${P.woodLight}; }
 .pc-cols { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
@@ -73,7 +75,7 @@ export interface PcHost {
 export class PcBrowser {
   readonly element = el('div', 'pc-browser');
   private site: Site;
-  private erpTab: 'auftraege' | 'lieferungen' | 'material' | 'werkzeuge' | 'konto' = 'auftraege';
+  private erpTab: 'auftraege' | 'einkauf' | 'lieferungen' | 'material' | 'werkzeuge' | 'konto' = 'auftraege';
   private mailId: number | null = null;
   private orderId: number | null = null;
   private readonly orderHost: OrderHost = {
@@ -188,7 +190,7 @@ export class PcBrowser {
 
   private erp(): Node[] {
     const bar = el('div', 'pc-row');
-    for (const [id, label] of [['auftraege', 'Fertigungsaufträge'], ['lieferungen', 'Lieferungen'], ['material', 'Materialbestand'], ['werkzeuge', 'Werkzeugbestand'], ['konto', 'Kontoauszug']] as const) {
+    for (const [id, label] of [['auftraege', 'Fertigungsaufträge'], ['einkauf', 'Einkauf'], ['lieferungen', 'Lieferungen'], ['material', 'Materialbestand'], ['werkzeuge', 'Werkzeugbestand'], ['konto', 'Kontoauszug']] as const) {
       bar.append(uiButton(label, () => {
         this.erpTab = id;
         this.note = null;
@@ -197,6 +199,7 @@ export class PcBrowser {
     }
     if (this.erpTab === 'auftraege') return [bar, ...ordersView(this.game, this.orderId, this.orderHost)];
     if (this.erpTab === 'lieferungen') return [bar, ...deliveriesView(this.game)];
+    if (this.erpTab === 'einkauf') return [bar, purchasesView(this.game)];
     if (this.erpTab === 'werkzeuge') return [bar, toolView(this.game)];
     if (this.erpTab === 'konto') {
       const entries = [...this.game.economy.entries].reverse();

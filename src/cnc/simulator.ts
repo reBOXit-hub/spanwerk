@@ -646,7 +646,9 @@ function explainDepthCrash(
   if (step.kind === 'freistich') {
     return {
       message: `Crash! Zu viel Material am Freistich ${where}.`,
-      explanation: `${head} Der Freistich wird in einem Schnitt gedreht: Der Ø X0 muss vorher fertig sein, und Z0 ist die Planschulter.`,
+      explanation: step.machining === 'schruppen'
+        ? `${head} Prüfe die Zustellung D: Der Ø X0 muss vorher fertig sein, und Z0 ist die Planschulter.`
+        : `${head} Beim Schlichten geht der Freistich in einem Schnitt: Der Ø X0 muss vorher fertig sein, und Z0 ist die Planschulter. Ist es zu tief, erst mit „Schruppen“ und Zustellung D vorarbeiten.`,
     };
   }
   if (step.kind === 'konturstechen') {

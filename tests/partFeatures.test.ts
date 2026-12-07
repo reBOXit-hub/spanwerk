@@ -158,7 +158,7 @@ function boltProgram(threadDepth: number, pitch = 1.5): Program {
       turn({ X0: 18, X1: 10, Z1: -18 }),
       turn({ ...finish, X0: 18, X1: 9.85, Z0: 0, Z1: -18, edges: [{ mode: 'chamfer', value: 1 }, { mode: 'none', value: 0 }, { mode: 'none', value: 0 }] as [EdgeTreatment, EdgeTreatment, EdgeTreatment] }),
       turn({ ...finish, X0: 20, X1: 18, Z0: -18, Z1: -34 }),
-      { kind: 'freistich', form: 'DIN76', tool: 'SCHLICHTER_35', edge: 1, F: 0.06, speedMode: 'V', speed: 180, X0: 10, Z0: -18, P: pitch },
+      { kind: 'freistich', form: 'DIN76', tool: 'SCHLICHTER_35', edge: 1, F: 0.06, speedMode: 'V', speed: 180, X0: 10, Z0: -18, P: pitch, machining: 'schlichten', infeed: 0.5, U: 0.2 },
       { kind: 'gewinde', position: 'aussen', tool: 'GEWINDE_A60', edge: 1, speedMode: 'S', speed: 800, P: pitch, F: pitch, X0: 10, Z0: 0, Z1: -15.5, H1: threadDepth, cuts: 8, infeedMode: 'degressiv', idle: 1 },
       partOff(-30.2, 0),
     ],

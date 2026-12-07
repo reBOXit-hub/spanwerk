@@ -13,14 +13,16 @@ export interface DrawingDirectoryHost {
   setSoftkeys(keys: Softkey[], vertical?: Softkey[]): void;
   drawings: DrawingArchive;
   directory(): DrawingDirectory;
-  /** '' = keine Zeichnung (freies Programm) */
-  choose(partId: string): void;
+  /** '' = keine Zeichnung (freies Programm); orderId = Auftrag, wenn die Zeichnung aus den aktuellen Aufträgen kam */
+  choose(partId: string, orderId: number | null): void;
   cancel(): void;
   /** Beschriftung der Übernehmen-Taste */
   acceptLabel: string;
 }
 
 interface Item {
+  /** Zeichnung, bei aktuellen Aufträgen mit Auftrag: „teil@12“ */
+  key: string;
   partId: string;
   info: string;
   current?: boolean;
@@ -36,6 +38,11 @@ const CURRENT = 'aktuell';
 const GENERATOR = 'generator';
 const LEVELS = [1, 2, 3, 4, 5] as const;
 
+/** Schlüssel eines Eintrags: Zeichnung, bei Aufträgen mit Auftragsnummer */
+export const itemKey = (partId: string, orderId: number | null) => (orderId === null ? partId : `${partId}@${orderId}`);
+const partOf = (key: string) => key.split('@')[0] ?? '';
+const orderOf = (key: string): number | null => (key.includes('@') ? Number(key.split('@')[1]) : null);
+
 export class DrawingDirectoryWindow {
   readonly element = el('div', 'dt-drawing-dir');
   private folder = CURRENT;
@@ -44,27 +51,30 @@ export class DrawingDirectoryWindow {
 
   constructor(
     private readonly host: DrawingDirectoryHost,
-    partId: string,
+    start: string,
   ) {
-    this.selected = partId;
     const folders = this.folders();
-    const home = folders.find((f) => f.items.some((i) => i.partId === partId)) ?? folders.find((f) => f.items.length > 0);
+    // Ohne Auftrag im Schlüssel reicht die Zeichnung, um den Eintrag zu finden
+    const found = folders.flatMap((f) => f.items).find((i) => i.key === start) ?? folders.flatMap((f) => f.items).find((i) => start !== '' && i.partId === partOf(start));
+    this.selected = found?.key ?? start;
+    const home = folders.find((f) => f.items.some((i) => i.key === this.selected)) ?? folders.find((f) => f.items.length > 0);
     this.folder = home?.key ?? CURRENT;
-    if (!partId) this.selected = home?.items[0]?.partId ?? '';
+    if (!start) this.selected = home?.items[0]?.key ?? '';
     this.render();
   }
 
   private folders(): Folder[] {
     const d = this.host.directory();
-    const item = (partId: string): Item => ({ partId, info: '' });
+    const item = (partId: string): Item => ({ key: partId, partId, info: '' });
     return [
       {
         key: CURRENT,
         label: '★ Aktuelle Aufträge',
         items: d.current.map(({ partId, order }) => ({
+          key: itemKey(partId, order.id),
           partId,
           current: true,
-          info: `${order.number} · ${findCustomer(order.customerId)?.name ?? ''} · ${order.parts.length}/${order.quantity} Stk.${order.status === 'maschine' ? '' : ' · unterbrochen'}`,
+          info: `${order.number} · ${findCustomer(order.customerId)?.name ?? ''} · ${order.parts.length}/${order.quantity} Stk.${order.status === 'maschine' ? '' : ' · nicht gebucht'}`,
         })),
       },
       ...d.customers.map((c) => ({ key: `kunde:${c.id}`, label: `└ ${c.name}`, items: c.parts.map(item) })),
@@ -84,12 +94,12 @@ export class DrawingDirectoryWindow {
 
   private open(folder: Folder): void {
     this.folder = folder.key;
-    if (!folder.items.some((i) => i.partId === this.selected)) this.selected = folder.items[0]?.partId ?? '';
+    if (!folder.items.some((i) => i.key === this.selected)) this.selected = folder.items[0]?.key ?? '';
     this.render();
   }
 
   private accept(): void {
-    if (this.selected) this.host.choose(this.selected);
+    if (this.selected) this.host.choose(partOf(this.selected), orderOf(this.selected));
   }
 
   private generate(level: number): void {
@@ -99,7 +109,7 @@ export class DrawingDirectoryWindow {
 
   private remove(): void {
     this.host.drawings.removePractice(this.selected);
-    this.selected = this.current.items[0]?.partId ?? '';
+    this.selected = this.current.items[0]?.key ?? '';
     this.render();
   }
 
@@ -132,13 +142,13 @@ export class DrawingDirectoryWindow {
     }
     if (here.items.length === 0) {
       files.append(el('div', 'dt-manager-empty', here.key === CURRENT
-        ? 'Kein Auftrag ist auf die Maschine gebucht. Gib im Büro unter „Fertigungsaufträge“ einen frei.'
+        ? 'Kein Auftrag ist auf die Maschine gebucht. Buch im Büro unter „Fertigungsaufträge“ einen auf die Maschine.'
         : here.key === GENERATOR ? 'Noch keine Übungszeichnung. Wähle oben eine Stufe.' : 'Hier liegen keine Zeichnungen.'));
     }
     for (const item of here.items) files.append(this.row(item));
 
     const preview = el('div', 'dt-drawing-preview');
-    const part = findPart(this.selected);
+    const part = findPart(partOf(this.selected));
     if (part) {
       const stars = '★'.repeat(part.difficulty) + '☆'.repeat(5 - part.difficulty);
       preview.append(
@@ -151,7 +161,7 @@ export class DrawingDirectoryWindow {
     const content = el('div', 'dt-manager-content');
     content.append(tree, files, preview);
     this.element.replaceChildren(el('div', 'dt-window-title', 'Zeichnungsverzeichnis'), content);
-    this.setKeys(here.key === GENERATOR && here.items.some((i) => i.partId === this.selected));
+    this.setKeys(here.key === GENERATOR && here.items.some((i) => i.key === this.selected));
   }
 
   private row(item: Item): HTMLButtonElement {
@@ -160,13 +170,13 @@ export class DrawingDirectoryWindow {
     row.type = 'button';
     row.append(el('span', 'dt-manager-info', item.info || (part ? findMaterial(part.material)?.name ?? '' : '')));
     if (item.current) row.classList.add('dt-drawing-current');
-    row.classList.toggle('dt-selected', item.partId === this.selected);
+    row.classList.toggle('dt-selected', item.key === this.selected);
     // Das Neuzeichnen verschluckt den Doppelklick des Browsers, darum selbst erkennen
     row.addEventListener('click', () => {
       const now = performance.now();
-      const isDouble = this.lastClick?.id === item.partId && now - this.lastClick.time < 400;
-      this.lastClick = isDouble ? null : { id: item.partId, time: now };
-      this.selected = item.partId;
+      const isDouble = this.lastClick?.id === item.key && now - this.lastClick.time < 400;
+      this.lastClick = isDouble ? null : { id: item.key, time: now };
+      this.selected = item.key;
       if (isDouble) this.accept();
       else this.render();
     });
@@ -175,7 +185,7 @@ export class DrawingDirectoryWindow {
 
   private setKeys(canRemove: boolean): void {
     this.host.setSoftkeys(NO_KEYS, [
-      { label: 'Ohne\nZeichnung', action: () => this.host.choose('') },
+      { label: 'Ohne\nZeichnung', action: () => this.host.choose('', null) },
       canRemove ? { label: 'Zeichnung\nlöschen', action: () => this.remove() } : EMPTY,
       EMPTY, EMPTY, EMPTY, EMPTY,
       { label: 'Ab-\nbrechen\n(Esc)', action: () => this.host.cancel() },
@@ -195,8 +205,8 @@ export class DrawingDirectoryWindow {
   private step(delta: number): void {
     const { items } = this.current;
     if (items.length === 0) return;
-    const now = items.findIndex((i) => i.partId === this.selected);
-    this.selected = items[Math.min(items.length - 1, Math.max(0, now + delta))]!.partId;
+    const now = items.findIndex((i) => i.key === this.selected);
+    this.selected = items[Math.min(items.length - 1, Math.max(0, now + delta))]!.key;
     this.render();
   }
 }

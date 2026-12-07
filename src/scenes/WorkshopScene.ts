@@ -323,7 +323,7 @@ export class WorkshopScene extends Phaser.Scene {
 
   /** An die Maschine: Läuft dort schon ein Auftrag, erst fortsetzen oder abbrechen. */
   private approachMachine(): void {
-    const order = this.state.orders.onMachine;
+    const order = this.state.attachedOrder ?? this.state.orders.onMachine;
     if (!order?.begun || this.state.session.crash) {
       this.enterMachine();
       return;
@@ -335,7 +335,7 @@ export class WorkshopScene extends Phaser.Scene {
       [
         el('div', undefined, `Auf der Maschine läuft dieser Auftrag: ${order.parts.length} von ${order.quantity} Teilen fertig${order.scrap ? `, ${order.scrap} Ausschuss` : ''}.`),
         el('div', undefined, status.text ? `Maschine: ${status.text}.` : 'Die Maschine steht.'),
-        el('div', 'pc-dim', 'Beim Abbrechen kommt das Restmaterial ins Lager, ein angefangenes Teil ist verloren. Fertige Teile bleiben beim Auftrag.'),
+        el('div', 'pc-dim', 'Beim Abbrechen kommt der Auftrag von der Maschine, ein angefangenes Teil ist verloren. Fertige Teile bleiben beim Auftrag, Material, das kein anderer Auftrag braucht, kommt ins Lager.'),
       ],
       'Zurück',
       undefined,
@@ -346,7 +346,7 @@ export class WorkshopScene extends Phaser.Scene {
           label: 'Auftrag abbrechen',
           tone: 'stop',
           action: () => {
-            const result = this.state.abortOrder();
+            const result = this.state.abortOrder(order.id);
             this.ui?.tell(result.message);
             saveGame(this.state);
           },

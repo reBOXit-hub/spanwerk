@@ -173,7 +173,9 @@ describe('Tipps von Heinz', () => {
     expect(workshopTip(game)).toContain('Posteingang');
     const order = addOrder(game, 1);
     game.orders.accept(order.id);
-    expect(workshopTip(game)).toContain('wartet auf Material');
+    expect(workshopTip(game)).toContain('auf die Maschine');
+    game.startOrder(order.id);
+    expect(workshopTip(game)).toContain('kein Material');
     game.session.upkeep.coolant = 0.1;
     expect(workshopTip(game)).toContain('Kühlschmierstoff');
     game.session.toolTable.tools = game.session.toolTable.tools.filter((t) => t.kind !== 'abstecher');

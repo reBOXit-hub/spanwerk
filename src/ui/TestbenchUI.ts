@@ -330,6 +330,18 @@ const FREISTICH_FIELDS: readonly FieldSpec[] = [
   { key: 'X0', label: 'X0', title: 'Ø am Freistich', kind: 'number', unit: 'mm Ø' },
   { key: 'Z0', label: 'Z0', title: 'Planschulter', kind: 'number', unit: 'mm' },
   { key: 'P', label: 'P', title: 'Gewindesteigung', kind: 'number', unit: 'mm (nur DIN 76)' },
+  {
+    key: 'machining',
+    label: 'Bearbeitung',
+    title: '',
+    kind: 'select',
+    options: [
+      { value: 'schlichten', label: '▽▽▽ Schlichten' },
+      { value: 'schruppen', label: '▽ Schruppen' },
+    ],
+  },
+  { key: 'infeed', label: 'D', title: 'Zustellung', kind: 'number', unit: 'mm (Radius)' },
+  { key: 'U', label: 'U', title: 'Aufmaß', kind: 'number', unit: 'mm' },
 ];
 
 /** Kontur: Name, Lage, Startpunkt; die Elemente stehen darunter in einer Tabelle */
@@ -1159,13 +1171,6 @@ export class TestbenchUI {
       this.closeResultWindow();
       this.events.leaveSimulation();
     }
-    const pending = this.session.inspection;
-    if (pending && pending.partId !== this.partId) {
-      // Sonst ginge das Teil auf dem Messplatz verloren
-      this.planNote = `Auf dem Messplatz liegt noch ein Teil (${findPart(pending.partId)?.name ?? '?'}). Öffne ein Programm dazu und entscheide zuerst darüber.`;
-      if (this.mode === 'plan') this.renderPlan();
-      return;
-    }
     this.offsetWindow?.element.remove();
     this.offsetWindow = null;
     this.offsetFromMachine = false;
@@ -1177,7 +1182,7 @@ export class TestbenchUI {
     this.events.machineView(true);
     this.setViewLabels([]);
     this.session.setTables(this.machineSetup.toolTable, this.machineSetup.workOffsets);
-    this.game.prepareJob(this.partId);
+    this.game.prepareJob(this.partId, this.managerPrograms.find((f) => f.id === this.activeProgramId)?.orderId ?? null);
     this.session.loadJob({
       id: this.activeProgramId,
       program: this.program,
@@ -1207,6 +1212,7 @@ export class TestbenchUI {
     const current = this.managerPrograms.findIndex((file) => file.id === this.activeProgramId);
     if (current >= 0) {
       this.managerPrograms[current] = {
+        ...this.managerPrograms[current]!,
         id: this.activeProgramId,
         program: this.program,
         materialId: this.materialId,
@@ -1771,7 +1777,8 @@ export class TestbenchUI {
         activeId: () => this.activeProgramId,
         drawings: this.game.drawings,
         directory: () => this.game.drawings.directory(this.game.orders.orders),
-        blankFor: (partId) => this.blankFor(partId),
+        blankFor: (partId, orderId) => this.blankFor(partId, orderId),
+        orderNumber: (orderId) => this.game.orders.find(orderId)?.number ?? null,
         close: () => this.closeProgramManager(),
         open: (file) => this.activateManagedProgram(file),
         changed: (library) => {
@@ -1793,11 +1800,12 @@ export class TestbenchUI {
   }
 
   /** Startwerte für den Programmkopf: Rohteil aus dem zugewiesenen Material, sonst das übliche */
-  private blankFor(partId: string): Partial<ProgramHeader> {
+  private blankFor(partId: string, orderId: number | null): Partial<ProgramHeader> {
     const part = findPart(partId);
     if (!part) return {};
-    const order = this.game.orders.active.find((o) => o.partId === partId && o.supply);
-    const XA = order?.supply?.diameter ?? Math.max(usualDiameter(part), Math.ceil(partMaxDiameter(part)));
+    const order = (orderId === null ? undefined : this.game.orders.find(orderId)) ?? this.game.orders.active.find((o) => o.partId === partId);
+    const supply = order ? this.game.supplyFor(order) : null;
+    const XA = supply?.diameter ?? Math.max(usualDiameter(part), Math.ceil(partMaxDiameter(part)));
     const ZB = -(Math.ceil(partLength(part)) + 8);
     return { workOffset: 'G54', XA, ZA: 1, ZB, ZI: ZB - (XA > BAUER_DL180.spindleBore ? JAW_DEPTH : 20), XRA: XA + 6, XT: Math.max(100, XA + 60) };
   }
@@ -1910,7 +1918,7 @@ export class TestbenchUI {
   private isDisabled(key: string): boolean {
     if (this.mask?.context === 'kopf') return key === 'XI' && this.draft.blank !== 'rohr';
     if (this.mask?.context === 'step' && (this.mask.kind === 'stechen' || this.mask.kind === 'gewinde' || this.mask.kind === 'gewindebohren')) return false;
-    if (this.mask?.context === 'step' && this.mask.kind === 'freistich') return key === 'P' && this.draft.form !== 'DIN76';
+    if (this.mask?.context === 'step' && this.mask.kind === 'freistich') return (key === 'P' && this.draft.form !== 'DIN76') || ((key === 'infeed' || key === 'U') && this.draft.machining !== 'schruppen');
     if (this.mask?.context === 'step' && this.mask.kind === 'kontur') return false;
     if (this.mask?.context === 'step' && (this.mask.kind === 'konturabspanen' || this.mask.kind === 'konturstechen')) return (key === 'infeed' || key === 'UX' || key === 'UZ' || key === 'XA') && this.draft.machining === 'schlichten';
     if (this.mask?.context === 'step' && this.mask.kind === 'bohren') {

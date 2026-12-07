@@ -30,20 +30,11 @@ export function progressText(p: OrderProgress): string {
   return STATES.filter((s) => p[s.id] > 0).map((s) => `${p[s.id]} ${s.short}`).join(' · ');
 }
 
-/** Ausführlich für die Maschine: jeder Zustand mit Farbe und Zahl */
-export function progressPanel(p: OrderProgress, title: string): HTMLElement[] {
+/** Kurz als Schild an der Maschine: Titel, Stand und Leiste, die Zahlen stehen daneben */
+export function progressTag(p: OrderProgress, title: string): HTMLElement[] {
   const head = el('div', 'op-head');
-  head.append(el('b', undefined, title), el('b', undefined, `${p.done} von ${p.quantity}`));
-  const list = el('div', 'op-list');
-  for (const s of STATES) {
-    const row = el('div', p[s.id] === 0 ? 'op-row none' : 'op-row');
-    row.append(el('i', `op-${s.id}`), el('span', undefined, s.label), el('b', undefined, String(p[s.id])));
-    list.append(row);
-  }
-  const scrap = el('div', p.scrap === 0 ? 'op-row none' : 'op-row');
-  scrap.append(el('i', 'op-scrap'), el('span', undefined, 'Ausschuss'), el('b', undefined, String(p.scrap)));
-  list.append(scrap);
-  return [head, progressBar(p), list];
+  head.append(el('b', undefined, title), el('b', undefined, `${p.done} von ${p.quantity} fertig`));
+  return [head, progressBar(p), el('div', 'op-tag-text', `${progressText(p)}${p.scrap > 0 ? ` · ${p.scrap} Ausschuss` : ''}`)];
 }
 
 export const PROGRESS_CSS = `
@@ -65,8 +56,10 @@ export const PROGRESS_CSS = `
 .mc-display { display:flex; flex-direction:column; }
 .mc-sub { flex:1; min-height:0; overflow-y:auto; scrollbar-width:thin; }
 .mc-display.bench .mc-sub { flex:none; overflow:visible; }
-.mc-order { flex:none; margin:2px -4px -3px; padding:2px 4px 3px; background:#14110f; border-top:1px solid #f2c230; color:#f4efe6; }
-.mc-order[hidden], .mc-display.bench .mc-order { display:none; }
+.mc-order { position:absolute; left:10px; top:20px; width:170px; z-index:2; padding:2px 4px; pointer-events:auto;
+  background:#14110fd9; border:1px solid #f2c230; border-radius:2px; color:#f4efe6; font-size:8px; line-height:10px; }
+.mc-order[hidden] { display:none; }
+.op-tag-text { color:#c8c0b4; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .mc-choices { display:flex; flex-direction:column; gap:2px; margin-bottom:3px; }
 .mc-choice { display:flex; justify-content:space-between; gap:6px; padding:2px 5px; font:inherit; text-align:left; cursor:pointer;
   color:#f4efe6; background:#14110f; border:1px solid #5c6670; border-radius:3px; }

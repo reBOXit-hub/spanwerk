@@ -204,6 +204,12 @@ export interface FreistichStep {
   Z0: number;
   /** nur DIN 76: Gewindesteigung, aus ihr folgen die Maße */
   P: number;
+  /** Schruppen in Ebenen mit Zustellung D und Aufmaß U, oder nur der Schnitt entlang der Form */
+  machining: Machining;
+  /** Zustellung je Ebene beim Schruppen (mm, Radius) */
+  infeed: number;
+  /** Aufmaß, das beim Schruppen für das Schlichten stehen bleibt (mm) */
+  U: number;
 }
 
 /**
@@ -456,7 +462,7 @@ export function threadDepth(P: number, position: TurningPosition): number {
 }
 
 export function createDefaultFreistich(header: ProgramHeader): FreistichStep {
-  return { kind: 'freistich', form: 'DIN76', tool: 'SCHLICHTER_35', edge: 1, F: 0.08, speedMode: 'V', speed: 180, X0: Math.min(header.XA, 10), Z0: -15, P: 1.5 };
+  return { kind: 'freistich', form: 'DIN76', tool: 'SCHLICHTER_35', edge: 1, F: 0.08, speedMode: 'V', speed: 180, X0: Math.min(header.XA, 10), Z0: -15, P: 1.5, machining: 'schlichten', infeed: 0.5, U: 0.2 };
 }
 
 export function createDefaultKontur(header: ProgramHeader, name = 'KONTUR_1'): KonturStep {
@@ -843,11 +849,15 @@ function validateFreistich(s: FreistichStep, index: number, h: ProgramHeader, to
   if (s.speed <= 0) add('fehler', s.speedMode, `${nr}: ${s.speedMode} muss größer als 0 sein.`);
   if (s.X0 <= 0) add('fehler', 'X0', `${nr}: X0 muss größer als 0 sein.`);
   if (s.form === 'DIN76' && !(s.P > 0)) add('fehler', 'P', `${nr}: Für DIN 76 die Gewindesteigung P angeben.`);
+  if (s.machining === 'schruppen' && !(s.infeed > 0)) add('fehler', 'D', `${nr}: Die Zustellung D muss größer als 0 sein.`);
+  if (s.machining === 'schruppen' && !(s.U >= 0)) add('fehler', 'U', `${nr}: Das Aufmaß U darf nicht negativ sein.`);
   if (s.Z0 < h.ZB) add('fehler', 'Z0', `${nr}: Die Schulter liegt hinter der Bearbeitungsgrenze ZB = ${fmt(h.ZB)}.`);
   if (!tool || tool.kind !== 'drehen-aussen') return;
   const radius = s.form === 'DIN76' ? din76(s.P).r : din509(s.X0).r;
   if (tool.noseRadius > radius + 1e-9) add('fehler', 'T', `${nr}: Der Schneidenradius ${fmt(tool.noseRadius)} ist größer als der Radius ${fmt(radius)} im Freistich.`);
-  if ((tool.insertAngle ?? 80) > 55 && tool.insertAngle !== 0) add('warnung', 'T', `${nr}: Mit der ${tool.insertAngle}°-Platte kommt die Nebenschneide nicht in den Auslauf. Nimm eine 35°- oder 55°-Platte.`);
+  if ((tool.insertAngle ?? 80) > 55 && tool.insertAngle !== 0) {
+    add('warnung', 'T', `${nr}: Die ${tool.insertAngle ?? 80}°-Platte kommt mit der Nebenschneide nicht in den Auslauf. Die Steuerung fährt nur so weit, wie die Platte reicht; den Rest zeigt die Simulation als stehendes Material. Nimm eine 35°- oder 55°-Platte.`);
+  }
 }
 
 function validateKontur(s: KonturStep, index: number, steps: readonly ProgramStep[], h: ProgramHeader, issues: Issue[]): void {

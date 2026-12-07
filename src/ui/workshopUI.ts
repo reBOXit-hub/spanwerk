@@ -225,7 +225,7 @@ export class WorkshopUI {
     const { orders, clock } = this.game;
     const active = orders.active;
     const paused = this.game.tutorial.paused;
-    const key = JSON.stringify([clock.day, paused, active.map((o) => [o.id, o.status, o.begun, o.supply !== null, this.game.progress(o)])]);
+    const key = JSON.stringify([clock.day, paused, active.map((o) => [o.id, o.status, o.begun, this.game.supplyFor(o) !== null, this.game.progress(o)])]);
     if (key === this.questKey) return;
     this.questKey = key;
     const nodes: Node[] = [];

@@ -41,15 +41,15 @@ export const FEATURE_DAYS: Readonly<Record<PartFeature, number>> = {
 
 /** Erster Auftrag mit einem neuen Merkmal: einer dieser Kunden mit diesem Teil (nicht zweimal hintereinander derselbe Kunde) */
 export const FIRST_FEATURE_ORDERS: readonly { feature: PartFeature; customer: string; part: string; quantity: number }[] = [
-  { feature: 'bohrung', customer: 'brinkmann', part: 'hb-0063', quantity: 4 },
+  { feature: 'bohrung', customer: 'brinkmann', part: 'hb-0063', quantity: 2 },
   { feature: 'dick', customer: 'brinkmann', part: 'hb-0090', quantity: 2 },
   { feature: 'dick', customer: 'tornow', part: 'tt-1061', quantity: 3 },
-  { feature: 'bohrung', customer: 'tornow', part: 'tt-1040', quantity: 4 },
+  { feature: 'bohrung', customer: 'tornow', part: 'tt-1040', quantity: 3 },
   { feature: 'gewinde', customer: 'tornow', part: 'tt-1047', quantity: 3 },
   { feature: 'gewinde', customer: 'brinkmann', part: 'hb-0071', quantity: 3 },
   { feature: 'kontur', customer: 'lindqvist', part: 'sl-226', quantity: 3 },
   { feature: 'kontur', customer: 'lindqvist', part: 'sl-232', quantity: 2 },
-  { feature: 'gewindebohren', customer: 'tornow', part: 'tt-1054', quantity: 4 },
+  { feature: 'gewindebohren', customer: 'tornow', part: 'tt-1054', quantity: 2 },
   { feature: 'gewindebohren', customer: 'brinkmann', part: 'hb-0079', quantity: 3 },
   { feature: 'innenkontur', customer: 'lindqvist', part: 'sl-241', quantity: 2 },
   { feature: 'innenkontur', customer: 'brinkmann', part: 'hb-0085', quantity: 3 },

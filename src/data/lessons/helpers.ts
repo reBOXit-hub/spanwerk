@@ -219,6 +219,12 @@ export const badParts = (c: StepContext, partId: string) => {
 /** Das Teil auf dem Messplatz ist nicht zu retten */
 export const isScrap = (c: StepContext, partId: string) => badParts(c, partId).length > 0;
 
+/** Das Teil auf dem Messplatz ist gut, braucht aber noch eine Spannung (z. B. die 2. Seite) */
+export const needsSecondSide = (c: StepContext, partId: string) => {
+  const inspection = c.game.session.inspection;
+  return inspection?.partId === partId && !isScrap(c, partId) && !inspection.next.finished;
+};
+
 /** Was am zuletzt weggelegten Teil dieser Zeichnung falsch war */
 export function lastProblems(c: StepContext, partId: string): string {
   const last = [...c.game.session.parts].reverse().find((p) => p.partId === partId);
@@ -232,7 +238,8 @@ export function lastProblems(c: StepContext, partId: string): string {
 export function benchMarks(c: StepContext, partId: string, good: 'soft:Teil verw. 1. Spannung fertig' | 'soft:Teil verw. komplett fertig'): readonly string[] {
   if (!c.ui.control?.bench) return ['soft:Messplatz'];
   if (!c.game.session.inspection?.rows.every((r) => r.reading !== null)) return ['soft:Nächstes Maß'];
-  return [isScrap(c, partId) ? 'soft:Ausschuss' : good];
+  if (isScrap(c, partId)) return ['soft:Ausschuss'];
+  return [needsSecondSide(c, partId) ? 'soft:Teil verw. 1. Spannung fertig' : good];
 }
 
 export interface RunIn {

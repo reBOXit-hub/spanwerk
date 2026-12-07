@@ -262,7 +262,7 @@ export function buildProgram(name: string, header: ProgramHeader, task: ProgramT
     }
     if (t.kind === 'freistich') {
       const form = t.fields.find((f) => f.key === 'form')?.value;
-      return { kind: 'freistich', form: form === 'E' || form === 'F' ? form : 'DIN76', tool: String(tool), edge: 1, F: get('F', 0.08), speedMode: mode, speed: get('speed', 180), X0: get('X0', 0), Z0: get('Z0', 0), P: get('P', 0) } satisfies FreistichStep;
+      return { kind: 'freistich', form: form === 'E' || form === 'F' ? form : 'DIN76', tool: String(tool), edge: 1, F: get('F', 0.08), speedMode: mode, speed: get('speed', 180), X0: get('X0', 0), Z0: get('Z0', 0), P: get('P', 0), machining: t.machining ?? 'schlichten', infeed: get('infeed', 0.5), U: get('U', 0.2) } satisfies FreistichStep;
     }
     if (t.kind === 'gewinde') {
       const P = get('P', 1.5);

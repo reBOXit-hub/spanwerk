@@ -28,7 +28,7 @@ export const orderWithFeature = (game: Game, ...features: PartFeature[]) => open
 export const orderMissingTool = (game: Game) => openOrder(game, (part) => missingTools(part, game.session.toolTable).length > 0, ['anfrage', 'angenommen']);
 
 /** Angenommener Auftrag, für den kein passendes Material im Lager liegt */
-export const orderWithoutMaterial = (game: Game) => openOrder(game, (part, order) => !order.supply && !game.materials.items.some((i) => i.materialId === part.material && i.diameter >= partMaxDiameter(part)), ['angenommen']);
+export const orderWithoutMaterial = (game: Game) => openOrder(game, (part, order) => !game.supplyFor(order) && !game.materials.items.some((i) => i.materialId === part.material && i.diameter >= partMaxDiameter(part)), ['angenommen', 'maschine']);
 
 /** Werkzeuge im Revolver */
 export function loadedTools(game: Game): ToolEntry[] {

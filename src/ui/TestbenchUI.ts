@@ -1851,6 +1851,8 @@ export class TestbenchUI {
   private openMask(state: MaskState, step: ProgramStep | null): void {
     this.mode = 'mask';
     this.mask = state;
+    // Zurück aus der Maske (Übernehmen oder Abbrechen) geht es immer zur obersten Ebene: Drehen, Kontur, Bohren …
+    this.cycleMenu = 'main';
     const defaultStep = state.context === 'step' ? this.defaultStepFor(state.kind) : null;
     const source: Record<string, unknown> = state.context === 'kopf'
       ? { ...this.program.header, name: this.program.name }

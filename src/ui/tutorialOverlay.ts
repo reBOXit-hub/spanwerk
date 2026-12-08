@@ -119,9 +119,14 @@ export interface OverlayHost {
   keepFree(): readonly (Box & { weight: number })[];
 }
 
+/** Gewicht für Dinge, die die Blase nie verdecken darf (nur wenn es gar keinen anderen Platz gibt) */
+const NEVER = 1e6;
+
 /** Diese Dinge soll die Blase möglichst nicht verdecken */
 const AVOID: readonly (readonly [string, number])[] = [
   ['.mc-dialog', 5], ['.dt-window', 2], ['.ws-window', 2], ['.mc-bubble', 3], ['.dt-issues', 1.5], ['.ws-toast', 2], ['.ws-quests', 0.6], ['.dt-manager-form', 3], ['.mc-sub', 0.3], ['.dt-clipboard-mini', 0.7], ['.dt-form', 1.6], ['.dt-view-frame', 0.35], ['.dt-hint', 0.6], ['.dt-clipboard-window', 1.2], ['.dt-tool-row', 1.2], ['.dt-tool-window tr', 1], ['.dt-tool-window .dt-form', 3], ['.dt-tabs', 8], ['.dt-offset-form', 4], ['.dt-manager-file', 1.2], ['.dt-manager-folder', 1], ['.pc-table', 1], ['.pc-mail', 1.5], ['.pc-page .ws-btn', 3], ['.ws-window .ws-btn', 3], ['.pc-card', 0.8], ['.dt-sim', 1.2], ['.mc-pos', 4], ['.mc-tech', 4], ['.mc-head', 1], ['.mc-form', 5], ['.mc-display', 0.15], ['.mc-panel', 2], ['.mc-bench', 1.5], ['.ws-label', 1], ['.dt-list', 0.8],
+  // nie verdecken: das Auftragsschild an der Maschine
+  ['.mc-order', NEVER],
 ];
 
 export class TutorialOverlay {

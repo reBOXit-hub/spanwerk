@@ -218,6 +218,29 @@ function detail(game: Game, order: Order, host: OrderHost): HTMLElement {
   return box;
 }
 
+/** Alles, was an der Maschine liegt, unabhängig vom Auftrag: zum Nachsehen und Zurücklegen */
+export function machineStockView(game: Game, act: (result: { ok: boolean; message: string }) => void): HTMLElement {
+  const box = el('div');
+  const machine = game.session.machine.shortName;
+  game.adoptSupply();
+  box.append(el('div', 'pc-sub', `An ${machine}`));
+  const rows = game.machineStock.map((m) => {
+    const material = findMaterial(m.materialId)?.name ?? m.materialId;
+    const pieces = m.pieces.map((p) => `${p.count} × ${formatDecimal(p.length, 1)} mm`).join(', ');
+    const users = game.orders.atMachine.filter((o) => {
+      const part = findPart(o.partId);
+      return part && part.material === m.materialId && m.diameter >= partMaxDiameter(part);
+    }).map((o) => o.number);
+    const back = uiButton('Zurück ins Lager', () => {
+      game.returnStock(m);
+      act({ ok: true, message: `${material} Ø ${m.diameter} liegt wieder im Lager.` });
+    });
+    return [material, `Ø ${m.diameter}`, supplyCount(m) > 0 ? pieces : 'steckt in der Maschine', users.length > 0 ? users.join(', ') : 'kein Auftrag', back];
+  });
+  box.append(table(['Werkstoff', 'Ø', 'Stücke', 'für', ''], rows, 'An der Maschine liegt kein Material.'));
+  return box;
+}
+
 export const ORDER_CSS = `
 .pc-row.nowrap { flex-wrap:nowrap; }
 .pc-mail-cols { display:grid; grid-template-columns:200px 1fr; gap:8px; }

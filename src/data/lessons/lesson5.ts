@@ -144,7 +144,7 @@ export const LESSON_5: Lesson = {
       voll: 'Der Bolzen ist rundum fertig, also „Teil verwenden, komplett fertig“. Damit ist das Programm freigegeben: Ab jetzt läuft es ohne Halt durch. Schlechte Teile gehören in den Ausschuss, sonst merkt es der Kunde.',
       normal: 'Passt alles, nimm „komplett fertig“. Damit ist das Programm für die Serie freigegeben.',
       marks: (c) => (c.ui.control?.bench ? ['soft:Teil verw. komplett fertig'] : ['soft:Messplatz']),
-      advice: (c) => (c.since('entschieden-spannung1') > 0 ? 'Als „1. Spannung“ weggelegt ist das Programm auch freigegeben. Beim nächsten Teil nimmst du „komplett fertig“.' : c.since('entschieden-ausschuss') > 0 ? 'Als Ausschuss zählt das Teil nicht. Spann neu und fahr noch eins.' : null),
+      advice: (c) => (c.since('entschieden-spannung1') > 0 ? 'Zum Neuspannen weggelegt ist das Programm auch freigegeben. Beim nächsten Teil nimmst du „komplett fertig“.' : c.since('entschieden-ausschuss') > 0 ? 'Als Ausschuss zählt das Teil nicht. Spann neu und fahr noch eins.' : null),
       done: (c) => session(c).released,
       requires: ['entnehmen'],
     },

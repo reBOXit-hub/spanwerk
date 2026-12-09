@@ -202,8 +202,8 @@ export const LESSON_7: Lesson = {
       id: 'erstteil', goal: 'Miss das Erstteil und entscheide', place: 'maschine', teaches: ['messplatz', 'entscheiden', 'freigabe', 'fortschritt'],
       voll: (c) => (isScrap(c, PART)
         ? `Das Teil passt nicht: ${badParts(c, PART).slice(0, 2).join(' und ')}. Drück „Ausschuss“, dann stellen wir die Ursache ab und fahren noch eins.`
-        : 'Drück „Messplatz“, dann „Nächstes Maß“, bis alles gemessen ist. Passt alles, nimm „Teil verwenden, 1. Spannung fertig“. Unten am Bildschirm siehst du den Fortschritt des Auftrags.'),
-      marks: (c) => benchMarks(c, PART, 'soft:Teil verw. 1. Spannung fertig'),
+        : 'Drück „Messplatz“, dann „Nächstes Maß“, bis alles gemessen ist. Passt alles, nimm „Neu spannen, umdrehen“. Unten am Bildschirm siehst du den Fortschritt des Auftrags.'),
+      marks: (c) => benchMarks(c, PART, 'soft:Neu spannen umdrehen'),
       done: (c) => halfOrDone(c) >= 1 || stage(c) >= 3,
       requires: ['entnehmen1'],
       fallback: lostFirst,
@@ -217,8 +217,8 @@ export const LESSON_7: Lesson = {
       done: (c) => c.since('weggegangen') > 0 || bothHalves(c),
     },
     {
-      id: 'zweites', goal: 'Hol das zweite Teil und leg es auch als „1. Spannung“ weg', place: 'maschine', teaches: ['entnehmen', 'entscheiden'],
-      voll: 'Geh zurück an die Maschine, wenn die Leuchte gelb ist. Teil herausnehmen, messen, „1. Spannung fertig“. Dann liegen beide Kappen für Seite 2 bereit.',
+      id: 'zweites', goal: 'Hol das zweite Teil und leg es auch zum Umdrehen weg', place: 'maschine', teaches: ['entnehmen', 'entscheiden'],
+      voll: 'Geh zurück an die Maschine, wenn die Leuchte gelb ist. Teil herausnehmen, messen, „Neu spannen, umdrehen“. Dann liegen beide Kappen für Seite 2 bereit.',
       advice: (c) => (run(c)?.state === 'laeuft' ? 'Die Maschine läuft noch. Mit 4× oder dem Zeitraffer geht es schneller.' : isScrap(c, PART) ? `Das Teil ist Ausschuss: ${badParts(c, PART)[0]}.` : null),
       marks: (c) => machineMarks(c, 'stange'),
       done: bothHalves,
@@ -378,13 +378,13 @@ export const LESSON_7: Lesson = {
     },
     {
       id: 'nachfertigen', goal: 'Fertige Seite 1 noch einmal', place: 'maschine', hidden: true, teaches: ['spannen', 'entnehmen'],
-      voll: 'Öffne KAPPE_S1 und prüf im Arbeitsplan, ob alles stimmt. Dann Stange auf 27 mm spannen, Nullpunkt „Auto“, AUTO, NC-Start, herausnehmen, messen, „1. Spannung fertig“.',
+      voll: 'Öffne KAPPE_S1 und prüf im Arbeitsplan, ob alles stimmt. Dann Stange auf 27 mm spannen, Nullpunkt „Auto“, AUTO, NC-Start, herausnehmen, messen, „Neu spannen, umdrehen“.',
       advice: (c, exact) => {
         const s = session(c);
         const program = onPart(c, PART) ? programAdvice(c, CAP_1, exact) : 'Öffne KAPPE_S1 im Programm-Manager.';
         if (program) return program;
         if (s.fallen) return 'Das Teil liegt in den Spänen. Tür auf und herausnehmen.';
-        if (s.inspection) return isScrap(c, PART) ? `Auch dieses Teil ist Ausschuss: ${badParts(c, PART)[0]}.` : 'Das Teil liegt am Messplatz: messen und „1. Spannung fertig“.';
+        if (s.inspection) return isScrap(c, PART) ? `Auch dieses Teil ist Ausschuss: ${badParts(c, PART)[0]}.` : 'Das Teil liegt am Messplatz: messen und „Neu spannen, umdrehen“.';
         if (!clamped(c)) return 'Es ist nichts gespannt: Tür auf, Futter anklicken, 27 mm, Tür zu.';
         if (!allMeasured(c)) return probeMove(c)?.text ?? 'Ein Werkzeug ist noch nicht vermessen.';
         return s.zeroState !== 'ok' ? 'Der Nullpunkt fehlt: JOG, „Werkstück vermessen“, „Auto“.' : null;
@@ -428,7 +428,7 @@ function machineMarks(c: StepContext, kind: 'stange' | 'halbfertig'): readonly s
   const s = session(c);
   const control = c.ui.control;
   if (control?.mode !== 'machine') return ['mode:JOG'];
-  if (control.bench) return s.inspection?.rows.every((r) => r.reading !== null) ? [isScrap(c, PART) ? 'soft:Ausschuss' : kind === 'stange' ? 'soft:Teil verw. 1. Spannung fertig' : 'soft:Teil verw. komplett fertig'] : ['soft:Nächstes Maß'];
+  if (control.bench) return s.inspection?.rows.every((r) => r.reading !== null) ? [isScrap(c, PART) ? 'soft:Ausschuss' : kind === 'stange' ? 'soft:Neu spannen umdrehen' : 'soft:Teil verw. komplett fertig'] : ['soft:Nächstes Maß'];
   if (control.dialog === 'rohteil') return kind === 'halbfertig' ? ['text:Halbteil', 'text:Einlegen'] : Math.abs(control.clampLength - s.requiredProtrusion) > 0.3 ? ['sel:.mc-slider'] : ['text:Spannen (Enter)'];
   if (s.busy) return s.run?.state === 'laeuft' ? ['soft:Zeitraffer'] : ['panel:NC-Start'];
   if (s.fallen || (s.clamp?.finished && !s.clamp.remainder)) return s.door === 'zu' ? ['panel:Tür'] : ['area:teil'];

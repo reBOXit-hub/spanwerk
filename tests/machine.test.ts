@@ -285,12 +285,15 @@ describe('Werkstück-Nullpunkt', () => {
     expect(s.crash?.explanation).toContain('zu weit ausgespannt');
   }, 30000);
 
-  it('verlangt bei gesägten Teilen das Ankratzen mit dem Handrad', () => {
+  it('nimmt bei gesägten Teilen kein Auto, aber einen Wert von Hand: angekratzt oder gemessen', () => {
     const s = session();
     measure(s, 'SCHRUPPER_80');
     s.clamp = clampBlank(s.job!.program.header, 'gesaegt', 77);
     expect(s.setZeroAuto().ok).toBe(false);
-    expect(s.setZeroManual(1).ok).toBe(false);
+    // ohne Ankratzen geht es auch (z. B. mit dem Lineal gemessen), nur ungenauer
+    const free = s.setZeroManual(1);
+    expect(free.ok).toBe(true);
+    expect(free.message).toContain('0,5 mm');
 
     ok(s.applyTsm('SCHRUPPER_80', 1200, 'M3'));
     const truth = trueToolLengths(s.tool!);
@@ -931,7 +934,7 @@ describe('Einlegen gegen den Anschlag', () => {
     ok(s.clampBlank('gesaegt'));
     expect(s.clamp!.stock.materialFront()! - s.clamp!.stock.materialBack()!).toBeCloseTo(55, 1);
     // die 2. Spannung gibt es erst mit einem Teil aus der ersten
-    s.setHalfParts(part.id, [{ stock: StockProfile.fromOutline([{ z: 0, diameter: 18 }, { z: -1, diameter: 20 }, { z: -31, diameter: 20 }]), allowance: 1 }]);
+    s.setHalfParts(part.id, [{ stock: StockProfile.fromOutline([{ z: 0, diameter: 18 }, { z: -1, diameter: 20 }, { z: -31, diameter: 20 }]), allowance: 1, turned: true, setups: 1 }]);
     expect(s.clampKinds).toContain('halbfertig');
     expect(s.stockText('halbfertig')).toBe('1 Teil');
   });
@@ -941,7 +944,7 @@ describe('Einlegen gegen den Anschlag', () => {
     const s = session({ id: 's2', program: createTutorialT3Setup2(), materialId: EXAMPLE_MATERIAL_ID, part });
     expect(s.halfPreview()).toBeNull();
     const own = StockProfile.fromOutline([{ z: 0, diameter: 12 }, { z: -10, diameter: 12 }, { z: -10, diameter: 20 }, { z: -41, diameter: 20 }]);
-    s.setHalfParts(part.id, [{ stock: own, allowance: 1 }]);
+    s.setHalfParts(part.id, [{ stock: own, allowance: 1, turned: true, setups: 1 }]);
     expect(s.suggestedKind).toBe('halbfertig');
     const preview = s.halfPreview()!;
     ok(s.toggleDoor());
@@ -957,7 +960,7 @@ describe('Einlegen gegen den Anschlag', () => {
     const part = findPart('distanzbolzen')!;
     const lengthWith = (zero: number) => {
       const s = session({ id: 's2', program: createTutorialT3Setup2(), materialId: EXAMPLE_MATERIAL_ID, part });
-      s.setHalfParts(part.id, [{ stock: StockProfile.fromOutline([{ z: 0, diameter: 18 }, { z: -1, diameter: 20 }, { z: -40.5, diameter: 20 }]), allowance: 0.5 }]);
+      s.setHalfParts(part.id, [{ stock: StockProfile.fromOutline([{ z: 0, diameter: 18 }, { z: -1, diameter: 20 }, { z: -40.5, diameter: 20 }]), allowance: 0.5, turned: true, setups: 1 }]);
       measure(s, 'SCHLICHTER_35');
       ok(s.toggleDoor());
       ok(s.clampBlank('halbfertig'));

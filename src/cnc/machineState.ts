@@ -10,7 +10,7 @@ import type { BlankKind } from './workpiece';
 export interface SavedInspection {
   nr: number;
   partId: string;
-  side: 1 | 2;
+  side: number;
   stock: RawProfile;
   /** abgelesene Werte je Merkmal */
   readings: Record<string, number>;
@@ -25,6 +25,10 @@ export interface SavedHalf {
   allowance: number | null;
   /** Messwerte der 1. Spannung (fehlen bei älteren Spielständen) */
   measured?: Record<string, number>;
+  /** beim nächsten Spannen umgedreht (fehlt bei älteren Ständen: umgedreht) */
+  turned?: boolean;
+  /** Spannungen, die das Teil schon hinter sich hat (fehlt: 1) */
+  setups?: number;
 }
 
 export interface SavedClamp {
@@ -66,10 +70,10 @@ export interface SavedMachine {
   fallen: { stock: RawProfile; z: number } | null;
   bench: SavedInspection | null;
   benchJob: string;
-  benchSide: 1 | 2;
+  benchSide: number;
   partComplete: boolean;
   /** alle Teile auf dem Messplatz (ältere Spielstände haben nur bench) */
-  benchList?: { inspection: SavedInspection; job: string; complete: boolean }[];
+  benchList?: { inspection: SavedInspection; job: string; complete: boolean; turned?: boolean }[];
   benchIndex?: number;
   parts: SavedInspection[];
   halves: { partId: string; list: SavedHalf[] }[];
@@ -124,7 +128,7 @@ const isHalf = (v: unknown): v is SavedHalf => isRecord(v) && isRaw(v.stock) && 
 
 function isInspection(v: unknown): v is SavedInspection {
   return (
-    isRecord(v) && isNumber(v.nr) && isText(v.partId) && (v.side === 1 || v.side === 2) && isRaw(v.stock) &&
+    isRecord(v) && isNumber(v.nr) && isText(v.partId) && isNumber(v.side) && v.side >= 1 && isRaw(v.stock) &&
     isRecord(v.readings) && Object.values(v.readings).every(isNumber) &&
     (v.decision === 'offen' || v.decision === 'verwendet' || v.decision === 'ausschuss') && typeof v.finished === 'boolean'
   );
@@ -172,10 +176,10 @@ export function parseMachine(v: unknown, zeros: SavedZeros | null): SavedMachine
     fallen: isRecord(fallen) && isNumber(fallen.z) && isRaw(fallen.stock) ? { stock: fallen.stock, z: fallen.z } : null,
     bench: isInspection(v.bench) ? v.bench : null,
     benchJob: isText(v.benchJob) ? v.benchJob : '',
-    benchSide: v.benchSide === 2 ? 2 : 1,
+    benchSide: isNumber(v.benchSide) && v.benchSide >= 1 ? Math.floor(v.benchSide) : 1,
     partComplete: v.partComplete === true,
     benchList: Array.isArray(v.benchList)
-      ? v.benchList.filter((b): b is NonNullable<SavedMachine['benchList']>[number] => isRecord(b) && isInspection(b.inspection) && isText(b.job)).map((b) => ({ inspection: b.inspection, job: b.job, complete: b.complete === true }))
+      ? v.benchList.filter((b): b is NonNullable<SavedMachine['benchList']>[number] => isRecord(b) && isInspection(b.inspection) && isText(b.job)).map((b) => ({ inspection: b.inspection, job: b.job, complete: b.complete === true, ...(typeof b.turned === 'boolean' ? { turned: b.turned } : {}) }))
       : [],
     benchIndex: num(v.benchIndex, 0),
     parts: Array.isArray(v.parts) ? v.parts.filter(isInspection) : [],

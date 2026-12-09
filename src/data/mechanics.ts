@@ -32,6 +32,7 @@ const LIST = [
   ['reservieren', 'Material an die Maschine buchen', true],
   ['material-kaufen', 'Material bestellen', false],
   ['freigeben', 'Auftrag auf die Maschine buchen', true],
+  ['weitere-spannung', 'Neu spannen: umgedreht oder gleiche Seite, 3. Spannung', false],
   ['wiederholteil', 'Wiederholteil: vorhandenes Programm dem neuen Auftrag zuordnen', false],
   ['werkzeughaendler', 'Werkzeuge und Platten kaufen', true],
   // Steuerung: Bedienung

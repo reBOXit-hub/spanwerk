@@ -162,7 +162,7 @@ export const LESSON_THREAD: Lesson = {
       id: 'entscheiden', goal: 'Entscheide über den Bolzen', place: 'maschine', teaches: ['entscheiden'],
       voll: (c) => {
         if (isScrap(c, PART)) return 'Das Teil ist nicht zu retten: Drück „Ausschuss“.';
-        if (needsSecondSide(c, PART)) return 'Der Bolzen ist gut, nur die Rückseite fehlt. Mit „Teil verw. 1. Spannung fertig“ legst du ihn für die 2. Seite zurück, oder du verschrottest ihn mit „Ausschuss“.';
+        if (needsSecondSide(c, PART)) return 'Der Bolzen ist gut, nur die Rückseite fehlt. Mit „Neu spannen, umdrehen“ legst du ihn für die 2. Seite zurück, oder du verschrottest ihn mit „Ausschuss“.';
         return 'Der Bolzen ist fertig: „Teil verwenden, komplett fertig“.';
       },
       marks: (c) => benchMarks(c, PART, 'soft:Teil verw. komplett fertig'),

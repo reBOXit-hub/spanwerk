@@ -50,6 +50,10 @@ export interface HalfPart {
   allowance: number | null;
   /** Messwerte der 1. Spannung */
   measured?: Record<string, number>;
+  /** beim nächsten Spannen umgedreht (fehlt bei älteren Ständen: umgedreht) */
+  turned?: boolean;
+  /** Spannungen, die das Teil schon hinter sich hat (fehlt: 1) */
+  setups?: number;
 }
 
 export interface Order {

@@ -43,6 +43,8 @@ export interface SaveData {
   attachedId: number | null;
   /** Material an der Maschine (fehlt bei älteren Spielständen: dann lag es bei den Aufträgen) */
   machineStock?: MachineSupply[];
+  /** Welcher Posten von machineStock gerade in der Maschine steckt (null = freies Übungsmaterial) */
+  supplyIndex?: number | null;
   /** Einkaufsaufträge (fehlt bei älteren Spielständen) */
   purchases?: Purchase[];
   tutorial: TutorialData | null;
@@ -76,6 +78,7 @@ export function createSave(game: Game, savedAt = Date.now()): SaveData {
     machine: game.session.saveState(),
     attachedId: game.attachedOrder?.id ?? null,
     machineStock: structuredClone(game.machineStock),
+    supplyIndex: game.supplyIndex,
     purchases: game.purchases.map((p) => ({ ...p })),
     tutorial: structuredClone(game.tutorial),
     day: game.clock.day,
@@ -130,6 +133,8 @@ export function parseSave(text: string | null): SaveData | null {
     machine: parseMachine(data.machine, machineZeros),
     attachedId: isNumber(data.attachedId) ? data.attachedId : null,
     machineStock: Array.isArray(data.machineStock) ? data.machineStock.filter(isSupply) : [],
+    // fehlt bei älteren Ständen ganz (dann rät das Spiel beim Laden), null = freies Übungsmaterial
+    ...(isNumber(data.supplyIndex) || data.supplyIndex === null ? { supplyIndex: data.supplyIndex } : {}),
     purchases: Array.isArray(data.purchases) ? data.purchases.filter(isPurchase) : [],
     tutorial: parseTutorial(data.tutorial),
     day: Math.floor(data.day),

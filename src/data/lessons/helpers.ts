@@ -235,11 +235,11 @@ export function lastProblems(c: StepContext, partId: string): string {
 }
 
 /** Markierungen am Messplatz: messen, dann die passende Entscheidung */
-export function benchMarks(c: StepContext, partId: string, good: 'soft:Teil verw. 1. Spannung fertig' | 'soft:Teil verw. komplett fertig'): readonly string[] {
+export function benchMarks(c: StepContext, partId: string, good: 'soft:Neu spannen umdrehen' | 'soft:Teil verw. komplett fertig'): readonly string[] {
   if (!c.ui.control?.bench) return ['soft:Messplatz'];
   if (!c.game.session.inspection?.rows.every((r) => r.reading !== null)) return ['soft:Nächstes Maß'];
   if (isScrap(c, partId)) return ['soft:Ausschuss'];
-  return [needsSecondSide(c, partId) ? 'soft:Teil verw. 1. Spannung fertig' : good];
+  return [needsSecondSide(c, partId) ? 'soft:Neu spannen umdrehen' : good];
 }
 
 export interface RunIn {

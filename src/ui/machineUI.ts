@@ -627,7 +627,13 @@ export class MachineUI {
     const text = this.message?.text ?? (this.host.quiet() ? '' : this.hint());
     const tone = this.message?.tone ?? '';
     this.bubble.hidden = !text || !!this.bench;
-    this.bubble.className = `mc-bubble ${tone}${this.session.door === 'offen' ? ' top' : ''}`;
+    // Bei offener Tür steht Heinz oben; dort sitzt auch das Auftragsschild, darum rückt er daneben
+    const dialog = this.dialogKind !== null;
+    // ein Fenster wie „Rohteil spannen“ steht oben: dann bleibt Heinz unten, sonst läge er darunter
+    const top = this.session.door === 'offen' && !dialog;
+    this.orderBox.classList.toggle('covered', dialog);
+    const tag = !this.orderBox.hidden && !dialog;
+    this.bubble.className = `mc-bubble ${tone}${top ? ' top' : ''}${top && tag ? ' beside' : ''}`;
     this.bubble.replaceChildren(el('b', undefined, 'Heinz:'), el('span', undefined, text));
   }
 
@@ -654,7 +660,10 @@ export class MachineUI {
       if (this.panelMode === 'werkstueck') {
         if (s.autoZeroPossible) return 'Von der Stange reicht „Auto“: Backenkante plus Bearbeitungsmaß. Von Hand geht es auch.';
         if (s.scratchDepth > 0.1) return `Du hast schon ${fixed(s.scratchDepth, 2)} mm weggenommen. Zieh das vom Aufmaß ab, sonst wird das Teil zu kurz.`;
-        return s.contact ? 'Angekratzt! Trag bei „Z hier =“ ein, wie viel noch übersteht, und drück Enter.' : 'Spindel an, Handrad auf Z: mit 0,1 bis kurz vor die Fläche, dann mit 0,01 heran, bis Späne fliegen.';
+        if (s.contact) return 'Angekratzt! Trag bei „Z hier =“ ein, wie viel noch übersteht, und drück Enter.';
+        const ruler = s.rulerHere('Z');
+        if (ruler !== null) return `Die Schneide steht laut Lineal ${fixed(ruler, 1)} mm vor der Planfläche. Trag bei „Z hier =“ diesen Abstand plus das Aufmaß ein.`;
+        return 'Kratz die Planfläche mit dem Handrad an, bis Späne fliegen. Oder miss bei offener Tür und stehender Spindel mit dem Lineal den Abstand.';
       }
       if (this.panelMode === 'tsm') return 'T antippen und Werkzeug wählen, dann „Übernehmen“. Mit S läuft die Spindel los, ohne S wird nur gewechselt. Reset schaltet sie aus.';
       if (!s.clamp || s.clamp.remainder) return load;
@@ -860,15 +869,23 @@ export class MachineUI {
       this.manualValue = input.value;
     });
     form.append(el('span', undefined, '2 Z hier ='), input);
+    const ruler = s.rulerHere('Z');
+    const step1 = s.contact
+      ? el('div', 'mc-ok', `1 ✔ angekratzt, ${fixed(s.scratchDepth, 2)} mm tief`)
+      : ruler !== null
+        ? el('div', 'mc-ok', `1 ✔ Lineal: Schneide ${fixed(ruler, 1)} mm vor der Fläche`)
+        : el('div', undefined, '1 Planfläche ankratzen oder Abstand mit dem Lineal messen');
     const status = zeroOk ? `✔ gesetzt (${s.zero?.source})` : s.zeroState === 'fremd' ? `✖ gehört ${s.zeroOwner}` : '✖ fehlt';
     const title = el('div', 'mc-title mc-split');
     title.append(el('span', undefined, `Nullpunkt Z · ${name}`), el('span', zeroOk ? 'mc-ok' : 'mc-bad', status));
     const known = s.clamp?.knownAllowance ?? null;
     this.sub.replaceChildren(
       title,
-      el('div', s.contact ? 'mc-ok' : undefined, s.contact ? `1 ✔ angekratzt, ${fixed(s.scratchDepth, 2)} mm tief` : '1 Planfläche ankratzen (Handrad Z)'),
+      step1,
       form,
-      el('div', 'mc-dim', `   = so viel steht noch über${known !== null ? `, gemessen ${fixed(known, 2)}` : ''}`),
+      el('div', 'mc-dim', s.contact || ruler === null
+        ? `   = so viel steht noch über${known !== null ? `, gemessen ${fixed(known, 2)}` : ''}`
+        : `   = Abstand ${fixed(ruler, 1)} + Aufmaß${known !== null ? ` (${fixed(known, 2)})` : ''}`),
       el('div', undefined, '3 „Nullpunkt setzen“ (Enter)'),
       ...(s.zeroHint ? [el('div', 'mc-hint', `! ${s.zeroHint}`)] : []),
       el('div', 'mc-dim', s.autoZeroPossible ? `Oder „Auto“: Backen + ${num(Math.abs(header?.ZB ?? 0))} mm` : this.allowanceText()),
@@ -973,14 +990,14 @@ export class MachineUI {
     const s = this.session;
     if (this.bench) {
       this.host.setSoftkeys([
-        { label: 'Teil verw.\n1. Spannung\nfertig', action: () => this.decide('spannung1') },
         { label: 'Teil verw.\nkomplett\nfertig', action: () => this.decide('fertig') },
+        { label: 'Neu\nspannen\numdrehen', action: () => this.decide('spannung1') },
+        { label: 'Neu spannen\ngleiche\nSeite', action: () => this.decide('gleich') },
         { label: 'Aus-\nschuss', action: () => this.decide('ausschuss') },
         { label: 'Nächstes\nMaß', action: () => this.bench?.measureNext() },
         s.bench.length > 1 ? { label: `Nächstes\nTeil\n(${s.benchIndex + 1}/${s.bench.length})`, action: () => this.nextBenchPart() } : EMPTY,
         { label: 'Zur\nMaschine', action: () => this.leaveBench() },
         { label: 'Rüst-\nprotokoll', action: () => this.toggleLedger() },
-        EMPTY,
       ], NO_KEYS);
       return;
     }
@@ -1419,7 +1436,7 @@ export class MachineUI {
     }
     if (rough && !rough.nub) notes.push(el('div', 'mc-bad', `${rough.surface.label}: zu rau. Kleinerer Vorschub, größerer Eckenradius, passende Schnittgeschwindigkeit oder frische Platte helfen.${s.upkeep.coolant < COOLANT_LOW ? ' Es fehlt auch Kühlschmierstoff.' : ''}`));
     const place = s.bench.length > 1 ? ` · Platz ${s.benchIndex + 1} von ${s.bench.length}` : '';
-    this.sub.replaceChildren(el('div', 'mc-title', `Prüfprotokoll · Teil ${inspection.nr}${place}`), table, ...notes);
+    this.sub.replaceChildren(el('div', 'mc-title', `Prüfprotokoll · Teil ${inspection.nr} · ${inspection.side}. Spannung${place}`), table, ...notes);
   }
 
   /** Vorschlag von Heinz nach dem Messen; entscheiden darf der Spieler frei. */
@@ -1430,7 +1447,7 @@ export class MachineUI {
     if (inspection.form) return `Heinz: Da passt die Form nicht zur Zeichnung, ${describeForm(inspection.form)}. Das Teil ist Ausschuss.`;
     const { finished, reasons } = inspection.next;
     if (part && inspection.rows.some((row) => row.status === 'untermaß')) return `Heinz: Untermaß lässt sich nicht retten, ${partProblems(inspection, part)[0] ?? 'das Teil ist zu klein'}. Das Teil ist Ausschuss.`;
-    if (!finished) return `Heinz: Ich würd’s noch einmal umspannen, ${reasons.length > 1 ? `${reasons.slice(0, -1).join(', ')} und ${reasons.at(-1)}` : reasons[0]}. Nimm „1. Spannung fertig“.`;
+    if (!finished) return `Heinz: Ich würd’s noch einmal umspannen, ${reasons.length > 1 ? `${reasons.slice(0, -1).join(', ')} und ${reasons.at(-1)}` : reasons[0]}. Nimm „Neu spannen, umdrehen“.`;
     const good = inspection.trulyBad.length === 0 && inspection.rows.every((row) => row.status === 'passend');
     return good ? 'Heinz: Für mich ist das Teil komplett fertig. Nimm „komplett fertig“.' : 'Heinz: Umspannen bringt hier nichts mehr, die Form ist komplett. Ob du es so verwendest, musst du selbst wissen.';
   }
@@ -1448,9 +1465,11 @@ export class MachineUI {
     }
     if (decision !== 'ausschuss' && first && s.released) {
       s.single = 'aus';
-      this.tell('Programm freigegeben! Ab jetzt läuft es ohne Halt durch.' + (decision === 'spannung1' ? ' Das Teil liegt für die 2. Spannung bereit.' : ' Nach jedem Teil: herausnehmen, neu spannen, NC-Start.'), 'gut');
+      this.tell('Programm freigegeben! Ab jetzt läuft es ohne Halt durch.' + (decision === 'spannung1' || decision === 'gleich' ? ' Das Teil liegt für die nächste Spannung bereit.' : ' Nach jedem Teil: herausnehmen, neu spannen, NC-Start.'), 'gut');
     } else if (decision === 'spannung1') {
-      this.tell('1. Spannung fertig, das Teil liegt für die 2. bereit. Öffne dafür das passende Programm.', 'gut');
+      this.tell('Das Teil liegt umgedreht für die nächste Spannung bereit. Öffne dafür das passende Programm.', 'gut');
+    } else if (decision === 'gleich') {
+      this.tell('Das Teil liegt für die nächste Spannung bereit, dieselbe Seite vorn. Öffne dafür das passende Programm.', 'gut');
     } else if (decision === 'fertig') {
       this.tell('Teil fertig.', 'gut');
     } else {

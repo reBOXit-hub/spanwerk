@@ -10,10 +10,13 @@ import { createDefaultToolTable, createDefaultWorkOffsets } from '../src/cnc/too
 import { generateToolpath } from '../src/cnc/toolpath';
 import { trueToolLengths } from '../src/cnc/toolTruth';
 import { Game } from '../src/core/game';
+import { halfInClamp } from '../src/cnc/machineSession';
+import { turnAround } from '../src/cnc/workpiece';
+import { extraSetup } from '../src/data/lessons/needSetup';
 import { handQuantity, HAND_QUANTITIES, type Order } from '../src/core/orders';
 import { purchaseStatus } from '../src/core/purchases';
 import { createSave, parseSave } from '../src/core/save';
-import { createTutorialT2, EXAMPLE_MATERIAL_ID } from '../src/data/examplePrograms';
+import { createTutorialT2, createTutorialT3Setup1, createTutorialT3Setup2, EXAMPLE_MATERIAL_ID } from '../src/data/examplePrograms';
 import { BAUER_DL180 } from '../src/data/machines';
 import { findPart } from '../src/data/parts';
 import { MINUTES_PER_SECOND, RUN_SPEED } from '../src/data/shift';
@@ -271,4 +274,259 @@ describe('Kontur mit Rückseite', () => {
     expect(problems[0]!.message).toContain('Element 2');
     expect(problems[0]!.message).toContain('keine Drehplatte');
   });
+});
+
+describe('Werkstück vermessen ohne Ankratzen', () => {
+  it('setzt den Nullpunkt aus dem Lineal-Abstand plus Aufmaß', () => {
+    const game = newGame();
+    openJob(game, null);
+    const s = game.session;
+    if (s.door !== 'offen') s.toggleDoor();
+    expect(s.clampBlank('stange', 37).ok).toBe(true);
+    // zum Vergleich: Auto rechnet aus Backenkante und ZB
+    expect(s.setZeroAuto().ok).toBe(true);
+    const auto = s.workOffsets.G54.Z;
+    // Schneide etwa 5 mm vor die Planfläche stellen, Lineal anlegen
+    const gap = s.realGap()!;
+    s.pos = { ...s.pos, z: s.pos.z + 5 - gap.Z };
+    const ruler = s.readRuler('Z');
+    expect(ruler).toBe(5);
+    expect(s.rulerHere('Z')).toBe(5);
+    const header = s.job!.program.header;
+    const result = s.setZeroManual(ruler! + header.ZA);
+    expect(result.ok, result.message).toBe(true);
+    expect(result.message).toContain('0,5 mm');
+    expect(Math.abs(s.workOffsets.G54.Z - auto)).toBeLessThanOrEqual(0.5);
+    // nach dem Wegfahren gilt der alte Lineal-Wert nicht mehr
+    s.pos = { ...s.pos, z: s.pos.z + 10 };
+    expect(s.rulerHere('Z')).toBeNull();
+  });
+});
+
+describe('Material nach Auftragsende', () => {
+  it('bleibt nicht an der Maschine hängen, wenn kein Auftrag es mehr braucht', () => {
+    const game = newGame();
+    const order = addOrder(game, 1);
+    game.startOrder(order.id);
+    game.materials.add(EXAMPLE_MATERIAL_ID, 25, 400);
+    game.bookMaterial(game.materials.items.find((i) => i.length === 400)!.id, 1);
+    openJob(game, order.id);
+    makeOne(game);
+    // ein anderes Programm ohne Auftrag öffnen, erst dann über das letzte Teil entscheiden
+    game.prepareJob('distanzbolzen', null);
+    game.session.selectBench(0);
+    game.prepareJob('anschlagbolzen', order.id);
+    game.session.decide('fertig');
+    expect(order.status).toBe('fertig');
+    // das alte Programm noch einmal öffnen: der Rest der Stange kommt ins Lager
+    game.prepareJob('anschlagbolzen', order.id);
+    expect(game.machineStock).toEqual([]);
+    expect(game.materials.items.some((i) => i.diameter === 25 && i.end)).toBe(true);
+  }, 60000);
+
+  it('lässt sich jederzeit aus der Maschine zurück ins Lager legen', () => {
+    const game = newGame();
+    const order = addOrder(game, 2);
+    game.startOrder(order.id);
+    game.materials.add(EXAMPLE_MATERIAL_ID, 25, 400);
+    game.bookMaterial(game.materials.items.find((i) => i.length === 400)!.id, 1);
+    openJob(game, order.id);
+    const s = game.session;
+    if (s.door !== 'offen') s.toggleDoor();
+    expect(s.clampBlank('stange', 37).ok).toBe(true);
+    // Stange gespannt, aber noch nicht angeschnitten: Zurücklegen holt sie heraus
+    game.returnStock(game.machineStock[0]!);
+    expect(game.machineStock).toEqual([]);
+    expect(game.materials.items.some((i) => i.diameter === 25 && i.length === 400)).toBe(true);
+  });
+});
+
+describe('Material in der Spindel über Speichern und Laden', () => {
+  it('geht nicht verloren, auch wenn sein Auftrag nicht mehr auf der Maschine ist', () => {
+    const game = newGame();
+    const order = addOrder(game, 2);
+    game.startOrder(order.id);
+    game.materials.add(EXAMPLE_MATERIAL_ID, 25, 400);
+    game.bookMaterial(game.materials.items.find((i) => i.length === 400)!.id, 1);
+    openJob(game, order.id);
+    const s = game.session;
+    if (s.door !== 'offen') s.toggleDoor();
+    expect(s.clampBlank('stange', 37).ok).toBe(true);
+    // die Stange steckt in der Spindel, der Auftrag gilt nicht mehr als gebucht
+    order.status = 'angenommen';
+    expect(createSave(game).supplyIndex).toBe(0);
+    // beim Laden braucht kein Auftrag sie mehr: Die Stange kommt aus der Spindel ins Lager
+    const loaded = newGame(parseSave(JSON.stringify(createSave(game))));
+    expect(loaded.machineStock).toEqual([]);
+    expect(loaded.session.materialInside()).toBeNull();
+    expect(loaded.materials.items.some((i) => i.materialId === EXAMPLE_MATERIAL_ID && i.diameter === 25 && i.length === 400)).toBe(true);
+  });
+});
+
+describe('Ältere Spielstände', () => {
+  it('führen eine Stange in der Spindel ohne Posten wieder als Material an der Maschine', () => {
+    const game = newGame();
+    const order = addOrder(game, 2);
+    game.startOrder(order.id);
+    game.materials.add(EXAMPLE_MATERIAL_ID, 25, 400);
+    game.bookMaterial(game.materials.items.find((i) => i.length === 400)!.id, 1);
+    openJob(game, order.id);
+    const s = game.session;
+    if (s.door !== 'offen') s.toggleDoor();
+    expect(s.clampBlank('stange', 37).ok).toBe(true);
+    // so sah ein kaputter Stand aus: kein Posten an der Maschine, die Stange steckt trotzdem drin
+    const save = createSave(game);
+    save.machineStock = [];
+    delete save.supplyIndex;
+    const loaded = newGame(parseSave(JSON.stringify(save)));
+    expect(loaded.session.supply).not.toBeNull();
+    expect(loaded.machineStock).toContain(loaded.session.supply);
+    expect(loaded.session.materialInside()!.length).toBeCloseTo(400, 0);
+  });
+});
+
+describe('Stange in der Spindel bei der 2. Spannung', () => {
+  it('bleibt erhalten, wenn das fertige Halbteil herauskommt, und geht am Ende ins Lager', () => {
+    const game = newGame();
+    const order: Order = {
+      id: 950, number: 'A-1950', customerId: 'brinkmann', partId: 'distanzbolzen', quantity: 1, price: 20, createdDay: 1, dueDay: 4, validUntil: 2, rush: null,
+      status: 'angenommen', finishedDay: null, supply: null, machineId: null, begun: false, parts: [], half: [], scrap: 0,
+    };
+    game.orders.orders.push(order);
+    game.startOrder(order.id);
+    game.materials.add(EXAMPLE_MATERIAL_ID, 25, 1000);
+    game.bookMaterial(game.materials.items.find((i) => i.length === 1000 && !i.end)!.id, 1);
+    const s = game.session;
+    const run = () => {
+      if (s.door === 'offen') s.toggleDoor();
+      expect(s.setMode('AUTO').ok).toBe(true);
+      s.single = 'aus';
+      s.tempo = 20;
+      let start = s.ncStart();
+      if (start.ok && s.run?.state !== 'laeuft') start = s.ncStart();
+      expect(start.ok, start.message).toBe(true);
+      for (let i = 0; i < 40000 && s.run?.state === 'laeuft'; i++) s.update(0.05);
+      expect(s.run?.state).toBe('fertig');
+      s.toggleDoor();
+    };
+    // 1. Spannung von der Stange
+    game.enterMachine();
+    game.prepareJob('distanzbolzen', order.id);
+    s.loadJob({ id: 't3-1', program: createTutorialT3Setup1(), materialId: EXAMPLE_MATERIAL_ID, part: findPart('distanzbolzen') });
+    if (s.door !== 'offen') s.toggleDoor();
+    expect(s.clampBlank('stange', s.requiredProtrusion).ok).toBe(true);
+    s.toggleDoor();
+    expect(s.setZeroAuto().ok).toBe(true);
+    run();
+    expect(s.takePart().ok).toBe(true);
+    s.decide('spannung1');
+    s.setMode('JOG');
+    const left = s.materialInside()!.length;
+    // 2. Spannung: Halbteil einlegen, die Stange rutscht in die Spindel zurück
+    game.prepareJob('distanzbolzen', order.id);
+    s.loadJob({ id: 't3-2', program: createTutorialT3Setup2(), materialId: EXAMPLE_MATERIAL_ID, part: findPart('distanzbolzen') });
+    if (s.door !== 'offen') s.toggleDoor();
+    expect(s.clampBlank('halbfertig').ok).toBe(true);
+    s.toggleDoor();
+    const gap = s.realGap()!;
+    expect(s.setZeroManual(gap.Z + (s.clamp!.knownAllowance ?? 1)).ok).toBe(true);
+    run();
+    expect(s.takePart().ok).toBe(true);
+    expect(s.materialInside()?.length).toBeCloseTo(left, 1);
+    s.decide('fertig');
+    expect(order.status).toBe('fertig');
+    expect(game.materials.items.some((i) => i.materialId === EXAMPLE_MATERIAL_ID && i.diameter === 25 && Math.abs(i.length - left) < 0.2)).toBe(true);
+  }, 120000);
+});
+
+describe('Neu spannen: umgedreht oder gleiche Seite', () => {
+  const setup = () => {
+    const game = newGame();
+    const order: Order = {
+      id: 960, number: 'A-1960', customerId: 'brinkmann', partId: 'distanzbolzen', quantity: 2, price: 20, createdDay: 1, dueDay: 4, validUntil: 2, rush: null,
+      status: 'angenommen', finishedDay: null, supply: null, machineId: null, begun: false, parts: [], half: [], scrap: 0,
+    };
+    game.orders.orders.push(order);
+    game.startOrder(order.id);
+    game.materials.add(EXAMPLE_MATERIAL_ID, 25, 1000);
+    game.bookMaterial(game.materials.items.find((i) => i.length === 1000 && !i.end)!.id, 1);
+    const s = game.session;
+    const run = () => {
+      if (s.door === 'offen') s.toggleDoor();
+      expect(s.setMode('AUTO').ok).toBe(true);
+      s.single = 'aus';
+      s.tempo = 20;
+      let start = s.ncStart();
+      if (start.ok && s.run?.state !== 'laeuft') start = s.ncStart();
+      expect(start.ok, start.message).toBe(true);
+      for (let i = 0; i < 40000 && s.run?.state === 'laeuft'; i++) s.update(0.05);
+      expect(s.run?.state).toBe('fertig');
+      s.toggleDoor();
+    };
+    const open = (id: string, program: Program) => {
+      game.enterMachine();
+      game.prepareJob('distanzbolzen', order.id);
+      s.loadJob({ id, program, materialId: EXAMPLE_MATERIAL_ID, part: findPart('distanzbolzen') });
+      s.setMode('JOG');
+      if (s.door !== 'offen') s.toggleDoor();
+    };
+    const zeroHalf = () => {
+      s.toggleDoor();
+      const gap = s.realGap()!;
+      expect(s.setZeroManual(gap.Z + (s.clamp!.knownAllowance ?? 1)).ok).toBe(true);
+    };
+    // 1. Spannung von der Stange bis auf den Messplatz
+    open('t3-1', createTutorialT3Setup1());
+    expect(s.clampBlank('stange', s.requiredProtrusion).ok).toBe(true);
+    s.toggleDoor();
+    expect(s.setZeroAuto().ok).toBe(true);
+    run();
+    expect(s.takePart().ok).toBe(true);
+    return { game, s, order, run, open, zeroHalf };
+  };
+
+  it('legt das Teil mit der gleichen Seite vorn weg und spannt es so wieder', () => {
+    const { s } = setup();
+    const drawn = s.inspection!.stock;
+    s.decide('gleich');
+    const half = s.halfPartsOf('distanzbolzen')[0]!;
+    expect(half).toMatchObject({ turned: false, setups: 1 });
+    // gleiche Seite: die Planfläche der 1. Spannung ist wieder vorn
+    expect(halfInClamp(half).diameterAt(-0.5)).toBeCloseTo(drawn.diameterAt(-0.5)!, 2);
+    expect(turnAround(drawn).diameterAt(-0.5)).not.toBeCloseTo(drawn.diameterAt(-0.5)!, 2);
+  }, 120000);
+
+  it('zählt die Spannungen weiter, auch in die 3. Spannung, und hält Lage und Zahl im Spielstand', () => {
+    const { game, s, run, open, zeroHalf } = setup();
+    s.decide('spannung1');
+    expect(s.halfPartsOf('distanzbolzen')[0]).toMatchObject({ turned: true, setups: 1 });
+    // 2. Spannung umgedreht
+    open('t3-2', createTutorialT3Setup2());
+    expect(s.clampBlank('halbfertig').ok).toBe(true);
+    zeroHalf();
+    run();
+    expect(s.takePart().ok).toBe(true);
+    expect(s.inspection!.side).toBe(2);
+    s.decide('gleich');
+    expect(s.halfPartsOf('distanzbolzen')[0]).toMatchObject({ turned: true, setups: 2 });
+    // Spielstand: Lage und Zahl bleiben
+    game.syncOrder();
+    const loaded = newGame(parseSave(JSON.stringify(createSave(game))));
+    loaded.prepareJob('distanzbolzen', 960);
+    expect(loaded.session.halfPartsOf('distanzbolzen')[0]).toMatchObject({ turned: true, setups: 2 });
+    // 3. Spannung mit der gleichen Seite vorn
+    open('t3-2', createTutorialT3Setup2());
+    expect(s.clampBlank('halbfertig').ok).toBe(true);
+    zeroHalf();
+    run();
+    expect(s.takePart().ok).toBe(true);
+    expect(s.inspection!.side).toBe(3);
+  }, 120000);
+
+  it('bietet die Lektion „Noch eine Spannung“ an, sobald so ein Teil bereitliegt', () => {
+    const { game, s } = setup();
+    expect(extraSetup(game)).toBeNull();
+    s.decide('gleich');
+    expect(extraSetup(game)).toEqual({ setups: 1, turned: false });
+  }, 120000);
 });

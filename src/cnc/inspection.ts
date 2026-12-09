@@ -27,7 +27,8 @@ export interface PartInspection {
   nr: number;
   partId: string;
   /** aus der 1. oder der 2. Spannung */
-  side: 1 | 2;
+  /** Spannung, aus der das Teil kommt (1, 2, 3 …) */
+  side: number;
   /** true = alle Maße der Zeichnung, false = nur was nach der 1. Spannung fertig sein soll */
   full: boolean;
   /** Vorschlag von Heinz, ob das Teil fertig ist */
@@ -146,7 +147,7 @@ export interface NextStep {
 }
 
 /** Vorschlag allein nach der Geometrie: Butzen, Längenaufmaß, fehlende Merkmale hinten, raue Rückseite */
-export function suggestNext(part: PartDefinition, stock: StockProfile, side: 1 | 2 = 1): NextStep {
+export function suggestNext(part: PartDefinition, stock: StockProfile, side = 1): NextStep {
   const reasons: string[] = [];
   if (!part.nubAllowed && stock.nub('hinten') > 0) reasons.push('hinten steht noch der Butzen');
   const results = measurePart(part, stock);
@@ -219,12 +220,12 @@ export function readingsOf(inspection: PartInspection): Record<string, number> {
   return readings;
 }
 
-export function createInspection(nr: number, part: PartDefinition, side: 1 | 2, stock: StockProfile, measured?: Readonly<Record<string, number>>): PartInspection {
+export function createInspection(nr: number, part: PartDefinition, side: number, stock: StockProfile, measured?: Readonly<Record<string, number>>): PartInspection {
   const next = suggestNext(part, stock, side);
-  const full = side === 2 || next.finished;
+  const full = side >= 2 || next.finished;
   const { truth, surfaces, bad, form } = judgeAll(part, full, stock);
   const rows: ProtocolRow[] = truth.map((t) => ({ dimension: t.dimension, lowerLimit: t.lowerLimit, upperLimit: t.upperLimit, reading: null, status: null }));
-  if (side === 2 && measured) carryOver(part, rows, measured);
+  if (side >= 2 && measured) carryOver(part, rows, measured);
   return {
     nr,
     partId: part.id,

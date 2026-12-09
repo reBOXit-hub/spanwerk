@@ -116,13 +116,24 @@ export interface SavedZeros {
 export type ZeroState = 'fehlt' | 'fremd' | 'ok';
 
 /** Entscheidung am Messplatz: nach dieser Spannung umspannen, ganz fertig oder Ausschuss */
-export type PartDecision = 'spannung1' | 'fertig' | 'ausschuss';
+/** spannung1 = neu spannen, umgedreht; gleich = neu spannen, gleiche Seite vorn */
+export type PartDecision = 'spannung1' | 'gleich' | 'fertig' | 'ausschuss';
 
 /** Halbfertiges Teil für die 2. Spannung: Profil, gemessenes Aufmaß und die Messwerte der 1. Spannung */
 export interface HalfPartData {
+  /** in der Lage der Zeichnung, Planfläche bei z = 0 */
   stock: StockProfile;
   allowance: number | null;
   measured?: Record<string, number>;
+  /** Beim nächsten Spannen umgedreht zur Zeichnung (Rückseite vorn); fehlt bei älteren Ständen = umgedreht */
+  turned: boolean;
+  /** Spannungen, die das Teil schon hinter sich hat */
+  setups: number;
+}
+
+/** Ein Halbteil in der Lage, in der es gespannt wird (Planfläche vorn bei z = 0) */
+export function halfInClamp(half: Pick<HalfPartData, 'stock' | 'turned'>): StockProfile {
+  return half.turned ? turnAround(half.stock) : half.stock.shifted(-(half.stock.faceFront() ?? half.stock.zEnd));
 }
 
 export type SessionEvent =
@@ -159,6 +170,8 @@ export interface BenchItem {
   job: string;
   /** kam aus einem vollständigen Programmlauf */
   complete: boolean;
+  /** war umgedreht zur Zeichnung gespannt (fehlt bei älteren Ständen: aus der Spannung geschlossen) */
+  turned?: boolean;
 }
 /** freier Abstand zum ausgeklappten Messtaster beim Schwenken */
 const PROBE_CLEARANCE = 6;
@@ -250,7 +263,9 @@ export class MachineSession {
   /** eingefahrene Programme (Kennung → Programmtext) */
   private readonly proven = new Map<string, string>();
   /** Das Teil, das gerade entnommen wird, kam aus der 1. oder der 2. Spannung */
-  private benchSide: 1 | 2 = 1;
+  private benchSide = 1;
+  /** Das Teil, das gerade entnommen wird, war umgedreht zur Zeichnung gespannt */
+  private benchTurned = false;
   private cutAge = 0;
   private lastFree = { x: HOME.x as number, z: HOME.z as number };
   private runSnapshot: { stock: StockProfile; touched: boolean; pos: { x: number; z: number }; toolId: string | null } | null = null;
@@ -923,7 +938,10 @@ export class MachineSession {
     return { ok: true, message: `Nullpunkt gesetzt: Z0 liegt um das Bearbeitungsmaß ${fmt(Math.abs(zb))} mm vor den Backen.` };
   }
 
-  /** Von Hand: Die Schneide steht am angekratzten Werkstück, value = Aufmaß an dieser Stelle. */
+  /**
+   * Von Hand: value = Z-Wert, an dem die Schneide gerade steht. Angekratzt ist das das Aufmaß, das noch
+   * übersteht; ohne Ankratzen der mit dem Lineal gemessene Abstand zur Planfläche plus Aufmaß.
+   */
   setZeroManual(value: number): CommandResult {
     const ready = this.ready();
     if (!ready.ok) return ready;
@@ -931,13 +949,13 @@ export class MachineSession {
     if (!this.job || !this.clamp) return { ok: false, message: 'Es ist kein Werkstück gespannt.' };
     if (!tool) return { ok: false, message: 'Wähle zuerst mit T, S, M ein Werkzeug.' };
     if (!Number.isFinite(value)) return { ok: false, message: 'Trage den Z-Wert als Zahl ein, z. B. 0,5.' };
-    if (!this.contact || Math.abs(this.contact.z - this.pos.z) > 1e-6) {
-      return { ok: false, message: 'Noch nicht angekratzt: Fahre mit dem Handrad in −Z an die Planfläche, bis Späne fliegen. Danach Z nicht mehr bewegen.' };
-    }
+    const scratched = this.contact !== null && Math.abs(this.contact.z - this.pos.z) < 1e-6;
     this.storeZero(this.pos.z - tool.lengthZ - tool.wearZ - value, 'manuell');
-    this.book('Nullpunkt angekratzt', ACTION_MINUTES.nullpunktManuell);
+    this.book(scratched ? 'Nullpunkt angekratzt' : 'Nullpunkt eingegeben', ACTION_MINUTES.nullpunktManuell);
     const note = tool.measured ? '' : ` Achtung: ${tool.id} ist nicht vermessen, der Nullpunkt stimmt nur für dieses Werkzeug.`;
-    return { ok: true, message: `Nullpunkt gesetzt: Hier ist Z = ${fmt(value)}.${note}` };
+    // Ohne Ankratzen ist der Wert nur so genau wie das Lineal (0,5 mm): Planen holt das wieder ein
+    const coarse = scratched ? '' : ' Ohne Ankratzen ist er nur so genau wie dein Messwert; beim Lineal sind das 0,5 mm. Plane mit etwas Aufmaß, dann stimmt die Länge.';
+    return { ok: true, message: `Nullpunkt gesetzt: Hier ist Z = ${fmt(value)}.${coarse}${note}` };
   }
 
   private storeZero(z: number, source: 'auto' | 'manuell'): void {
@@ -1002,7 +1020,7 @@ export class MachineSession {
 
   /** Ganzer Zustand der Maschine. Ein laufendes Programm wird so gesichert, wie es vor NC-Start war. */
   saveState(): SavedMachine {
-    const half = (h: HalfPartData): SavedHalf => ({ stock: h.stock.saveRaw(), allowance: h.allowance, ...(h.measured ? { measured: { ...h.measured } } : {}) });
+    const half = (h: HalfPartData): SavedHalf => ({ stock: h.stock.saveRaw(), allowance: h.allowance, turned: h.turned, setups: h.setups, ...(h.measured ? { measured: { ...h.measured } } : {}) });
     const snap = this.runSnapshot;
     const before = this.busy ? snap : null;
     const c = this.clamp;
@@ -1042,7 +1060,7 @@ export class MachineSession {
       benchJob: '',
       benchSide: this.benchSide,
       partComplete: this.partComplete,
-      benchList: this.bench.map((b) => ({ inspection: saveInspection(b.inspection), job: b.job, complete: b.complete })),
+      benchList: this.bench.map((b) => ({ inspection: saveInspection(b.inspection), job: b.job, complete: b.complete, turned: b.turned ?? b.inspection.side >= 2 })),
       benchIndex: this.benchIndex,
       parts: this.parts.slice(-60).map(saveInspection),
       halves: [...this.halfParts].filter(([, list]) => list.length > 0).map(([partId, list]) => ({ partId, list: list.map(half) })),
@@ -1059,7 +1077,7 @@ export class MachineSession {
   restoreState(saved: SavedMachine, supply: MachineSupply | null, job: MachineJob | null): void {
     const halfOf = (h: SavedHalf) => {
       const stock = StockProfile.loadRaw(h.stock);
-      return stock ? [{ stock, allowance: h.allowance, ...(h.measured ? { measured: { ...h.measured } } : {}) }] : [];
+      return stock ? [{ stock, allowance: h.allowance, turned: h.turned ?? true, setups: h.setups ?? 1, ...(h.measured ? { measured: { ...h.measured } } : {}) }] : [];
     };
     this.supply = supply;
     this.clampKey = saved.clampKey;
@@ -1097,10 +1115,10 @@ export class MachineSession {
     const fallen = saved.fallen ? StockProfile.loadRaw(saved.fallen.stock) : null;
     this.fallen = saved.fallen && fallen ? { stock: fallen, z: saved.fallen.z } : null;
     const old = saved.bench ? loadInspection(saved.bench) : null;
-    this.bench = old ? [{ inspection: old, job: saved.benchJob, complete: saved.partComplete }] : [];
+    this.bench = old ? [{ inspection: old, job: saved.benchJob, complete: saved.partComplete, turned: old.side >= 2 }] : [];
     for (const b of saved.benchList ?? []) {
       const inspection = loadInspection(b.inspection);
-      if (inspection) this.bench.push({ inspection, job: b.job, complete: b.complete });
+      if (inspection) this.bench.push({ inspection, job: b.job, complete: b.complete, turned: b.turned ?? inspection.side >= 2 });
     }
     this.benchIndex = Math.min(saved.benchIndex ?? 0, Math.max(0, this.bench.length - 1));
     this.benchSide = saved.benchSide;
@@ -1207,7 +1225,7 @@ export class MachineSession {
   halfPreview(): StockProfile | null {
     const own = this.job?.part ? this.halfParts.get(this.job.part.id)?.[0] : undefined;
     if (!this.job || !own) return null;
-    return clampHalfPart(this.job.program.header, turnAround(own.stock), 0, this.insertProtrusion('halbfertig'), this.stopFor('halbfertig')?.back ?? null).stock;
+    return clampHalfPart(this.job.program.header, halfInClamp(own), 0, this.insertProtrusion('halbfertig'), this.stopFor('halbfertig')?.back ?? null).stock;
   }
 
   /** Steckt im Futter etwas, das man mit der Hand herausnimmt (statt neu zu spannen)? */
@@ -1290,7 +1308,7 @@ export class MachineSession {
     if (kind === 'stange' && !this.fitsSpindle) return { ok: false, message: `Ø ${fmt(diameter)} passt nicht durch den Spindeldurchlass (Ø ${this.machine.spindleBore}). Spann ein gesägtes Stück.` };
     const half = kind === 'halbfertig';
     const owned = half && this.job.part ? this.halfParts.get(this.job.part.id)?.[0] : undefined;
-    if (half && this.supply && !owned) return { ok: false, message: 'Für die 2. Spannung liegt noch kein Teil bereit. Fertige zuerst ein Teil und verwende es als „1. Spannung fertig“.' };
+    if (half && this.supply && !owned) return { ok: false, message: 'Für eine weitere Spannung liegt noch kein Teil bereit. Fertige zuerst ein Teil und leg es am Messplatz mit „Neu spannen“ zurück.' };
     const size = this.blankLength(kind) ?? 0;
     if (kind === 'gesaegt' && this.supply && size <= 0) return { ok: false, message: 'Für diesen Auftrag liegt kein Material mehr an der Maschine. Buch im ERP neues an die Maschine.' };
     if (kind !== 'stange' && size < 10) return { ok: false, message: `Das Teil ist nur ${fmt(size, 1)} mm lang, das lässt sich nicht spannen.` };
@@ -1301,7 +1319,7 @@ export class MachineSession {
     const last = this.lastClamp;
     const sameStop = kind === 'stange' ? last !== null && last.kind === kind && Math.abs(last.protrusion - protrusion) < 1e-9 : stop !== null;
     const keepsZero = this.zero !== null && this.zero.clampId > 0 && kind === 'stange' && last?.kind === 'stange' && this.zero.source === 'auto';
-    const halfStock = half ? (owned ? turnAround(owned.stock) : sampleHalfPart(this.job.part, h)) : null;
+    const halfStock = half ? (owned ? halfInClamp(owned) : sampleHalfPart(this.job.part, h)) : null;
     let bar: Bar | null = null;
     if (kind === 'stange') {
       // ein eingelegtes Stück kommt zuerst zurück zum Material
@@ -1354,7 +1372,10 @@ export class MachineSession {
     if (this.bench.length >= BENCH_PLACES) return { ok: false, message: `Auf dem Messplatz liegen schon ${BENCH_PLACES} Teile. Entscheide zuerst über eins davon.` };
     let made: MadePart | null;
     let carried: Record<string, number> | undefined;
-    this.benchSide = this.clamp?.kind === 'halbfertig' ? 2 : 1;
+    // Halbteil: eine Spannung mehr als bisher, in der Lage, in der es gespannt war (Musterteil: 2. Spannung, umgedreht)
+    const own = this.clamp?.kind === 'halbfertig' ? (this.ownHalf?.part ?? { turned: true, setups: 1 }) : null;
+    this.benchSide = own ? own.setups + 1 : 1;
+    this.benchTurned = own?.turned ?? false;
     this.partComplete = this.clamp?.finished ?? false;
     if (this.fallen) {
       made = { stock: this.fallen.stock, separated: true };
@@ -1370,7 +1391,8 @@ export class MachineSession {
       // was in der 1. Spannung schon gemessen wurde, kommt mit auf den Messplatz
       carried = this.clamp.kind === 'halbfertig' ? this.ownHalf?.part.measured : undefined;
       this.ownHalf = null;
-      this.bar = null;
+      // Nur das Teil kommt heraus. Eine Stange, die beim Einlegen eines Halbteils oder gesägten Stücks
+      // in die Spindel zurückgerutscht ist, bleibt dort (bei einer gespannten Stange ist this.bar ohnehin leer).
       this.clamp = null;
     }
     return this.toBench(made, carried);
@@ -1398,6 +1420,7 @@ export class MachineSession {
     clamp.finished = false;
     this.partComplete = false;
     this.benchSide = 1;
+    this.benchTurned = false;
     this.book('Teil abgesägt', ACTION_MINUTES.absaegen);
     this.onAction('absaegen');
     return this.toBench({ stock: part.shifted(-part.zEnd), separated: true });
@@ -1417,10 +1440,10 @@ export class MachineSession {
       if (!part && this.partComplete) this.prove();
       return { ok: true, message: 'Teil entnommen. Für dieses Programm gibt es keine Prüfmaße.', part: made };
     }
-    // Seite 2 wurde umgedreht gespannt; gemessen wird in der Lage der Zeichnung
-    const asDrawn = this.benchSide === 2 ? turnAround(made.stock) : made.stock;
+    // War das Teil umgedreht gespannt, wird es für die Messung zurückgedreht: gemessen wird in der Lage der Zeichnung
+    const asDrawn = this.benchTurned ? turnAround(made.stock) : made.stock;
     const nr = this.parts.length + this.bench.length + 1;
-    this.bench.push({ inspection: createInspection(nr, part, this.benchSide, asDrawn, carried), job: this.job.id, complete: this.partComplete });
+    this.bench.push({ inspection: createInspection(nr, part, this.benchSide, asDrawn, carried), job: this.job.id, complete: this.partComplete, turned: this.benchTurned });
     this.benchIndex = this.bench.length - 1;
     const others = this.bench.length - 1;
     return { ok: true, part: made, message: others > 0 ? `Teil liegt am Messplatz (dort liegen jetzt ${this.bench.length} Teile).` : 'Teil liegt am Messplatz.' };
@@ -1482,9 +1505,11 @@ export class MachineSession {
     if (decision !== 'ausschuss') {
       // nur ein ganz durchgelaufenes Programm gilt als eingefahren
       if (item.complete && item.job === this.job.id) this.prove();
-      if (decision === 'spannung1' && part) {
+      if ((decision === 'spannung1' || decision === 'gleich') && part) {
         const list = this.halfParts.get(part.id) ?? [];
-        list.push({ stock: inspection.stock, allowance: measuredAllowance(inspection), measured: readingsOf(inspection) });
+        // umdrehen: die andere Seite kommt nach vorn; gleiche Seite: wie zuletzt gespannt
+        const turned = decision === 'spannung1' ? !(item.turned ?? false) : (item.turned ?? false);
+        list.push({ stock: inspection.stock, allowance: measuredAllowance(inspection), measured: readingsOf(inspection), turned, setups: inspection.side });
         this.halfParts.set(part.id, list);
       }
       this.onPart(inspection, inspection.finished);
@@ -1607,6 +1632,16 @@ export class MachineSession {
     return { X: p.X / 2 - blank.maxR, Z: p.Z - blank.front };
   }
 
+  /** Wo die Schneide beim letzten Ablesen des Lineals stand */
+  private rulerAt: { x: number; z: number; toolId: string | null } | null = null;
+
+  /** Lineal-Wert, der noch zur jetzigen Lage der Schneide passt (sonst null) */
+  rulerHere(axis: Axis): number | null {
+    const at = this.rulerAt;
+    if (!at || at.toolId !== this.toolId || Math.abs(at.x - this.pos.x) > 1e-6 || Math.abs(at.z - this.pos.z) > 1e-6) return null;
+    return this.ruler[axis];
+  }
+
   /** Lineal anlegen: liest auf 0,5 mm genau ab und merkt sich den Wert. */
   readRuler(axis: Axis): number | null {
     const gap = this.canUseRuler ? this.realGap() : null;
@@ -1614,6 +1649,7 @@ export class MachineSession {
     const value = Math.round(gap[axis] * 2) / 2;
     if (this.ruler.X === null && this.ruler.Z === null) this.book('Mit dem Lineal geprüft', ACTION_MINUTES.messen);
     this.ruler[axis] = value === 0 ? 0 : value;
+    this.rulerAt = { x: this.pos.x, z: this.pos.z, toolId: this.toolId };
     this.onAction(`lineal-${axis}`);
     return this.ruler[axis];
   }

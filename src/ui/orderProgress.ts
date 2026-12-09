@@ -58,7 +58,7 @@ export const PROGRESS_CSS = `
 .mc-display.bench .mc-sub { flex:none; overflow:visible; }
 .mc-order { position:absolute; left:10px; top:20px; width:170px; z-index:2; padding:2px 4px; pointer-events:auto;
   background:#14110fd9; border:1px solid #f2c230; border-radius:2px; color:#f4efe6; font-size:8px; line-height:10px; }
-.mc-order[hidden] { display:none; }
+.mc-order[hidden], .mc-order.covered { display:none; }
 .op-tag-text { color:#c8c0b4; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .mc-choices { display:flex; flex-direction:column; gap:2px; margin-bottom:3px; }
 .mc-choice { display:flex; justify-content:space-between; gap:6px; padding:2px 5px; font:inherit; text-align:left; cursor:pointer;

@@ -64,6 +64,8 @@ interface SimRun {
   program: Program;
   materialId: string;
   partId: string;
+  /** Halbteil statt Rohteil */
+  initialStock?: StockProfile;
   result: SimulationResult;
   stock: StockProfile;
   shapes: Map<string, ToolShape>;
@@ -138,7 +140,7 @@ export class TestbenchScene extends Phaser.Scene {
       parent,
       {
         preview: (request) => this.showPreview(request),
-        startSimulation: (program, materialId, partId) => this.startSimulation(program, materialId, partId),
+        startSimulation: (program, materialId, partId, initialStock) => this.startSimulation(program, materialId, partId, DEFAULT_TEMPO, initialStock),
         simCommand: (command) => this.simCommand(command),
         leaveSimulation: () => {
           this.sim = null;
@@ -246,7 +248,7 @@ export class TestbenchScene extends Phaser.Scene {
   private showPreview(request: PreviewRequest): SimulationResult {
     this.tools = request.tools;
     this.loadedTools = request.loadedTools;
-    const options = { materialId: request.materialId, tools: this.tools, loadedTools: this.loadedTools };
+    const options = { materialId: request.materialId, tools: this.tools, loadedTools: this.loadedTools, ...(request.initialStock ? { initialStock: request.initialStock } : {}) };
     const result = simulateProgram(request.program, options);
     // Gezeichnet wird das Werkstück so, wie es nach dem gewählten Schritt aussieht
     const focus = request.focusStep;
@@ -741,8 +743,9 @@ export class TestbenchScene extends Phaser.Scene {
     materialId: string,
     partId: string,
     tempoIndex = DEFAULT_TEMPO,
+    initialStock?: StockProfile,
   ): void {
-    const result = simulateProgram(program, { materialId, tools: this.tools, loadedTools: this.loadedTools });
+    const result = simulateProgram(program, { materialId, tools: this.tools, loadedTools: this.loadedTools, ...(initialStock ? { initialStock } : {}) });
     const h = program.header;
     this.viewRect = {
       ...LAYOUT.view,
@@ -762,6 +765,7 @@ export class TestbenchScene extends Phaser.Scene {
       program,
       materialId,
       partId,
+      ...(initialStock ? { initialStock } : {}),
       result,
       stock: result.blank.clone(),
       shapes,
@@ -795,7 +799,7 @@ export class TestbenchScene extends Phaser.Scene {
     if (!sim || !sim.result.valid) return;
     switch (command) {
       case 'toggle':
-        if (sim.done) this.startSimulation(sim.program, sim.materialId, sim.partId, sim.tempoIndex);
+        if (sim.done) this.startSimulation(sim.program, sim.materialId, sim.partId, sim.tempoIndex, sim.initialStock);
         else sim.playing = !sim.playing;
         break;
       case 'slower':
@@ -813,7 +817,7 @@ export class TestbenchScene extends Phaser.Scene {
         if (!sim.playing) this.drawSim();
         break;
       case 'restart':
-        this.startSimulation(sim.program, sim.materialId, sim.partId, sim.tempoIndex);
+        this.startSimulation(sim.program, sim.materialId, sim.partId, sim.tempoIndex, sim.initialStock);
         return;
     }
     this.pushSimStatus();

@@ -8,7 +8,7 @@ import { findMaterial, MATERIALS } from '../data/materials';
 import { BAR_LENGTH, DELIVERIES, DIAMETERS, MATERIAL_PRICES, type DeliveryMode } from '../data/prices';
 import { TOOL_PRODUCTS, type ToolCategory } from '../data/toolShop';
 import { el } from './dom';
-import { mailView, ORDER_CSS, ordersView, type OrderHost } from './orderViews';
+import { machineStockView, mailView, ORDER_CSS, ordersView, type OrderHost } from './orderViews';
 import { deliveriesView, SHIPPING_CSS } from './shippingViews';
 import { purchasesView } from './purchaseView';
 import { allPlateTypes, field, materialView, selectInput, table, textInput, toolView, uiButton } from './warehouseViews';
@@ -205,7 +205,7 @@ export class PcBrowser {
       const entries = [...this.game.economy.entries].reverse();
       return [bar, table(['Buchungstag', 'Verwendungszweck', 'Betrag'], entries.map((e) => [`Tag ${e.day}`, e.label, el('span', e.amount < 0 ? 'pc-bad' : 'pc-good', formatMoney(e.amount))]), 'Keine Buchungen.')];
     }
-    return [bar, materialView(this.game, { buy: (materialId, diameter) => this.buyMaterial(materialId, diameter), changed: () => this.host.changed() }), this.catalog()];
+    return [bar, machineStockView(this.game, (result) => this.act(result)), materialView(this.game, { buy: (materialId, diameter) => this.buyMaterial(materialId, diameter), changed: () => this.host.changed() }), this.catalog()];
   }
 
   /** Alle Werkstoffe, auch ohne Bestand, mit Link zum Händler */

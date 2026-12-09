@@ -159,8 +159,8 @@ export const LESSON_6: Lesson = {
       id: 'halb', goal: 'Entscheide über das Teil', place: 'maschine', teaches: ['entscheiden', 'zwei-spannungen'],
       voll: (c) => (isScrap(c, PART)
         ? `Dieses Teil ist leider nichts geworden: ${badParts(c, PART).slice(0, 2).join(' und ')}. Das lässt sich nicht retten, also drück „Ausschuss“. Danach machen wir es noch einmal zusammen.`
-        : 'Das Teil ist noch nicht komplett, also „Teil verwenden, 1. Spannung fertig“. Es liegt dann für die zweite Seite bereit.'),
-      marks: (c) => benchMarks(c, PART, 'soft:Teil verw. 1. Spannung fertig'),
+        : 'Das Teil ist noch nicht komplett, also „Neu spannen, umdrehen“. Es liegt dann für die zweite Seite bereit.'),
+      marks: (c) => benchMarks(c, PART, 'soft:Neu spannen umdrehen'),
       done: firstDone,
       requires: ['entnehmen1'],
       fallback: lostPart,

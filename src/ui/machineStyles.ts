@@ -82,6 +82,8 @@ export const MACHINE_CSS = `
 .mc-bubble.gut { background:#d9f0cf; }
 .mc-bubble.warnung { background:#ffe3a6; }
 .mc-bubble.top { top:24px; }
+/* neben dem Auftragsschild (links oben, bis x 186): schmaler, darf dafür zwei, drei Zeilen hoch sein */
+.mc-bubble.top.beside { left:194px; width:192px; max-height:58px; }
 .mc-bubble[hidden] { display:none; }
 .mc-step.over { color:${P.alarm}; }
 .mc-note { margin-top:2px; padding:1px 3px; color:${P.night}; background:${P.white}; }

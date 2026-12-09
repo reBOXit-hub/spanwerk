@@ -54,7 +54,7 @@ import { closeDropdowns, dropdown, type DropdownOption } from './dropdown';
 import type { MachineSetup } from './toolStorage';
 import { ProgramManager } from './programManager';
 import { OffsetWindow, ToolPicker, type WindowHost } from './toolWindows';
-import type { MachineMode, MachineSession } from '../cnc/machineSession';
+import { halfInClamp, type MachineMode, type MachineSession } from '../cnc/machineSession';
 import { formatMoney } from '../core/economy';
 import type { Game } from '../core/game';
 import { partLength, partMaxDiameter, usualDiameter, type Order } from '../core/orders';
@@ -87,6 +87,8 @@ export interface PreviewRequest {
   /** alle Werkzeuge der Werkzeugtabelle und die im Revolver eingebauten */
   tools: ToolCatalog;
   loadedTools: ReadonlySet<string>;
+  /** Halbteil für eine weitere Spannung in der Lage, in der es gespannt wird (sonst Rohteil laut Programmkopf) */
+  initialStock?: StockProfile;
 }
 
 /** single = Einzelsatz an/aus, path = Bahn zeigen an/aus, tool = Werkzeug zeigen an/aus */
@@ -95,7 +97,7 @@ export type SimCommand = 'toggle' | 'slower' | 'faster' | 'finish' | 'restart' |
 export interface TestbenchEvents {
   /** Vorschau zeichnen; liefert das Simulationsergebnis für Meldungen zurück */
   preview(request: PreviewRequest): SimulationResult;
-  startSimulation(program: Program, materialId: string, partId: string): void;
+  startSimulation(program: Program, materialId: string, partId: string, initialStock?: StockProfile): void;
   simCommand(command: SimCommand): void;
   leaveSimulation(): void;
   /** Maschinenansicht betreten (true) oder verlassen (false) */
@@ -1246,7 +1248,9 @@ export class TestbenchUI {
     this.focusField = null;
     this.selected = Math.min(Math.max(this.selected, -1), this.program.steps.length);
 
+    const half = this.halfStock(this.program);
     const result = this.events.preview({
+      ...(half ? { initialStock: half } : {}),
       program: this.program,
       materialId: this.materialId,
       partId: this.partId,
@@ -1810,6 +1814,19 @@ export class TestbenchUI {
     return { workOffset: 'G54', XA, ZA: 1, ZB, ZI: ZB - (XA > BAUER_DL180.spindleBore ? JAW_DEPTH : 20), XRA: XA + 6, XT: Math.max(100, XA + 60) };
   }
 
+  /**
+   * Liegt für diese Zeichnung ein Halbteil zum Neuspannen bereit und sticht das Programm nichts ab,
+   * simuliert die Steuerung an diesem Teil, so wie es gespannt wird (umgedreht oder gleiche Seite).
+   * Die Planfläche liegt dabei bei ZA, wie nach dem Ankratzen mit dem Aufmaß.
+   */
+  private halfStock(program: Program): StockProfile | undefined {
+    if (!this.partId || program.steps.some((s) => s.kind === 'stechen' && s.operation === 'abstechen')) return undefined;
+    const half = this.session.halfPartsOf(this.partId)[0];
+    if (!half) return undefined;
+    const clamped = halfInClamp(half);
+    return clamped.shifted(program.header.ZA - (clamped.faceFront() ?? 0));
+  }
+
   /** Bearbeitet das Programm die Rückseite? Ohne Abstich entscheidet, welche Lage besser zur Zeichnung passt. */
   private looksLikeSecondSide(part: PartDefinition, raw: StockProfile): boolean {
     if (this.program.steps.length === 0 || this.program.steps.some((s) => s.kind === 'stechen' && s.operation === 'abstechen')) return false;
@@ -2271,7 +2288,9 @@ export class TestbenchUI {
     const { program, bad } = this.buildDraft();
     for (const [key, input] of this.inputs) input.classList.toggle('dt-bad', bad.includes(key));
 
+    const half = this.halfStock(program);
     const result = this.events.preview({
+      ...(half ? { initialStock: half } : {}),
       program,
       materialId: this.materialId,
       partId: this.partId,
@@ -2368,7 +2387,8 @@ export class TestbenchUI {
   // ------------------------------------------------------------ Simulation
 
   private startSimulation(): void {
-    this.events.startSimulation(this.program, this.materialId, this.partId);
+    const half = this.halfStock(this.program);
+    this.events.startSimulation(this.program, this.materialId, this.partId, ...(half ? [half] : []));
   }
 
   /** Wird von der Szene aufgerufen, wenn die Simulation beginnt. */

@@ -149,6 +149,8 @@ export class Game {
       if (!this.teaching) this.orders.startFirstDay(this.clock.day);
     }
     if (save?.machine) this.restoreMachine(save);
+    // ältere Spielstände: Material, das kein gebuchter Auftrag mehr braucht, lag vergessen an der Maschine
+    this.releaseUnused();
   }
 
   /** Maschine so herrichten, wie sie beim Speichern war */
@@ -158,9 +160,18 @@ export class Game {
     this.attached = order?.status === 'maschine' ? order : null;
     const file = this.library.managerPrograms.find((f) => f.id === saved.jobId);
     const job = file ? { id: file.id, program: file.program, materialId: file.materialId, part: findPart(file.partId) } : null;
-    const supply = this.attached ? this.supplyFor(this.attached) : null;
+    // genau der Posten, aus dem die Stange in der Spindel stammt; ältere Stände raten über den Auftrag
+    const index = save.supplyIndex ?? null;
+    const stored = index !== null ? (this.machineStock[index] ?? null) : null;
+    const supply = stored ?? (this.attached ? this.supplyFor(this.attached) : null);
     this.session.restoreState(saved, supply, job);
-    this.session.missingMaterial = this.attached && !supply ? this.noMaterialText(this.attached) : null;
+    // ältere Stände: Stange in der Spindel ohne Posten, aber aus dem Werkstoff des Auftrags: wieder als Material führen
+    const part = this.attached ? findPart(this.attached.partId) : undefined;
+    const diameter = saved.bar?.diameter ?? (saved.clamp?.kind === 'stange' ? saved.clamp.gripDiameter : null);
+    if (save.supplyIndex === undefined && !supply && part && diameter !== null && saved.barMaterial === part.material && this.session.materialInside()) {
+      this.session.supply = this.stockEntry(saved.barMaterial, diameter);
+    }
+    this.session.missingMaterial = this.attached && !this.session.supply ? this.noMaterialText(this.attached) : null;
   }
 
   // ------------------------------------------------------------ Tutorial
@@ -332,12 +343,33 @@ export class Game {
     return result.ok ? { ok: true, message: `${result.message.replace(/ gebucht\.$/, '')} gebucht, passend für ${order.number}.` } : result;
   }
 
-  /** Einen Posten von der Maschine zurück ins Lager; was gerade gespannt ist, bleibt in der Maschine */
+  /**
+   * Einen Posten von der Maschine zurück ins Lager. Steckt davon noch eine Stange in der Spindel und
+   * wird gerade nichts bearbeitet, kommt sie mit heraus; nur ein angefangenes Teil bleibt in der Maschine.
+   */
   returnStock(entry: MachineSupply): void {
+    const s = this.session;
+    if (entry === s.supply && !s.busy && !s.partInWork) this.detach();
     for (const p of entry.pieces) if (p.length >= MIN_PIECE) this.materials.add(entry.materialId, entry.diameter, p.length, p.count, p.end);
     entry.pieces = [];
-    if (entry !== this.session.supply) this.machineStock = this.machineStock.filter((m) => m !== entry);
+    if (entry !== s.supply) this.machineStock = this.machineStock.filter((m) => m !== entry);
     this.refreshMaterial();
+  }
+
+  /** Posten, der gerade in der Maschine steckt (zum Speichern); null = freies Übungsmaterial */
+  get supplyIndex(): number | null {
+    this.adoptSupply();
+    const index = this.session.supply ? this.machineStock.indexOf(this.session.supply) : -1;
+    return index >= 0 ? index : null;
+  }
+
+  /**
+   * Die Maschine arbeitet mit einem Posten, der nicht mehr in der Liste steht (darf nicht vorkommen):
+   * wieder aufnehmen, sonst ginge die Stange in der Spindel verloren.
+   */
+  adoptSupply(): void {
+    const supply = this.session.supply;
+    if (supply && !this.machineStock.includes(supply)) this.machineStock.push(supply);
   }
 
   /** Material, das zu diesem Auftrag passt, zurück ins Lager legen */
@@ -348,6 +380,7 @@ export class Game {
 
   /** Material, das kein gebuchter Auftrag mehr braucht, kommt zurück ins Lager */
   private releaseUnused(): void {
+    this.adoptSupply();
     for (const entry of [...this.machineStock]) {
       const needed = this.orders.atMachine.some((o) => {
         const part = findPart(o.partId);
@@ -413,7 +446,7 @@ export class Game {
     this.session.setSupply(supply);
     this.session.setHalfParts(order.partId, order.half.flatMap((h) => {
       const stock = StockProfile.loadEnd(h.profile);
-      return stock ? [{ stock, allowance: h.allowance, ...(isReadings(h.measured) ? { measured: h.measured } : {}) }] : [];
+      return stock ? [{ stock, allowance: h.allowance, turned: h.turned ?? true, setups: h.setups ?? 1, ...(isReadings(h.measured) ? { measured: h.measured } : {}) }] : [];
     }));
     this.attached = order;
   }
@@ -430,6 +463,8 @@ export class Game {
       return;
     }
     this.detach();
+    // Material, das nach einem fertigen Auftrag noch an der Maschine hing, kommt jetzt ins Lager
+    this.releaseUnused();
   }
 
   get attachedOrder(): Order | null {
@@ -450,7 +485,7 @@ export class Game {
   syncOrder(): void {
     const order = this.attached;
     if (!order) return;
-    order.half = this.session.halfPartsOf(order.partId).map((h) => ({ profile: h.stock.saveWhole(), allowance: h.allowance, ...(h.measured ? { measured: h.measured } : {}) }));
+    order.half = this.session.halfPartsOf(order.partId).map((h) => ({ profile: h.stock.saveWhole(), allowance: h.allowance, turned: h.turned, setups: h.setups, ...(h.measured ? { measured: h.measured } : {}) }));
   }
 
   private detach(): void {

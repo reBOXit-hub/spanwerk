@@ -202,6 +202,9 @@ describe('Programmprüfung', () => {
     exact.X2 = 15;
     exact.Z0 = -20;
     exact.B = width;
+    // so schmal wie die Schneide: kein Platz für Aufmaß an den Wänden, also in einem Zug
+    expect(validateProgram(stechenProgram(exact)).some((issue) => issue.severity === 'fehler' && issue.field === 'UZ')).toBe(true);
+    exact.UZ = 0;
     expect(validateProgram(stechenProgram(exact)).filter((issue) => issue.severity === 'fehler')).toEqual([]);
 
     exact.Z0 = header.ZB + width - 0.1;

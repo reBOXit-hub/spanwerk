@@ -1,5 +1,5 @@
 import { TAP_CHAMFER_PITCHES, TOOL_CATALOG, type ToolCatalog, type ToolData } from '../data/tools';
-import { contourFor, drillTipZ, type AbspanenStep, type BohrenStep, type EdgeTreatment, type FreistichStep, type GewindeBohrenStep, type GewindeStep, type KonturAbspanenStep, type KonturStechenStep, type KonturStep, type Program, type ProgramHeader, type SpeedMode, type StechenStep } from './program';
+import { contourFor, drillTipZ, grooveMachining, type AbspanenStep, type BohrenStep, type EdgeTreatment, type FreistichStep, type GewindeBohrenStep, type GewindeStep, type KonturAbspanenStep, type KonturStechenStep, type KonturStep, type Program, type ProgramHeader, type SpeedMode, type StechenStep } from './program';
 import { offsetPath, reachableProfile, resolveContour, roughPasses, turnedPoints, type Pt } from './contour';
 import { shoulderProfile } from './partBuilder';
 import { threadInsertRadius } from '../data/norms';
@@ -412,7 +412,10 @@ function abspanenLaengs(b: PathBuilder, h: ProgramHeader, real: AbspanenStep): v
   b.approach(zStart, rAbove);
   if (roughing) {
     const inner = activeTreatment(s.edges, 1);
-    for (const depth of splitCuts(R0 - R1, s.infeed)) {
+    // Fase/Radius an der Schulter: Der letzte Schnitt fährt sie mit Aufmaß gleich mit, statt danach noch einmal ganz entlang
+    const withCorners = [1, 2].some((i) => activeTreatment(s.edges, i));
+    const cuts = splitCuts(R0 - R1, s.infeed);
+    for (const depth of withCorners ? cuts.slice(0, -1) : cuts) {
       const rc = R0 - depth + rho;
       const zStop = zEnd + cornerClearance(inner, R0 - depth - R1);
       b.rapid(zStart, rc);
@@ -421,10 +424,11 @@ function abspanenLaengs(b: PathBuilder, h: ProgramHeader, real: AbspanenStep): v
       b.cut(zStop + h.SC, rc + h.SC);
       b.rapid(zStart, rc + h.SC);
     }
-    b.rapid(zStart, rAbove);
+    if (withCorners) laengsFinish(b, h, real, s, R0, R1, Z1);
+    else b.rapid(zStart, rAbove);
+  } else {
+    laengsFinish(b, h, real, s, R0, R1, Z1);
   }
-  // Schlichten, oder nach dem Schruppen die Fasen und Radien mit Aufmaß nachfahren
-  if (!roughing || [0, 1, 2].some((i) => activeTreatment(s.edges, i))) laengsFinish(b, h, real, s, R0, R1, Z1);
 
   applyFrontEdge(b, h, s, R1 + rho);
 }
@@ -487,7 +491,11 @@ function abspanenPlan(b: PathBuilder, h: ProgramHeader, real: AbspanenStep): voi
   b.approach(zAbove, rStart);
   if (roughing) {
     const inner = !toCenter ? activeTreatment(s.edges, 1) : null;
-    for (const depth of splitCuts(s.Z0 - Z1, s.infeed)) {
+    // Fasen/Radien: Der letzte Schnitt fährt sie mit Aufmaß gleich mit (wie beim Schlichten), statt danach
+    // noch einmal über die ganze Fläche bis zur Mitte zu fahren
+    const withCorners = frameCorners(real, frame, real.X1, real.Z1).some((c) => activeTreatment(s.edges, c.index));
+    const cuts = splitCuts(s.Z0 - Z1, s.infeed);
+    for (const depth of withCorners ? cuts.slice(0, -1) : cuts) {
       const zc = s.Z0 - depth + rho;
       const rStop = rEnd + cornerClearance(inner, s.Z0 - depth - Z1);
       b.rapid(zc, rStart);
@@ -496,10 +504,11 @@ function abspanenPlan(b: PathBuilder, h: ProgramHeader, real: AbspanenStep): voi
       b.cut(zc + h.SC, rStop + h.SC);
       b.rapid(zc + h.SC, rStart);
     }
-    b.rapid(zAbove, rStart);
+    if (withCorners) planFinish(b, h, real, R0, R1, Z1);
+    else b.rapid(zAbove, rStart);
+  } else {
+    planFinish(b, h, real, R0, R1, Z1);
   }
-  // Schlichten, oder nach dem Schruppen die Fasen und Radien mit Aufmaß nachfahren
-  if (!roughing || frameCorners(real, frame, real.X1, real.Z1).some((c) => activeTreatment(s.edges, c.index))) planFinish(b, h, real, R0, R1, Z1);
 }
 
 /**
@@ -660,9 +669,14 @@ function applyFrontEdge(b: PathBuilder, h: ProgramHeader, s: AbspanenStep, finis
   })) b.cut(point.z, point.r);
 }
 
-function stechen(b: PathBuilder, h: ProgramHeader, s: StechenStep, cuttingWidth: number): void {
+function stechen(b: PathBuilder, h: ProgramHeader, real: StechenStep, cuttingWidth: number): void {
   const rho = b.noseRadius;
   const half = cuttingWidth / 2;
+  const groove = real.operation === 'einstechen' ? grooveMachining(real) : null;
+  // Schruppen mit Aufmaß: gerechnet wird am kleineren Einstich (Wände um UZ nach innen, Grund um UX höher)
+  const s: StechenStep = groove && groove.machining === 'schruppen'
+    ? { ...real, Z0: real.Z0 - groove.UZ, B: real.B - 2 * groove.UZ, X2: real.X2 + 2 * groove.UX }
+    : real;
   const rOuter = s.X1 / 2 + rho;
   const rEnd = s.X2 / 2 + rho;
   const corners = edgeCorners(s, cuttingWidth);
@@ -674,15 +688,22 @@ function stechen(b: PathBuilder, h: ProgramHeader, s: StechenStep, cuttingWidth:
   /** Konturpunkt an einer Wand → Mitte der Schneide (die Flanke zur Materialseite liegt an der Wand) */
   const toCenter = (p: PathPoint, side: -1 | 1): PathPoint => ({ z: p.z - side * half, r: p.r + rho });
 
-  /** Außenkante brechen: von oben an die Fläche, entlang Fase/Radius bis an die Wand, wieder heraus */
-  const cutOuter = (index: number) => {
+  /** Außenkante: von oben an die Fläche und entlang Fase/Radius bis an die Wand (Konturpunkte, ohne Versatz) */
+  const outerPoints = (index: number): PathPoint[] => {
     const edge = treated(index);
-    if (!edge) return;
+    if (!edge) return [];
     const { start, end, center } = cornerContour(edge.corner, edge.treatment.value);
     const side = edge.corner.side;
     // im Vorschub von außen anfahren: Das Teil ist oft ein paar Hundertstel dicker als X1
     const lead = { z: start.z + (edge.treatment.mode === 'chamfer' ? side * h.SC : 0), r: start.r + h.SC };
-    const points = [lead, start, ...cornerPoints(start, end, edge.treatment.mode, edge.treatment.value, center)].map((p) => toCenter(p, side));
+    return [lead, start, ...cornerPoints(start, end, edge.treatment.mode, edge.treatment.value, center)];
+  };
+
+  /** Außenkante brechen: von oben an die Fläche, entlang Fase/Radius bis an die Wand, wieder heraus */
+  const cutOuter = (index: number) => {
+    const edge = treated(index);
+    if (!edge) return;
+    const points = outerPoints(index).map((p) => toCenter(p, edge.corner.side));
     const first = points[0]!;
     b.rapid(b.pos.z, Math.max(b.pos.r, rOuter + h.SC));
     b.approach(first.z, rOuter + h.SC);
@@ -702,19 +723,54 @@ function stechen(b: PathBuilder, h: ProgramHeader, s: StechenStep, cuttingWidth:
     return;
   }
 
+  if (groove?.machining === 'schlichten') {
+    // Schlichten: jede Wand von oben hinunter (Außenkante, Wand, Innenecke), dann am Grund bis zur Mitte
+    const middle = s.Z0 - s.B / 2;
+    for (const side of [1, -1] as const) {
+      const wall = side > 0 ? s.Z0 : s.Z0 - s.B;
+      const [outerIndex, innerIndex] = side > 0 ? [2, 3] : [0, 1];
+      const contour: PathPoint[] = outerPoints(outerIndex);
+      if (contour.length === 0) contour.push({ z: wall, r: s.X1 / 2 + h.SC });
+      const inner = treated(innerIndex);
+      if (inner) {
+        const { start, end, center } = cornerContour(inner.corner, inner.treatment.value);
+        contour.push(end, ...cornerPoints(end, start, inner.treatment.mode, inner.treatment.value, center));
+      } else {
+        contour.push({ z: wall, r: s.X2 / 2 });
+      }
+      const path = contour.map((p) => toCenter(p, side));
+      // am Grund weiter, bis die Schneidenmitte in der Mitte des Einstichs steht
+      const last = path.at(-1)!;
+      if ((last.z - middle) * side > 1e-9) path.push({ z: middle, r: last.r });
+      const first = path[0]!;
+      b.rapid(b.pos.z, Math.max(b.pos.r, rOuter + h.SC));
+      b.approach(first.z, rOuter + h.SC);
+      b.rapid(first.z, first.r);
+      for (const point of path.slice(1)) b.cut(point.z, point.r);
+      b.rapid(b.pos.z, rOuter + h.SC);
+    }
+    return;
+  }
+
   // Einstechen: Innenecken mit Fase/Radius lassen Material stehen, darum erst nur bis darüber stechen
   const innerLeft = treated(1);
   const innerRight = treated(3);
   const leave = Math.max(innerLeft?.treatment.value ?? 0, innerRight?.treatment.value ?? 0);
   const usableWidth = Math.max(0, s.B - cuttingWidth);
   const centers = [s.Z0 - half, ...splitCuts(usableWidth, cuttingWidth).map((distance) => s.Z0 - half - distance)];
+  const depth = rOuter - (rEnd + leave);
+  // Tiefe je Stich D: dazwischen kurz zurück, damit der Span bricht
+  const stops = groove && groove.infeed > 0 && groove.infeed < depth ? splitCuts(depth, groove.infeed) : [depth];
   for (const z of [...new Set(centers)]) {
     b.approach(z, rOuter + h.SC);
-    b.cut(z, rEnd + leave);
+    stops.forEach((stop, i) => {
+      b.cut(z, rOuter - stop);
+      if (i < stops.length - 1) b.rapid(z, rOuter - stop + 0.5);
+    });
     b.rapid(z, rOuter + h.SC);
   }
   if (leave > 0) {
-    // Grund schlichten: linke Wand hinunter, Innenecke, Grund, Innenecke, rechte Wand hinauf
+    // Grund nachfahren: linke Wand hinunter, Innenecke, Grund, Innenecke, rechte Wand hinauf
     const left = s.Z0 - s.B;
     const path: PathPoint[] = [];
     if (innerLeft) {

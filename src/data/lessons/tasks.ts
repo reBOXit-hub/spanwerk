@@ -1,4 +1,5 @@
 import type { FieldTask, ProgramTask, StepTask } from '../../core/programTasks';
+import { findPart } from '../parts';
 
 /**
  * Programmieraufgaben der Lektionen: Anschlagbolzen, Distanzbolzen und die Zaunpfosten-Kappe.
@@ -143,12 +144,16 @@ export const SPACER_1: ProgramTask = {
 
 /** Rückseite: 0,2 mm planen, die Fase an der Außenkante macht derselbe Zyklus */
 function backSide(partId: string, X: number, ZB: number, zbWhy: string, chamfer: number): ProgramTask {
+  // Das Halbteil ist so lang wie das fertige Teil plus 0,2 mm Aufmaß; mit ZA 0,2 endet es bei −Länge
+  const length = -Math.min(...(findPart(partId)?.outline ?? [{ z: 0 }]).map((p) => p.z));
+  const text = (v: number) => String(Math.round(v * 10) / 10).replace('.', ',');
   return {
     partId,
     header: [
       { key: 'workOffset', label: 'Nullpunkt', value: 'G54', why: 'wir nehmen immer G54 und setzen den Nullpunkt nach dem Umspannen neu' },
       f('XA', 'XA (Außen-Ø)', X, 'so dick ist das Teil jetzt'),
       f('ZA', 'ZA (Rohteilbeginn)', 0.2, '0,2 mm Aufmaß sind noch abzuplanen', 0.1, 0.5),
+      f('ZI', 'ZI (Rohteilende)', -length, `das Halbteil ist ${text(length + 0.2)} mm lang: von ZA 0,2 bis ZI −${text(length)}, sonst rechnet die Simulation mit einem anderen Rohteil`, -length - 0.3, -length + 0.3),
       f('ZB', 'ZB (Bearbeitungsmaß)', ZB, zbWhy, ZB - 3, ZB + 3),
     ],
     steps: [
@@ -328,20 +333,35 @@ export const CONE: ProgramTask = {
   ],
 };
 
-/** Lektion „Einstich“: eine Nut in einem freien Programm (ohne Zeichnung, Rohteil Ø 25) */
+/** Lektion „Einstich“: eine Nut in einem freien Programm (ohne Zeichnung, Rohteil Ø 25), erst schruppen, dann schlichten */
+const GROOVE_TOOL = tool('ABSTECHER_3', 'das Stechwerkzeug ist 3 mm breit und sticht gerade ins Material');
+const GROOVE_PLACE = [
+  f('X1', 'X1 (Außen-Ø)', 25, 'die Nut beginnt am Rohteil-Ø 25'),
+  f('X2', 'X2 (Grund-Ø)', 20, 'so tief geht die Nut, X ist immer ein Durchmesser'),
+  f('Z0', 'Z0 (Kante)', -10, 'die rechte Kante der Nut liegt 10 mm hinter der Planfläche'),
+  f('B', 'B (Breite)', 4, 'die Nut ist 4 mm breit und damit breiter als die 3-mm-Schneide'),
+];
 export const GROOVE: ProgramTask = {
   partId: '',
   header: [],
   steps: [
     {
-      id: 'einstich', label: 'Einstich', kind: 'einstechen', machining: null,
+      id: 'einstich', label: 'Einstich schruppen', kind: 'einstechen', machining: 'schruppen',
       fields: [
-        tool('ABSTECHER_3', 'das Stechwerkzeug ist 3 mm breit und sticht gerade ins Material'),
+        GROOVE_TOOL,
         f('F', 'F (Vorschub)', 0.08, 'beim Stechen ist die Schneide ganz im Eingriff, darum wenig Vorschub', 0.04, 0.15),
-        f('X1', 'X1 (Außen-Ø)', 25, 'die Nut beginnt am Rohteil-Ø 25'),
-        f('X2', 'X2 (Grund-Ø)', 20, 'so tief geht die Nut, X ist immer ein Durchmesser'),
-        f('Z0', 'Z0 (Kante)', -10, 'die rechte Kante der Nut liegt 10 mm hinter der Planfläche'),
-        f('B', 'B (Breite)', 4, 'die Nut ist 4 mm breit und damit breiter als die 3-mm-Schneide'),
+        ...GROOVE_PLACE,
+        f('infeed', 'D (Tiefe je Stich)', 0, '2,5 mm tief schafft der Stecher in einem Zug', 0, 2.5),
+        f('UX', 'UX (Aufmaß Grund)', 0.2, 'das bleibt am Grund fürs Schlichten stehen', 0.1, 0.3),
+        f('UZ', 'UZ (Aufmaß Wände)', 0.2, 'das bleibt an beiden Wänden stehen; 4 − 2 · 0,2 = 3,6 mm, die Schneide passt noch hinein', 0.1, 0.3),
+      ],
+    },
+    {
+      id: 'einstich-schlichten', label: 'Einstich schlichten', kind: 'einstechen', machining: 'schlichten',
+      fields: [
+        GROOVE_TOOL,
+        f('F', 'F (Vorschub)', 0.05, 'beim Schlichten wenig Vorschub, dann werden Wände und Grund glatt', 0.03, 0.1),
+        ...GROOVE_PLACE,
       ],
     },
   ],
@@ -445,3 +465,98 @@ export const THREAD_BOLT: ProgramTask = {
 
 /** Was Heinz vorbereitet: alles außer Freistich und Gewinde */
 export const THREAD_PREPARED: ProgramTask = { ...THREAD_BOLT, steps: THREAD_BOLT.steps.filter((t) => t.kind !== 'freistich' && t.kind !== 'gewinde') };
+
+/**
+ * Lektion „Konturen innen“: Innenkegel in einem freien Programm (Rohteil Ø 25 ab ZA 1). Erst bohren,
+ * dann die Kontur in der Bohrung, darunter Abspanen mit der Bohrstange, schruppen und schlichten.
+ */
+export const INNER_CONE: ProgramTask = {
+  partId: '',
+  header: [],
+  steps: [
+    {
+      id: 'bohren', label: 'Bohren Ø 10', kind: 'bohren', machining: null,
+      fields: [
+        tool('BOHRER_10', 'erst braucht die Bohrstange Platz: Sie passt ab Bohrung Ø 10 hinein'),
+        f('F', 'F (Vorschub)', 0.15, 'HSS-Bohrer etwa 0,01 bis 0,02 × Ø, bei Ø 10 also 0,1 bis 0,2', 0.1, 0.2),
+        CONST_V,
+        f('speed', 'V (Schnittgeschwindigkeit)', 50, 'HSS verträgt in diesem Stahl nur 40 bis 60 m/min', 40, 60),
+        f('Z0', 'Z0 (Planfläche)', 1, 'geplant wird in dieser Übung nicht: Das Rohteil beginnt bei ZA 1'),
+        { key: 'depthMode', label: 'Tiefe', value: 'tiefe', why: 'beim Spiralbohrer gibt man die Tiefe Z1 ein', names: { tiefe: 'Tiefe Z1', durchmesser: 'Fasen-Ø' } },
+        { key: 'depthRef', label: 'Bezug', value: 'schaft', why: 'bis Z1 soll der volle Ø reichen, die Spitze fährt noch tiefer', names: { spitze: 'Spitze', schaft: 'Schaft' } },
+        f('Z1', 'Z1 (Endtiefe)', -16, 'tiefer als der Kegel und der Ø 12 dahinter, damit die Bohrstange unten frei ist', -20, -14),
+        f('infeed', 'D (Zustellung)', 10, 'ohne Innenkühlung höchstens 3 × Ø am Stück, dann entspänen', 5, 15),
+        { key: 'peck', label: 'Zwischen', value: 'entspaenen', why: 'nur ganz heraus fallen die Späne aus dem Loch', names: { entspaenen: 'Entspänen', spanbruch: 'Spanbruch' } },
+      ],
+    },
+    {
+      id: 'kontur', label: 'Kontur innen', kind: 'kontur', machining: null, position: 'innen',
+      fields: [
+        { key: 'position', label: 'Lage', value: 'innen', why: 'die Kontur liegt in der Bohrung', names: { aussen: 'außen', innen: 'innen' } },
+        f('X0', 'X0 (Start-Ø)', 18, 'der Kegel beginnt vorne mit Ø 18'),
+        f('Z0', 'Z0 (Start Z)', 1, 'vorne am Rohteil bei ZA 1'),
+        f('elementCount', 'Elemente', 2, 'der Kegel und der Ø 12 dahinter: zwei Geraden'),
+        ...element(1, 12, -7, 'der Kegel wird auf 8 mm Länge von Ø 18 auf Ø 12 enger'),
+        ...element(2, 12, -10, 'dahinter geht es noch 3 mm mit Ø 12 weiter'),
+      ],
+    },
+    {
+      id: 'innen-schruppen', label: 'Abspanen innen schruppen', kind: 'konturabspanen', machining: 'schruppen',
+      fields: [
+        tool('BOHRSTANGE_8', 'die Bohrstange Ø 8 dreht in der Bohrung'),
+        f('F', 'F (Vorschub)', 0.1, 'die dünne Bohrstange verträgt nur wenig Vorschub', 0.05, 0.15),
+        CONST_V,
+        f('speed', 'V (Schnittgeschwindigkeit)', 200, 'Automatenstahl verträgt mit Hartmetall 200 bis 300 m/min, innen nimmt man eher wenig', 180, 260),
+        f('XA', 'XA (Bohrungs-Ø)', 10, 'innen ist XA die vorhandene Bohrung, von dort wird nach außen geschruppt'),
+        f('infeed', 'D (Zustellung)', 0.8, 'die Bohrstange Ø 8 schafft etwa 1 mm je Schnitt', 0.4, 1),
+        f('UX', 'UX (Aufmaß X)', 0.2, 'das bleibt fürs Schlichten stehen', 0.1, 0.3),
+        f('UZ', 'UZ (Aufmaß Z)', 0.1, 'das bleibt fürs Schlichten stehen', 0.05, 0.3),
+      ],
+    },
+    {
+      id: 'innen-schlichten', label: 'Abspanen innen schlichten', kind: 'konturabspanen', machining: 'schlichten',
+      fields: [
+        tool('BOHRSTANGE_8', 'dieselbe Bohrstange fährt die Kontur auf Fertigmaß'),
+        f('F', 'F (Vorschub)', 0.06, 'zum Schlichten wenig Vorschub, dann wird der Kegel glatt', 0.03, 0.1),
+        CONST_V,
+        f('speed', 'V (Schnittgeschwindigkeit)', 220, 'beim Schlichten darf es etwas schneller drehen', 200, 280),
+      ],
+    },
+  ],
+};
+
+/**
+ * Lektion „Gewindebohren“: M8 in einem freien Programm (Rohteil Ø 25 ab ZA 1). Erst das Kernloch Ø 6,8,
+ * dann „Gewinde mittig“ mit dem Gewindebohrer.
+ */
+export const TAP_M8: ProgramTask = {
+  partId: '',
+  header: [],
+  steps: [
+    {
+      id: 'kernloch', label: 'Kernloch Ø 6,8', kind: 'bohren', machining: null,
+      fields: [
+        tool('BOHRER_6_8', 'Kernloch für M8: Nenn-Ø minus Steigung, 8 − 1,25 = 6,75, gebohrt wird Ø 6,8'),
+        f('F', 'F (Vorschub)', 0.1, 'HSS-Bohrer etwa 0,01 bis 0,02 × Ø, bei Ø 6,8 also 0,07 bis 0,14', 0.07, 0.14),
+        CONST_V,
+        f('speed', 'V (Schnittgeschwindigkeit)', 50, 'HSS verträgt in diesem Stahl nur 40 bis 60 m/min', 40, 60),
+        f('Z0', 'Z0 (Planfläche)', 1, 'geplant wird in dieser Übung nicht: Das Rohteil beginnt bei ZA 1'),
+        { key: 'depthMode', label: 'Tiefe', value: 'tiefe', why: 'beim Spiralbohrer gibt man die Tiefe Z1 ein', names: { tiefe: 'Tiefe Z1', durchmesser: 'Fasen-Ø' } },
+        { key: 'depthRef', label: 'Bezug', value: 'schaft', why: 'bis Z1 soll der volle Ø reichen', names: { spitze: 'Spitze', schaft: 'Schaft' } },
+        f('Z1', 'Z1 (Endtiefe)', -16, 'das Gewinde reicht bis Z −11, der Anschnitt 2,5 Gänge (3,1 mm) tiefer, dazu etwas Luft', -20, -15),
+        f('infeed', 'D (Zustellung)', 8, 'ohne Innenkühlung höchstens 3 × Ø am Stück, dann entspänen', 4, 20),
+        { key: 'peck', label: 'Zwischen', value: 'entspaenen', why: 'nur ganz heraus fallen die Späne aus dem Loch', names: { entspaenen: 'Entspänen', spanbruch: 'Spanbruch' } },
+      ],
+    },
+    {
+      id: 'gewinde-mittig', label: 'Gewinde M8 mittig', kind: 'gewindebohren', machining: null,
+      fields: [
+        tool('GEWINDEBOHR_M8', 'der Gewindebohrer M8 schneidet das Gewinde in einem Zug'),
+        f('speed', 'S (Drehzahl)', 400, 'Gewindebohren langsam, die Achse fährt mit der vollen Steigung', 200, 600),
+        f('P', 'P (Steigung)', 1.25, 'M8 hat die Regelsteigung 1,25 mm'),
+        f('Z0', 'Z0 (Planfläche)', 1, 'das Gewinde beginnt vorne am Rohteil'),
+        f('Z1', 'Z1 (Gewindeende)', -11, 'das volle Gewinde soll 12 mm tief sein: 1 − 12 = −11', -11.5, -10.5),
+      ],
+    },
+  ],
+};

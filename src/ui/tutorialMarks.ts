@@ -27,12 +27,18 @@ function scope(root: ParentNode): ParentNode {
   return top ?? root;
 }
 
-/** Genauer Name zuerst: „speed“ soll das Drehzahlfeld treffen, nicht die Umschaltung „speedMode“ davor. */
-function byData(root: ParentNode, attribute: string, value: string): Element[] {
+/**
+ * Genauer Name zuerst: „speed“ soll das Drehzahlfeld treffen, nicht die Umschaltung „speedMode“ davor.
+ * Bei Tasten (words) zählt ein Anfang nur bis zu einer Wortgrenze: „Übernehmen“ trifft „Übernehmen (Enter)“,
+ * aber „Neu“ nicht „Neue Kontur“. Sonst bliebe die Markierung auf einer falschen Taste stehen, sobald die
+ * gemeinte verschwindet (Menü geschlossen).
+ */
+function byData(root: ParentNode, attribute: string, value: string, words = false): Element[] {
   const nodes = [...root.querySelectorAll(`[data-${attribute}]`)].filter(visible);
   const name = (node: Element) => (node as HTMLElement).dataset[attribute] ?? '';
   const exact = nodes.filter((node) => name(node) === value);
-  return exact.length > 0 || value.length <= 2 ? exact : nodes.filter((node) => name(node).startsWith(value));
+  if (exact.length > 0 || value.length <= 2) return exact;
+  return nodes.filter((node) => (words ? name(node).startsWith(`${value} `) : name(node).startsWith(value)));
 }
 
 export function findMarked(root: ParentNode, mark: string): Element[] {
@@ -48,11 +54,11 @@ export function findMarked(root: ParentNode, mark: string): Element[] {
   const value = mark.slice(cut + 1);
   switch (kind) {
     case 'soft':
-      return byData(root, 'key', value).slice(0, 1);
+      return byData(root, 'key', value, true).slice(0, 1);
     case 'mode':
-      return byData(root, 'mode', value).slice(0, 1);
+      return byData(root, 'mode', value, true).slice(0, 1);
     case 'panel':
-      return byData(root, 'panel', value).slice(0, 1);
+      return byData(root, 'panel', value, true).slice(0, 1);
     case 'field':
       return byData(root, 'field', value).slice(0, 1);
     case 'offset':

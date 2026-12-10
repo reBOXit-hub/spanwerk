@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { ContourElement } from '../src/cnc/contour';
+import { resolveContour, type ContourElement } from '../src/cnc/contour';
 import {
   contourFor,
   contourLinks,
@@ -148,5 +148,35 @@ describe('Stechen an der Kontur', () => {
 
   it('Stechen und Abspanen können an derselben Kontur hängen', () => {
     expect(contourFor([nut, stechen('schruppen'), cycle('schlichten'), stechen('schlichten')], 3)?.name).toBe('NUT');
+  });
+});
+
+describe('Konturrechner: Winkel', () => {
+  const g = (X: number | null, Z: number | null, A: number | null): ContourElement => ({ kind: 'gerade', X, Z, A, R: 0, transition: { mode: 'none', value: 0 } });
+  // Nut der Laufrollenachse: Ø 25, oben 10 breit ab Z −8, Grund Ø 19, Flanken 45°
+  const corners = [{ z: -8, r: 12.5 }, { z: -11, r: 9.5 }, { z: -15, r: 9.5 }, { z: -18, r: 12.5 }];
+
+  it('mit X zählt nur die Steilheit: 45, −45, 135 und 225 ergeben dieselbe Nut', () => {
+    for (const [down, up] of [[-45, 45], [45, 45], [135, 45], [225, -45], [-135, 315]]) {
+      const result = resolveContour(25, -8, [g(19, null, down!), g(19, -15, null), g(25, null, up!)]);
+      expect(result.error, `${down}/${up}`).toBeNull();
+      result.corners.forEach((c, i) => {
+        expect(c.z, `${down}/${up} Ecke ${i}`).toBeCloseTo(corners[i]!.z, 6);
+        expect(c.r).toBeCloseTo(corners[i]!.r, 6);
+      });
+    }
+  });
+
+  it('nur mit Z entscheidet das Vorzeichen, über 90° gibt es eine Erklärung', () => {
+    const ok = resolveContour(25, -8, [g(null, -11, -45), g(null, -15, 0), g(null, -18, 45)]);
+    expect(ok.error).toBeNull();
+    expect(ok.corners.at(-1)!.r).toBeCloseTo(12.5, 6);
+    const wrong = resolveContour(25, -8, [g(null, -11, 135)]);
+    expect(wrong.error?.message).toContain('zwischen −89° und 89°');
+  });
+
+  it('90° mit X ist eine senkrechte Gerade', () => {
+    const result = resolveContour(25, -8, [g(19, null, 90)]);
+    expect(result.corners[1]).toEqual({ z: -8, r: 9.5 });
   });
 });

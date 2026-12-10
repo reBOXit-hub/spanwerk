@@ -6,7 +6,10 @@ import { generatePart, MAX_DIFFICULTY, parseGeneratedId } from '../src/cnc/partG
 import { createDefaultHeader, type AbspanenStep, type EdgeTreatment, type Program, type ProgramStep, type StechenStep } from '../src/cnc/program';
 import { simulateProgram } from '../src/cnc/simulator';
 import { StockProfile } from '../src/cnc/stock';
-import { buildUpFactor, chatterFactor, measureSurfaces, RAW_RA, roughnessRa, surfacesForSetup } from '../src/cnc/surface';
+import { buildUpFactor, chatterFactor, measureSurfaces, roughnessRa, surfacesForSetup } from '../src/cnc/surface';
+
+/** Sägeschnitt: so rau ist eine unbearbeitete Stirn (µm) */
+const RAW_RA = 12.5;
 import { buildTool } from '../src/cnc/toolTable';
 import { dimensionsForSetup, extractPart, NUB, partedPart, setup2Outline, turnAround, usualSetups } from '../src/cnc/workpiece';
 import { findMaterial } from '../src/data/materials';
@@ -52,6 +55,10 @@ describe('Oberfläche am Werkstück', () => {
     expect(stock.faceRa('vorne')).toBeCloseTo(2.2, 5);
     expect(stock.raAt(-15)).toBeCloseTo(0.8, 5);
     expect(stock.raAt(-40)).toBe(RAW_RA);
+    // roh ist nur, was nie ein Werkzeug gesehen hat
+    expect(stock.rawAt(-40)).toBe(true);
+    expect(stock.rawAt(-15)).toBe(false);
+    expect(stock.rawFace('vorne')).toBe(false);
     const flipped = stock.mirrored();
     expect(flipped.faceRa('hinten')).toBeCloseTo(2.2, 5);
     expect(flipped.raAt(15)).toBeCloseTo(0.8, 5);
@@ -289,5 +296,37 @@ describe('Teile sind fertigbar', () => {
     expect(findPart('gen:4:77')).toEqual(generatePart(4, 77));
     expect(parseGeneratedId('gen:9:1')).toBeNull();
     expect(findPart('gen:x')).toBeUndefined();
+  });
+});
+
+describe('Lieferzustand der Stange', () => {
+  const surface = (ra: number) => [{ id: 'm', label: 'Ø 25', kind: 'mantel' as const, ra, zFrom: -5, zTo: -20 }];
+
+  it('gewalzt bleibt roh zu rau und wird als nicht überdreht erkannt', () => {
+    const stock = new StockProfile(-50, 0, 12.5, 0).setRawShell(25);
+    const [result] = measureSurfaces(surface(3.2), stock);
+    expect(result!.ra).toBe(25);
+    expect(result!.ok).toBe(false);
+    expect(result!.raw).toBe(true);
+  });
+
+  it('gezogen darf roh bleiben, wenn die Oberfläche reicht', () => {
+    const stock = new StockProfile(-50, 0, 12.5, 0).setRawShell(1.6);
+    expect(measureSurfaces(surface(3.2), stock)[0]!.ok).toBe(true);
+    const strict = measureSurfaces(surface(0.8), stock)[0]!;
+    expect(strict.ok).toBe(false);
+    expect(strict.raw).toBe(true);
+  });
+
+  it('roh bleibt roh, auch nach Speichern und Laden', () => {
+    const stock = new StockProfile(-50, 0, 12.5, 0).setRawShell(25);
+    const shape = { noseRadius: 0.4, cutting: [], body: [], insert: [], cuttingEdgeLength: 99 };
+    stock.sweep({ z: 1, r: 12 }, { z: -10, r: 12 }, shape, true, 1.2);
+    const loaded = StockProfile.loadEnd(stock.saveEnd()!)!;
+    // vorne überdreht, dahinter noch Walzhaut
+    expect(loaded.rawAt((loaded.materialFront() ?? 0) - 5)).toBe(false);
+    const raw = StockProfile.loadRaw(stock.saveRaw())!;
+    expect(raw.rawAt(-30)).toBe(true);
+    expect(raw.raAt(-30)).toBe(25);
   });
 });

@@ -2,7 +2,7 @@ import { formatDecimal } from '../core/decimal';
 import { DIAMETERS } from '../data/prices';
 import { BAUER_DL180 } from '../data/machines';
 import { din509, din76, DIN509_ANGLES, DIN76_FLANK_ANGLE, threadLimits, threadName, undercutName, type UndercutForm } from '../data/norms';
-import type { PartDefinition, PartDimension, PartFeature, PartNote, PartOutlinePoint, PartSurface } from '../data/parts';
+import type { PartDefinition, PartDetail, PartDimension, PartFeature, PartNote, PartOutlinePoint, PartSurface } from '../data/parts';
 import type { FormPoint } from '../data/parts';
 
 /**
@@ -362,7 +362,10 @@ export function buildPart(spec: PartSpec): PartDefinition {
           z: round(-th.depth / 2), zFrom: round(-bore.chamfer), zTo: round(-th.depth), pitch: th.pitch, nominalDiameter: th.diameter, recommendedInstrument: 'Gewindelehrdorn',
         });
       } else if (st.toDiameter !== undefined) {
-        list.push(boreDim(`b${k + 1}`, st.diameter, from - 0.6, from), boreDim(`bk${k + 1}`, st.toDiameter, to + 0.6, to));
+        list.push(boreDim(`b${k + 1}`, st.diameter, from - 0.6, from));
+        // Endet der Kegel am Ø der nächsten Bohrung, steht dieser Ø schon dort: nicht doppelt bemaßen
+        const next = bore.steps[k + 1];
+        if (!next || Math.abs(next.diameter - st.toDiameter) > 1e-9) list.push(boreDim(`bk${k + 1}`, st.toDiameter, to + 0.6, to));
       } else {
         list.push(boreDim(`b${k + 1}`, st.diameter, (from + to) / 2));
       }
@@ -434,6 +437,70 @@ export function buildPart(spec: PartSpec): PartDefinition {
     }
   });
 
+  // ---------------------------------------------------------------- Einzelheiten
+  const details: PartDetail[] = [];
+  if (groove?.flank) {
+    const s = sections[groove.section]!;
+    const g0 = starts[groove.section]! - groove.offset;
+    const run = flankRun(groove, s.diameter);
+    const depth = (s.diameter - groove.diameter) / 2;
+    const bottom = groove.width - 2 * run;
+    details.push({
+      id: 'nut', z: round(g0 - groove.width / 2), diameter: round(groove.diameter + depth), radius: round(Math.max(groove.width / 2, depth) + 1), always: true,
+      marks: [
+        // Breite am Grund als Hilfsmaß in Klammern: Sie folgt aus Breite oben, Tiefe und Winkel
+        { kind: 'width', zFrom: round(g0 - run), zTo: round(g0 - run - bottom), dFrom: groove.diameter, dTo: groove.diameter, at: round(groove.diameter + Math.min(depth, 1.2)), text: `(${fmt(bottom)})` },
+        { kind: 'angle', z: g0, diameter: s.diameter, toZ: round(g0 - run), toDiameter: groove.diameter, ref: 'radial', text: `${fmt(groove.flank)}°` },
+        { kind: 'angle', z: round(g0 - groove.width), diameter: s.diameter, toZ: round(g0 - groove.width + run), toDiameter: groove.diameter, ref: 'radial', text: `${fmt(groove.flank)}°` },
+      ],
+    });
+  }
+  sections.forEach((s, i) => {
+    const sh = shoulder(i);
+    if (!sh || (!s.undercut && !s.radius)) return;
+    const r0 = sh.diameter / 2;
+    if (s.undercut) {
+      const prof = shoulderProfile({ ...s, diameter: sh.diameter });
+      const width = Math.max(...prof.map((p) => p.u));
+      const bottom = Math.min(...prof.map((p) => p.r));
+      const depth = r0 - bottom;
+      const flat = prof.filter((p) => Math.abs(p.r - bottom) < 1e-9).map((p) => p.u);
+      const radius = s.undercut === 'DIN76' ? din76(s.thread?.pitch ?? 1.5).r : din509(sh.diameter).r;
+      const zAt = (u: number) => round(sh.z + sh.dir * u);
+      // Hinweis auf die Mitte der Rundung am Grund (der Viertelkreis hat 7 Punkte, sein mittlerer ist der vierte von hinten)
+      const arcPoint = prof[prof.length - (s.undercut === 'F' ? 5 : 4)] ?? prof.at(-1)!;
+      details.push({
+        id: `freistich-${i + 1}`, z: zAt(width / 2), diameter: round(2 * r0), radius: round(Math.max(width / 2 + 0.6, depth * 2.5, 1.2)),
+        marks: [
+          { kind: 'width', zFrom: zAt(0), zTo: zAt(width), dFrom: round(2 * r0), dTo: round(2 * r0), at: round(2 * r0 + 2 * Math.max(0.3, width * 0.18)), text: fmt(width) },
+          { kind: 'depth', z: zAt((Math.min(...flat) + Math.max(...flat)) / 2), from: round(2 * r0), to: round(2 * bottom), text: fmt(round(depth)) },
+          { kind: 'note', z: zAt(arcPoint.u), diameter: round(2 * arcPoint.r), text: `R${fmt(radius)}`, below: true, side: sh.dir > 0 ? -1 : 1 },
+        ],
+      });
+    } else if (s.radius) {
+      const u = s.radius - s.radius * Math.SQRT1_2;
+      details.push({
+        id: `radius-${i + 1}`, z: round(sh.z + sh.dir * (s.radius / 2)), diameter: round(2 * (r0 + s.radius / 2)), radius: round(s.radius + 0.8),
+        marks: [{ kind: 'note', z: round(sh.z + sh.dir * u), diameter: round(2 * (r0 + s.radius - s.radius * Math.SQRT1_2)), text: `R${fmt(s.radius)}` }],
+      });
+    }
+  });
+  bore?.steps.forEach((st, k) => {
+    if (st.toDiameter === undefined) return;
+    const from = k === 0 ? -bore.chamfer : -bore.steps[k - 1]!.depth;
+    const to = -st.depth;
+    const len = from - to;
+    const half = (Math.atan(Math.abs(st.diameter - st.toDiameter) / 2 / len) * 180) / Math.PI;
+    details.push({
+      id: `kegel-${k + 1}`, z: round((from + to) / 2), diameter: round((st.diameter + st.toDiameter) / 2), radius: round(Math.max(len / 2, Math.abs(st.diameter - st.toDiameter) / 2) + 1.2),
+      inner: true, always: true,
+      marks: [
+        { kind: 'angle', z: round(from), diameter: st.diameter, toZ: round(to), toDiameter: st.toDiameter, ref: 'axial', text: `α/2 = ${formatDecimal(Math.round(half * 10) / 10, 1)}°` },
+        { kind: 'width', zFrom: round(from), zTo: round(to), dFrom: st.diameter, dTo: st.toDiameter, at: round(Math.min(st.diameter, st.toDiameter) - Math.min(2, Math.min(st.diameter, st.toDiameter) * 0.3)), text: `(${fmt(round(len))})` },
+      ],
+    });
+  });
+
   // ---------------------------------------------------------------- Oberflächen
   const shell = (i: number): PartSurface => {
     const [a, b] = plainRange(i);
@@ -485,6 +552,7 @@ export function buildPart(spec: PartSpec): PartDefinition {
     ...(boreOutline ? { bore: boreOutline } : {}),
     ...(features.size > 0 ? { features: [...features] } : {}),
     ...(notes.length > 0 ? { notes } : {}),
+    ...(details.length > 0 ? { details } : {}),
     ...(formPoints.length > 0 ? { formPoints } : {}),
     ...(threadLines.length > 0 ? { threadLines } : {}),
   };

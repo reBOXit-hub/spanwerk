@@ -1,6 +1,6 @@
 import { cue } from '../audio/cues';
 import { threadName } from '../data/norms';
-import { emptyElement, type ContourElement, type ContourKind } from '../cnc/contour';
+import { emptyElement, resolveContour, type ContourElement, type ContourKind } from '../cnc/contour';
 import {
   createDefaultAbspanen,
   createDefaultBohren,
@@ -34,7 +34,7 @@ import { findPart, type PartDefinition } from '../data/parts';
 import { measurePart } from '../cnc/measurement';
 import { measureSurfaces, surfacesForSetup } from '../cnc/surface';
 import { backDimensions, dimensionsForSetup, partedPart, turnAround } from '../cnc/workpiece';
-import { BAUER_DL180, JAW_DEPTH } from '../data/machines';
+import { BAUER_DL180 } from '../data/machines';
 import { findMaterial } from '../data/materials';
 import { ABSPANEN_HELP, ABSPANEN_INNEN_HELP, BOHREN_HELP, FREISTICH_HELP, GEWINDE_HELP, GEWINDEBOHREN_HELP, HEADER_HELP, KONTUR_ABSPANEN_HELP, KONTUR_ABSPANEN_INNEN_HELP, KONTUR_HELP, KONTUR_STECHEN_HELP, KONTUR_INNEN_HELP } from '../data/texts';
 import { DRILL_KINDS, isDrillKind, type ToolCatalog, type ToolData, type ToolKind } from '../data/tools';
@@ -54,10 +54,10 @@ import { closeDropdowns, dropdown, type DropdownOption } from './dropdown';
 import type { MachineSetup } from './toolStorage';
 import { ProgramManager } from './programManager';
 import { OffsetWindow, ToolPicker, type WindowHost } from './toolWindows';
-import { halfInClamp, type MachineMode, type MachineSession } from '../cnc/machineSession';
+import type { MachineMode, MachineSession } from '../cnc/machineSession';
 import { formatMoney } from '../core/economy';
 import type { Game } from '../core/game';
-import { partLength, partMaxDiameter, usualDiameter, type Order } from '../core/orders';
+import { partLength, type Order } from '../core/orders';
 import { suggestNext, summarizeLot } from '../cnc/inspection';
 import type { StockProfile } from '../cnc/stock';
 import { plateType } from '../core/toolStore';
@@ -274,6 +274,19 @@ const STECHEN_START: readonly FieldSpec[] = [
 const EINSTICH_FIELDS: readonly FieldSpec[] = [
   ...STECHEN_START,
   { key: 'B', label: 'B', title: 'Einstichbreite', kind: 'number', unit: 'mm' },
+  {
+    key: 'machining',
+    label: 'Bearbeitung',
+    title: '',
+    kind: 'select',
+    options: [
+      { value: 'schruppen', label: '▽ Schruppen' },
+      { value: 'schlichten', label: '▽▽▽ Schlichten' },
+    ],
+  },
+  { key: 'infeed', label: 'D', title: 'Tiefe je Stich', kind: 'number', unit: 'mm (0 = in einem Zug)' },
+  { key: 'UX', label: 'UX', title: 'Aufmaß Grund', kind: 'number', unit: 'mm (Radius)' },
+  { key: 'UZ', label: 'UZ', title: 'Aufmaß Wände', kind: 'number', unit: 'mm' },
 ];
 
 const ABSTICH_FIELDS: readonly FieldSpec[] = [
@@ -835,7 +848,7 @@ export class TestbenchUI {
       const results = measurePart(shown, stock);
       for (const s of measureSurfaces(second ? (part.surfaces ?? []).filter((x) => x.kind === 'stirn-hinten') : surfacesForSetup(part, 1, setups), stock)) {
         const row = el('div', 'dt-measurement-row');
-        row.append(el('span', undefined, s.surface.label), el('span', undefined, `Ra ${s.ra === null ? '—' : num(s.ra, 1)} · höchstens ${num(s.surface.ra, 1)} µm`), el('b', s.ok ? 'dt-measure-passend' : 'dt-measure-uebermass', s.ok ? 'OK' : s.nub ? 'Butzen' : 'zu rau'));
+        row.append(el('span', undefined, s.surface.label), el('span', undefined, `Ra ${s.ra === null ? '—' : num(s.ra, 1)} · höchstens ${num(s.surface.ra, 1)} µm`), el('b', s.ok ? 'dt-measure-passend' : 'dt-measure-uebermass', s.ok ? 'OK' : s.nub ? 'Butzen' : s.raw ? 'roh, nicht überdreht' : 'zu rau'));
         surfaceRows.push(row);
       }
       for (const result of results) {
@@ -1248,9 +1261,7 @@ export class TestbenchUI {
     this.focusField = null;
     this.selected = Math.min(Math.max(this.selected, -1), this.program.steps.length);
 
-    const half = this.halfStock(this.program);
-    const result = this.events.preview({
-      ...(half ? { initialStock: half } : {}),
+    const result = this.previewWithHints({
       program: this.program,
       materialId: this.materialId,
       partId: this.partId,
@@ -1807,24 +1818,17 @@ export class TestbenchUI {
   private blankFor(partId: string, orderId: number | null): Partial<ProgramHeader> {
     const part = findPart(partId);
     if (!part) return {};
-    const order = (orderId === null ? undefined : this.game.orders.find(orderId)) ?? this.game.orders.active.find((o) => o.partId === partId);
-    const supply = order ? this.game.supplyFor(order) : null;
-    const XA = supply?.diameter ?? Math.max(usualDiameter(part), Math.ceil(partMaxDiameter(part)));
+    // Den Rohteil-Ø trägt der Programmierer selbst ein: Er steht auf dem Material an der Maschine, nicht im Kopf
+    void orderId;
     const ZB = -(Math.ceil(partLength(part)) + 8);
-    return { workOffset: 'G54', XA, ZA: 1, ZB, ZI: ZB - (XA > BAUER_DL180.spindleBore ? JAW_DEPTH : 20), XRA: XA + 6, XT: Math.max(100, XA + 60) };
+    return { workOffset: 'G54', ZA: 1, ZB, ZI: ZB - 20 };
   }
 
-  /**
-   * Liegt für diese Zeichnung ein Halbteil zum Neuspannen bereit und sticht das Programm nichts ab,
-   * simuliert die Steuerung an diesem Teil, so wie es gespannt wird (umgedreht oder gleiche Seite).
-   * Die Planfläche liegt dabei bei ZA, wie nach dem Ankratzen mit dem Aufmaß.
-   */
-  private halfStock(program: Program): StockProfile | undefined {
-    if (!this.partId || program.steps.some((s) => s.kind === 'stechen' && s.operation === 'abstechen')) return undefined;
-    const half = this.session.halfPartsOf(this.partId)[0];
-    if (!half) return undefined;
-    const clamped = halfInClamp(half);
-    return clamped.shifted(program.header.ZA - (clamped.faceFront() ?? 0));
+  /** Vorschau der Steuerung, ergänzt um die Hinweise zum Rohteil */
+  private previewWithHints(request: Parameters<TestbenchEvents['preview']>[0]): SimulationResult {
+    const result = this.events.preview(request);
+    const hints = this.game.blankHints(request.program, this.partId);
+    return hints.length > 0 ? { ...result, issues: [...result.issues, ...hints] } : result;
   }
 
   /** Bearbeitet das Programm die Rückseite? Ohne Abstich entscheidet, welche Lage besser zur Zeichnung passt. */
@@ -1876,7 +1880,11 @@ export class TestbenchUI {
       : { ...(step ?? defaultStep) };
     this.draft = {};
     // Einstich oder Abstich steht mit dem Zyklus fest; die Maske hängt davon ab
-    if (source.kind === 'stechen') this.draft.operation = String(source.operation);
+    if (source.kind === 'stechen') {
+      this.draft.operation = String(source.operation);
+      // ältere Einstiche kennen keine Bearbeitung: Sie wurden in einem Zug ohne Aufmaß gestochen
+      if (source.operation === 'einstechen' && source.machining === undefined) Object.assign(source, { machining: 'schruppen', infeed: 0, UX: 0, UZ: 0 });
+    }
     // Gewinde immer mit fester Drehzahl
     if (source.kind === 'gewinde' || source.kind === 'gewindebohren') this.draft.speedMode = 'S';
     if (source.kind === 'kontur') {
@@ -1936,7 +1944,8 @@ export class TestbenchUI {
 
   private isDisabled(key: string): boolean {
     if (this.mask?.context === 'kopf') return key === 'XI' && this.draft.blank !== 'rohr';
-    if (this.mask?.context === 'step' && (this.mask.kind === 'stechen' || this.mask.kind === 'gewinde' || this.mask.kind === 'gewindebohren')) return false;
+    if (this.mask?.context === 'step' && this.mask.kind === 'stechen') return (key === 'infeed' || key === 'UX' || key === 'UZ') && this.draft.machining === 'schlichten';
+    if (this.mask?.context === 'step' && (this.mask.kind === 'gewinde' || this.mask.kind === 'gewindebohren')) return false;
     if (this.mask?.context === 'step' && this.mask.kind === 'freistich') return (key === 'P' && this.draft.form !== 'DIN76') || ((key === 'infeed' || key === 'U') && this.draft.machining !== 'schruppen');
     if (this.mask?.context === 'step' && this.mask.kind === 'kontur') return false;
     if (this.mask?.context === 'step' && (this.mask.kind === 'konturabspanen' || this.mask.kind === 'konturstechen')) return (key === 'infeed' || key === 'UX' || key === 'UZ' || key === 'XA') && this.draft.machining === 'schlichten';
@@ -2272,6 +2281,25 @@ export class TestbenchUI {
     form.append(table);
   }
 
+  /** Kontur: In leeren X- und Z-Feldern steht grau, was der Konturrechner daraus gemacht hat */
+  private showComputedEndpoints(): void {
+    if (this.mask?.context !== 'step' || this.mask.kind !== 'kontur') return;
+    const X0 = parseDecimal(this.draft.X0 ?? '');
+    const Z0 = parseDecimal(this.draft.Z0 ?? '');
+    const elements = this.draftElements([]);
+    const resolved = X0 === null || Z0 === null ? null : resolveContour(X0, Z0, elements, this.draft.position === 'innen');
+    elements.forEach((_, i) => {
+      const k = i + 1;
+      // Eckpunkte gibt es nur bis zum ersten Fehler
+      const corner = resolved?.corners[k];
+      for (const axis of ['X', 'Z'] as const) {
+        const input = this.inputs.get(`e${k}${axis}`);
+        if (!(input instanceof HTMLInputElement)) continue;
+        input.placeholder = corner ? `= ${num(axis === 'X' ? Math.abs(2 * corner.r) : corner.z, 3)}` : 'rechnen';
+      }
+    });
+  }
+
   private toggleEdge(index: number): void {
     const key = `edge${index}Mode`;
     this.draft[key] = this.draft[key] === 'radius' ? 'chamfer' : 'radius';
@@ -2287,10 +2315,9 @@ export class TestbenchUI {
   private updatePreview(): void {
     const { program, bad } = this.buildDraft();
     for (const [key, input] of this.inputs) input.classList.toggle('dt-bad', bad.includes(key));
+    this.showComputedEndpoints();
 
-    const half = this.halfStock(program);
-    const result = this.events.preview({
-      ...(half ? { initialStock: half } : {}),
+    const result = this.previewWithHints({
       program,
       materialId: this.materialId,
       partId: this.partId,
@@ -2342,6 +2369,10 @@ export class TestbenchUI {
                   ? 'Z0 ist die vordere (rechte) Kante des Einstichs; nach links kommt die Breite B dazu.'
                   : 'Z0 ist die fertige Teilseite. Die Schneide sticht links davon, also auf der Stangenseite.',
                 B: 'B ist die Einstichbreite. Sie muss mindestens so groß wie die Schneidenbreite sein.',
+                machining: '▽ Schruppen sticht mit Aufmaß an Grund und Wänden. ▽▽▽ Schlichten fährt danach jede Wand hinunter und den Grund bis zur Mitte, auf Fertigmaß.',
+                infeed: 'Tiefe je Stich (Radius). Dazwischen fährt der Meißel kurz zurück, damit der Span bricht; 0 = in einem Zug.',
+                UX: 'Aufmaß am Grund (Radius): So viel bleibt fürs Schlichten stehen.',
+                UZ: 'Aufmaß an beiden Wänden. Zwischen den Wänden muss danach noch die Schneide Platz haben.',
                 XR: 'Ab diesem Ø dreht die Spindel nur noch mit SR. Mit konstanter vc würde sie zur Mitte hin immer schneller; 0 = keine Reduzierung.',
                 SR: 'Reduzierte Drehzahl in 1/min unterhalb von XR. Langsam genug, damit das Teil beim Abfallen nicht herumgeschleudert wird.',
               } satisfies Record<string, string>)[helpKey]
@@ -2387,8 +2418,8 @@ export class TestbenchUI {
   // ------------------------------------------------------------ Simulation
 
   private startSimulation(): void {
-    const half = this.halfStock(this.program);
-    this.events.startSimulation(this.program, this.materialId, this.partId, ...(half ? [half] : []));
+    // Die Simulation kennt nur den Programmkopf: In der 2. Spannung muss das Rohteil darin zum Halbteil passen
+    this.events.startSimulation(this.program, this.materialId, this.partId);
   }
 
   /** Wird von der Szene aufgerufen, wenn die Simulation beginnt. */

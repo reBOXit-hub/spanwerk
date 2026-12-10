@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { HOME, PROBE, type MachineSession } from '../src/cnc/machineSession';
 import { createDefaultHeader, type Program, type ProgramHeader } from '../src/cnc/program';
 import { simulateProgram } from '../src/cnc/simulator';
-import { createDefaultToolTable, createDefaultWorkOffsets, findTool, loadTool, magazineTools, toolCatalog, updateTool } from '../src/cnc/toolTable';
+import { createDefaultToolTable, createDefaultWorkOffsets, findTool, loadTool, magazineTools, unloadTool, toolCatalog, updateTool } from '../src/cnc/toolTable';
 import { trueToolLengths } from '../src/cnc/toolTruth';
 import { effectiveDiameterOffset } from '../src/cnc/wear';
 import { caliperReading, createInspection } from '../src/cnc/inspection';
@@ -19,9 +19,10 @@ import { LESSON_IDS, NEED_LESSON_IDS } from '../src/data/lessonIds';
 import { LESSONS, MAIN_LESSONS, NEED_LESSONS } from '../src/data/lessons';
 import { faceMove, probeMove, scratchRange } from '../src/data/lessons/helpers';
 import { PROBE_MID } from '../src/cnc/probe';
-import { BOLT, BUSH, CAP_1, CAP_2, CONE, CONTOUR_GROOVE, GROOVE, SPACER_1, SPACER_2, THREAD_BOLT } from '../src/data/lessons/tasks';
+import { BOLT, BUSH, CAP_1, CAP_2, CONE, CONTOUR_GROOVE, GROOVE, INNER_CONE, SPACER_1, SPACER_2, TAP_M8, THREAD_BOLT } from '../src/data/lessons/tasks';
 import { BAUER_DL180 } from '../src/data/machines';
 import { MECHANICS } from '../src/data/mechanics';
+import { MATERIALS } from '../src/data/materials';
 import { findPart } from '../src/data/parts';
 
 // ------------------------------------------------------------------ Automatischer Spieler
@@ -294,7 +295,7 @@ class Bot {
       act(this);
       this.tick(10);
     }
-    throw new Error(`Lektion ${lessonId} hängt bei ${this.tutorial.step?.id}: ${JSON.stringify(this.tutorial.card())}`);
+    throw new Error(`Lektion ${lessonId} hängt bei ${this.tutorial.step?.id} (zuletzt ${this.seen.slice(-6).join(', ')}): ${JSON.stringify(this.tutorial.card())}`);
   }
 }
 
@@ -695,7 +696,32 @@ const ACTIONS: Readonly<Record<string, (b: Bot) => void>> = {
     b.newProgram('NUT', '');
     b.plan();
   },
-  'zyklus--1': (b) => b.fill(GROOVE),
+  'zyklus--1': (b) => b.fill(GROOVE, 1),
+  'einstich/zyklus--2': (b) => b.fill(GROOVE),
+  'werkzeuge-kaufen': (b) => {
+    b.pc('werkzeug');
+    for (const id of ['BOHRER_10', 'BOHRSTANGE_8', 'BOHRER_6_8', 'GEWINDEBOHR_M8']) {
+      if (!findTool(b.s.toolTable, id)) b.ok(b.game.buyTool(id));
+    }
+  },
+  'gewindebohren/neu': (b) => {
+    b.newProgram('M8', '');
+    b.plan();
+  },
+  ...Object.fromEntries([1, 2].map((n) => [`gewindebohren/zyklus--${n}`, (b: Bot) => b.fill(TAP_M8, n)])),
+  'innenkontur/neu': (b) => {
+    b.newProgram('KEGEL_I', '');
+    b.plan();
+  },
+  ...Object.fromEntries([1, 2, 3, 4].map((n) => [`innenkontur/zyklus--${n}`, (b: Bot) => b.fill(INNER_CONE, n)])),
+  aendern: (b) => {
+    const facts = b.game.blankFacts(b.game.library.partId);
+    b.edit((p) => {
+      if (facts.half) p.header = { ...p.header, XA: facts.half.diameter, ZI: Math.round((p.header.ZA - facts.half.length) * 100) / 100 };
+      else if (facts.supplyDiameter !== null) p.header = { ...p.header, XA: facts.supplyDiameter, XRA: facts.supplyDiameter + 6 };
+    });
+    b.plan();
+  },
   'konturnut/neu': (b) => {
     b.newProgram('KNUT', '');
     b.plan();
@@ -704,18 +730,40 @@ const ACTIONS: Readonly<Record<string, (b: Bot) => void>> = {
   'werkzeuge-laden': (b) => {
     b.toControl();
     b.control({ mode: 'offset', offset: { tab: 'liste', row: 'P1', form: null } });
-    for (const tool of magazineTools(b.s.toolTable)) {
+    // die Werkzeuge der Übungen zuerst, dann der Rest, solange Plätze frei sind
+    const first = ['GEWINDEBOHR_M8', 'BOHRER_6_8', 'BOHRSTANGE_8', 'BOHRER_10', 'GEWINDE_A60'];
+    const tools = magazineTools(b.s.toolTable).sort((x, y) => (first.includes(y.id) ? 1 : 0) - (first.includes(x.id) ? 1 : 0));
+    // Heinz nennt die Werkzeuge, die noch fehlen: die bleiben, Grundwerkzeuge auch
+    const named: string[] = [...((b.tutorial.card()?.text ?? '').match(/[A-Z][A-Z0-9_]{3,}/g) ?? [])];
+    const keep = new Set(['SCHRUPPER_80', 'SCHLICHTER_35', 'ABSTECHER_3', ...named]);
+    for (const tool of tools) {
+      // voll: ein Werkzeug entladen, das gerade keiner braucht (wie Heinz es rät)
+      const spare = b.s.toolTable.slots.findIndex((id) => id !== null && !keep.has(id));
+      if (!b.s.toolTable.slots.includes(null) && named.includes(tool.id) && spare >= 0) {
+        const u = unloadTool(b.s.toolTable, spare + 1);
+        if (u.ok) b.s.setTables(u.table, b.s.workOffsets);
+      }
       const r = loadTool(b.s.toolTable, tool.id);
       if (r.ok) b.s.setTables(r.table, b.s.workOffsets);
     }
   },
+
   'zyklus-gewindebolzen-7': (b) => b.fill(THREAD_BOLT),
   'zyklus-gewindebolzen-8': (b) => b.fill(THREAD_BOLT),
   'dick/saegen': (b) => {
     const o = b.game.orders.orders.find((x) => x.partId === 'hb-0090')!;
-    const bar = b.game.materials.items.find((i) => i.diameter === 50 && i.length > 300)!;
+    const bar = b.game.materials.items.find((i) => i.diameter === 50 && i.length >= 32 * o.quantity)!;
     b.workshop('saege');
     b.ok(b.game.sawBlanks(bar.id, 30, o.quantity));
+  },
+  'material-kaufen': (b) => {
+    // was Heinz in der Werteliste nennt: Werkstoff, Ø und Mindestlänge, mit Expresslieferung
+    const values = Object.fromEntries(b.tutorial.card()!.values);
+    const materialId = MATERIALS.find((m) => m.name === values.Werkstoff)!.id;
+    const diameter = Number(/\d+/.exec(values.Durchmesser!)![0]);
+    const length = Number(/\d+/.exec(values['Länge']!)![0]);
+    b.pc('material');
+    b.ok(b.game.buyMaterial({ materialId, diameter, length, count: 1, mode: 'sofort' }));
   },
   'dick/reservieren': (b) => {
     const o = b.game.orders.orders.find((x) => x.partId === 'hb-0090')!;
@@ -1371,6 +1419,59 @@ describe('Lektionen bei Bedarf', () => {
     expect(bot.tutorial.card()).toBeNull();
   });
 
+  it('bestellt im dicken Auftrag erst das fehlende Material per Express und zeigt an der Säge die richtige Stange', () => {
+    const bot = afterTutorial('voll');
+    // „Material bestellen“ kennt der Spieler schon; die Lektion zum dicken Material führt trotzdem zum Händler
+    bot.game.tutorial.finished.push('saege', 'material', 'lieferzustand');
+    // nur zu dünnes Material im Lager
+    bot.game.materials.items = bot.game.materials.items.filter((i) => i.materialId !== 'S235JR' || i.diameter < 45);
+    request(bot, 'hb-0090');
+    const o = bot.game.orders.orders.find((x) => x.partId === 'hb-0090')!;
+    expect(bot.game.orders.accept(o.id)).toBe(true);
+    bot.tick();
+    expect(bot.tutorial.card()!.lesson).toBe('Dickes Material');
+    bot.tutorial.next();
+    bot.play('dick', 'material-kaufen');
+    expect(bot.tutorial.step?.id).toBe('material-kaufen');
+    bot.pc('erp');
+    bot.tick();
+    expect(bot.tutorial.card()!.text).toContain('Expresslieferung');
+    expect(bot.tutorial.card()!.marks).toEqual(['sel:.pc-tab[data-site="material"]']);
+    bot.play('dick', 'saegen');
+    const marks = bot.tutorial.card()!.marks;
+    bot.workshop('saege');
+    bot.tick();
+    // die Markierung zielt auf genau diese Stange, nicht auf irgendein „Sägen“
+    expect(bot.tutorial.card()!.marks.join()).toContain('data-stock="S235JR|50"');
+    expect(marks.length).toBeGreaterThan(0);
+    bot.play('dick');
+    expect(bot.tutorial.card()!.kind).toBe('geschafft');
+  });
+
+  it('bietet „Rohteil im Programmkopf“ an, wenn XA nicht zum Material passt, und ist fertig, wenn es stimmt', () => {
+    const bot = afterTutorial('voll');
+    bot.game.materials.add('S235JR', 30, 1000, 1);
+    request(bot, 'hb-0008');
+    const o = bot.game.orders.orders.find((x) => x.partId === 'hb-0008')!;
+    expect(bot.game.orders.accept(o.id)).toBe(true);
+    const bar = bot.game.materials.items.find((i) => i.materialId === 'S235JR' && i.diameter === 30)!;
+    bot.ok(bot.game.assignMaterial(o.id, bar.id, 1));
+    bot.ok(bot.game.startOrder(o.id));
+    bot.toControl();
+    bot.newProgram('KAPPE', 'hb-0008');
+    bot.edit((p) => {
+      p.header = { ...p.header, XA: 25 };
+    });
+    bot.plan();
+    bot.tick();
+    expect(bot.tutorial.card()!.lesson).toBe('Rohteil im Programmkopf');
+    expect(bot.game.blankHints(bot.game.library.program, 'hb-0008')[0]!.field).toBe('XA');
+    bot.tutorial.next();
+    bot.play('rohteil');
+    expect(bot.tutorial.card()!.kind).toBe('geschafft');
+    expect(bot.game.library.program.header.XA).toBe(30);
+  });
+
   it('zeigt, wie geschenkte Werkzeuge in den Revolver kommen, und schweigt, wenn schon alles geladen ist', () => {
     const bot = afterTutorial('voll');
     bot.tutorial.startLesson('bohren');
@@ -1432,10 +1533,10 @@ describe('Lektionen bei Bedarf', () => {
   });
 
   it('lässt jede Lektion bei Bedarf einzeln durchspielen', () => {
-    for (const id of ['material', 'gewinde', 'gewindebohren', 'innenkontur', 'einstich', 'pflege'] as const) {
+    for (const id of ['material', 'lieferzustand', 'gewinde', 'gewindebohren', 'innenkontur', 'einstich', 'pflege'] as const) {
       const bot = afterTutorial('voll');
       bot.tutorial.startLesson(id);
-      if (id === 'einstich' || id === 'gewinde') bot.toControl();
+      if (id === 'einstich' || id === 'gewinde' || id === 'gewindebohren' || id === 'innenkontur') bot.toControl();
       // eingerichtet wird hier nicht noch einmal: die drei Grundwerkzeuge sind vermessen
       if (id === 'gewinde') {
         for (const t of ['SCHRUPPER_80', 'SCHLICHTER_35', 'ABSTECHER_3']) bot.probe(t);

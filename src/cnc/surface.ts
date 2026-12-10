@@ -13,8 +13,6 @@ import type { Move } from './toolpath';
  * Schnittgeschwindigkeit, Verschleiß, Kühlung und zu weite Ausspannung machen sie rauer.
  */
 
-/** Sägeschnitt oder Walzhaut: so rau ist unbearbeitetes Material */
-export const RAW_RA = 12.5;
 /** Glatter wird es auf der alten Maschine nicht (µm) */
 export const MIN_RA = 0.3;
 /** Stechplatten haben keinen angegebenen Eckenradius; gerechnet wird mit diesem (mm) */
@@ -82,31 +80,40 @@ export interface SurfaceResult {
   ok: boolean;
   /** An dieser Stirn steht noch ein Butzen */
   nub?: boolean;
+  /** Die Fläche ist (zum Teil) noch roh: Walzhaut oder Sägeschnitt, nie überdreht */
+  raw?: boolean;
 }
 
 /** Randbereich einer Mantelfläche, der nicht zählt (Fasen, Eckenradien), in mm */
 const MARGIN = 0.6;
 
-function shellRa(stock: StockProfile, zFrom: number, zTo: number): number | null {
+function shellRa(stock: StockProfile, zFrom: number, zTo: number): { ra: number; raw: boolean } | null {
   const margin = Math.min(MARGIN, (zFrom - zTo) / 4);
   const values: number[] = [];
+  let raw = 0;
   for (let z = zTo + margin; z <= zFrom - margin + 1e-9; z += Math.max(stock.dz, 0.02)) {
-    if (stock.outerRadiusAt(z) !== null) values.push(stock.raAt(z));
+    if (stock.outerRadiusAt(z) === null) continue;
+    values.push(stock.raAt(z));
+    if (stock.rawAt(z)) raw++;
   }
   if (values.length === 0) return null;
   values.sort((a, b) => a - b);
   // fast die ganze Fläche muss gut sein; einzelne Ansatzstellen zählen nicht
-  return values[Math.min(values.length - 1, Math.floor(values.length * 0.9))]!;
+  return { ra: values[Math.min(values.length - 1, Math.floor(values.length * 0.9))]!, raw: raw > values.length * 0.1 };
 }
 
 /** Alle Oberflächen des Teils (Planfläche bei z = 0) messen. */
 export function measureSurfaces(surfaces: readonly PartSurface[], stock: StockProfile): SurfaceResult[] {
   return surfaces.map((surface) => {
-    const ra = surface.kind === 'mantel' ? shellRa(stock, surface.zFrom ?? 0, surface.zTo ?? 0) : stock.faceRa(surface.kind === 'stirn-vorne' ? 'vorne' : 'hinten');
+    const side = surface.kind === 'stirn-vorne' ? 'vorne' : 'hinten';
+    const shell = surface.kind === 'mantel' ? shellRa(stock, surface.zFrom ?? 0, surface.zTo ?? 0) : null;
+    const ra = surface.kind === 'mantel' ? (shell?.ra ?? null) : stock.faceRa(side);
+    const raw = surface.kind === 'mantel' ? shell?.raw === true : ra !== null && stock.rawFace(side);
     const rounded = ra === null ? null : Math.round(ra * 100) / 100;
-    const nub = surface.kind !== 'mantel' && stock.nub(surface.kind === 'stirn-vorne' ? 'vorne' : 'hinten') > 0;
+    const nub = surface.kind !== 'mantel' && stock.nub(side) > 0;
     if (nub) return { surface, ra: rounded, ok: false, nub };
-    return { surface, ra: rounded, ok: rounded !== null && rounded <= surface.ra + 1e-9 };
+    const ok = rounded !== null && rounded <= surface.ra + 1e-9;
+    return { surface, ra: rounded, ok, ...(raw && !ok ? { raw: true } : {}) };
   });
 }
 

@@ -22,6 +22,7 @@ import { describeStep, hasErrors, machiningSteps, validateProgram, type Program 
 import { ProgramRun, cutLoad, mayTouch, type CrashKind, type CutInfo, type Overload, type SingleBlock } from './programRun';
 import { CRASH_DEPTH, explainJam, simulateProgram, type SimulationResult } from './simulator';
 import { collides, StockProfile } from './stock';
+import { BAR_FINISHES, finishOf } from '../data/barFinishes';
 import { giveBack, longestPiece, bestPiece, MIN_GRIP, MIN_PIECE, takeLongest, takePiece, type Bar, type MachineSupply, type SupplyPiece } from './supply';
 import { buildToolShape, type ToolShape } from './toolShape';
 import type { PathPoint } from './toolpath';
@@ -473,6 +474,11 @@ export class MachineSession {
   }
 
   // ---------------------------------------------------------------- Material
+
+  /** Rauheit des Stangenmantels nach Lieferzustand; freies Übungsmaterial bleibt wie ein Rohling ohne Angabe */
+  private shellSurface(): { shellRa?: number } {
+    return this.supply ? { shellRa: BAR_FINISHES[finishOf(this.supply.finish)].ra } : {};
+  }
 
   /** wirklicher Durchmesser des Materials */
   get blankDiameter(): number {
@@ -1341,13 +1347,13 @@ export class MachineSession {
     } else if (bar) {
       this.barMaterial = bar.materialId;
       this.bar = null;
-      this.clamp = clampBlank(h, 'stange', id, protrusion, { diameter, length: bar.length, end: bar.end });
+      this.clamp = clampBlank(h, 'stange', id, protrusion, { diameter, length: bar.length, end: bar.end, ...this.shellSurface() });
     } else {
       this.unclamp();
       if (this.bar && this.supply) giveBack(this.supply, this.bar.length, this.bar.end);
       this.bar = null;
       const piece = this.supply ? takePiece(this.supply, bestPiece(this.loosePieces(this.supply.pieces), h.ZA - h.ZI)) : null;
-      this.clamp = clampBlank(h, 'gesaegt', id, protrusion, { diameter, stopBack: stop?.back ?? null, ...(piece ? { length: piece.length, end: piece.end ? StockProfile.loadEnd(piece.end) : null } : {}) });
+      this.clamp = clampBlank(h, 'gesaegt', id, protrusion, { diameter, stopBack: stop?.back ?? null, ...this.shellSurface(), ...(piece ? { length: piece.length, end: piece.end ? StockProfile.loadEnd(piece.end) : null } : {}) });
     }
     this.lastClamp = { kind, protrusion, back: this.clamp.stock.faceBack() ?? 0, required: this.requiredProtrusion };
     this.lastClampId = id;

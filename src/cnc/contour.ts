@@ -49,6 +49,12 @@ export function emptyElement(kind: ContourKind = 'gerade'): ContourElement {
   return { kind, X: null, Z: null, A: null, R: kind === 'gerade' ? 0 : 2, transition: { mode: 'none', value: 0 } };
 }
 
+/** Neigung einer Geraden zur Z-Achse, 0…90°, egal in welcher Richtung der Winkel gezählt wurde */
+export function acuteTilt(angle: number): number {
+  const a = Math.abs(angle) % 180;
+  return a > 90 ? 180 - a : a;
+}
+
 function sub(a: Pt, b: Pt): Pt {
   return { z: a.z - b.z, r: a.r - b.r };
 }
@@ -115,18 +121,21 @@ export function resolveContour(X0: number, Z0: number, given: readonly ContourEl
       if (e.X !== null && e.Z !== null) {
         end = { z: e.Z, r: e.X / 2 };
       } else if (e.A !== null) {
-        const t = Math.tan(deg(e.A));
         if (e.X !== null) {
-          if (Math.abs(e.A) > 89.999) end = { z: prev.z, r: e.X / 2 };
+          // Mit X ist klar, ob es hinauf oder hinunter geht: Es zählt nur, wie steil (0…90° zur Z-Achse).
+          // So ergeben 45°, −45°, 135° und 225° dieselbe Schräge.
+          const tilt = acuteTilt(e.A);
+          const rise = e.X / 2 - prev.r;
+          if (tilt > 89.999 || Math.abs(rise) < 1e-9) end = { z: prev.z, r: e.X / 2 };
           else {
-            if (Math.abs(t) < EPS) return fail(k, 'A', `${nr}: Bei 0° bleibt der Ø gleich. Gib Z ein, nicht X.`);
-            const dz = (e.X / 2 - prev.r) / t;
-            if (dz < -1e-6) return fail(k, 'A', `${nr}: Mit ${fmt(e.A)}° kommt man nicht auf Ø ${fmt(e.X)}, ohne zurück (+Z) zu fahren. Prüfe das Vorzeichen des Winkels.`);
-            end = { z: prev.z - dz, r: e.X / 2 };
+            if (tilt < 1e-6) return fail(k, 'A', `${nr}: Bei 0° bleibt der Ø gleich. Gib Z ein, nicht X.`);
+            end = { z: prev.z - Math.abs(rise) / Math.tan(deg(tilt)), r: e.X / 2 };
           }
         } else if (e.Z !== null) {
-          if (Math.abs(e.A) > 89.999) return fail(k, 'A', `${nr}: Eine senkrechte Gerade braucht X.`);
-          end = { z: e.Z, r: prev.r + (prev.z - e.Z) * t };
+          if (Math.abs(e.A) > 89.999) {
+            return fail(k, 'A', `${nr}: Ist nur Z bekannt, gib den Winkel zwischen −89° und 89° an: positiv wird der Ø größer, negativ kleiner. Senkrechte Geraden brauchen X.`);
+          }
+          end = { z: e.Z, r: prev.r + (prev.z - e.Z) * Math.tan(deg(e.A)) };
         } else {
           return fail(k, 'X', `${nr}: Gib X oder Z ein; der Winkel allein legt den Endpunkt nicht fest.`);
         }

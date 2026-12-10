@@ -66,3 +66,58 @@ describe('Technische Zeichnung', () => {
     expect(outlineDiameterAt(part.outline, 0)).toBeCloseTo(18);
   });
 });
+
+describe('Zeichnung: Durchmesser außen und Einzelheiten', () => {
+  it('zieht mehrere Ø mit Maßhilfslinien nach außen, den kleinsten am nächsten ans Teil', () => {
+    const layout = layoutDrawing(findPart('fo-3320')!);
+    const front = Math.max(...layout.outline.map((p) => p.x));
+    const back = Math.min(...layout.outline.map((p) => p.x));
+    const diameters = layout.dimensions.filter((d) => d.kind === 'diameter');
+    expect(diameters.length).toBeGreaterThanOrEqual(3);
+    for (const d of diameters) {
+      const x = d.lines[0]!.x1;
+      // jedes Ø-Maß steht neben dem Teil und hat zwei Hilfslinien
+      expect(x > front || x < back, d.id).toBe(true);
+      expect(d.lines).toHaveLength(3);
+    }
+    // je Seite: kleinerer Ø näher am Teil
+    const right = diameters.filter((d) => d.lines[0]!.x1 > front).map((d) => ({ x: d.lines[0]!.x1, h: d.lines[0]!.y2 - d.lines[0]!.y1 })).sort((a, b) => a.x - b.x);
+    for (let i = 1; i < right.length; i++) expect(right[i]!.h).toBeGreaterThanOrEqual(right[i - 1]!.h);
+  });
+
+  it('lässt den Ø am Nutgrund innen, dort führt keine Hilfslinie frei nach außen', () => {
+    const layout = layoutDrawing(findPart('tt-1068')!);
+    const front = Math.max(...layout.outline.map((p) => p.x));
+    const back = Math.min(...layout.outline.map((p) => p.x));
+    const groove = layout.dimensions.find((d) => d.id === 'groove-diameter')!;
+    expect(groove.lines[0]!.x1).toBeGreaterThan(back);
+    expect(groove.lines[0]!.x1).toBeLessThan(front);
+  });
+
+  it('zeigt die Nut mit Schrägflanken als Einzelheit mit beiden Winkeln', () => {
+    const layout = layoutDrawing(findPart('tt-1068')!);
+    expect(layout.details).toHaveLength(1);
+    const detail = layout.details[0]!;
+    expect(detail.letter).toBe('X');
+    expect(detail.k).toBeGreaterThan(1);
+    const texts = detail.marks.flatMap((m) => m.texts.map((t) => t.text));
+    expect(texts).toEqual(expect.arrayContaining(['45°', '(4)']));
+    // die Einzelheit liegt rechts neben dem Teil
+    expect(detail.view.cx - detail.view.r).toBeGreaterThan(Math.max(...layout.outline.map((p) => p.x)));
+  });
+
+  it('zeigt am Innenkegel den Winkel und schreibt nichts über den Blattrand', () => {
+    for (const id of ['sl-241', 'hb-0085', 'tt-1047', 'hb-0071', 'ps-730', 'sl-248']) {
+      const layout = layoutDrawing(findPart(id)!);
+      const xs = [
+        ...layout.notes.flatMap((n) => n.lines.flatMap((l) => [l.x1, l.x2])),
+        ...layout.dimensions.flatMap((d) => d.lines.flatMap((l) => [l.x1, l.x2])),
+        ...layout.details.flatMap((d) => [d.view.cx - d.view.r, d.view.cx + d.view.r]),
+      ];
+      expect(Math.min(...xs), id).toBeGreaterThanOrEqual(2);
+      expect(Math.max(...xs), id).toBeLessThanOrEqual(318);
+    }
+    const cone = layoutDrawing(findPart('sl-241')!).details.find((d) => d.id === 'kegel-1')!;
+    expect(cone.marks.flatMap((m) => m.texts.map((t) => t.text))).toContain('α/2 = 17,5°');
+  });
+});

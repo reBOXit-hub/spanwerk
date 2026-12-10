@@ -251,7 +251,12 @@ export function judgeFinished(inspection: PartInspection, part: PartDefinition):
 }
 
 /** Art des Fehlers */
-export type IssueCause = 'uebermass' | 'untermass' | 'fehlt' | 'oberflaeche' | 'butzen';
+export type IssueCause = 'uebermass' | 'untermass' | 'fehlt' | 'oberflaeche' | 'rohflaeche' | 'butzen';
+
+/** Eine rohe Fläche, die zu rau ist: Mantel mit Walzhaut bzw. blanker Stange, Stirn mit Sägeschnitt */
+export function rawSurfaceText(s: SurfaceResult): string {
+  return s.surface.kind === 'mantel' ? 'noch die Rohoberfläche der Stange, nicht überdreht' : 'noch gesägt, nicht geplant';
+}
 
 export interface PartIssue {
   text: string;
@@ -289,6 +294,7 @@ export function describeIssues(inspection: PartInspection, part: PartDefinition)
     if (s.ok) continue;
     if (s.nub) issues.push({ text: `${s.surface.label}: Butzen steht noch`, cause: 'butzen' });
     else if (s.ra === null) issues.push({ text: `${s.surface.label}: Fläche fehlt`, cause: 'fehlt' });
+    else if (s.raw) issues.push({ text: `${s.surface.label}: Ra ${formatDecimal(s.ra, 1)} µm, erlaubt Ra ${formatDecimal(s.surface.ra, 1)} µm: ${rawSurfaceText(s)}`, cause: 'rohflaeche' });
     else issues.push({ text: `${s.surface.label}: Ra ${formatDecimal(s.ra, 1)} µm, erlaubt Ra ${formatDecimal(s.surface.ra, 1)} µm`, cause: 'oberflaeche' });
   }
   return issues;
@@ -307,7 +313,7 @@ export function partProblems(inspection: PartInspection, part: PartDefinition): 
     if (t.actual === null || (t.dimension.kind === 'chamfer' && t.actual < 0.05)) problems.push(`${name} fehlt`);
     else problems.push(`${name} ist ${formatDecimal(caliperReading(t.actual), 2)} mm`);
   }
-  for (const s of inspection.surfaces) if (!s.ok) problems.push(s.nub ? 'der Butzen steht noch' : `${s.surface.label} ist zu rau`);
+  for (const s of inspection.surfaces) if (!s.ok) problems.push(s.nub ? 'der Butzen steht noch' : s.raw ? `${s.surface.label} ist ${rawSurfaceText(s)}` : `${s.surface.label} ist zu rau`);
   return problems;
 }
 

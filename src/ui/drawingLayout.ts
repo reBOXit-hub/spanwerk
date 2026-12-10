@@ -1,6 +1,6 @@
 import { formatDecimal } from '../core/decimal';
 import { findMaterial } from '../data/materials';
-import type { PartDefinition, PartDimension, PartOutlinePoint } from '../data/parts';
+import type { DetailMark, PartDefinition, PartDetail, PartDimension, PartOutlinePoint } from '../data/parts';
 
 /**
  * Berechnet eine technische Zeichnung (Seitenansicht) aus den Bauteildaten:
@@ -76,16 +76,43 @@ export interface DrawingLayout {
   dimensions: DrawingDimension[];
   /** Oberflächenangaben: Haken (Linien) mit Text */
   surfaces: { lines: DLine[]; text: DText }[];
+  /** Einzelheiten: Kreis im Hauptbild und vergrößerter Ausschnitt daneben */
+  details: DrawingDetail[];
   /** Bereich von Bauteil und Maßen (für den Ausschnitt auf dem kleinen Klemmbrett) */
   partBox: { x: number; y: number; width: number; height: number };
   titleBlock: TitleBlockCell[];
 }
 
+export interface DrawingDetail {
+  id: string;
+  letter: string;
+  /** Kreis um das Element im Hauptbild, mit Kennbuchstaben */
+  marker: { cx: number; cy: number; r: number };
+  markerText: DText;
+  /** Ausschnitt neben dem Teil */
+  view: { cx: number; cy: number; r: number };
+  /** Abbildung Hauptbild → Einzelheit: p' = to + (p − from) · k */
+  k: number;
+  from: DPoint;
+  to: DPoint;
+  /** „X (5 : 1)“ über dem Ausschnitt */
+  label: DText;
+  marks: { lines: DLine[]; arrows: DArrow[]; texts: DText[] }[];
+}
+
 export const SHEET = { width: 320, height: 200 } as const;
+/** Breite der Spalte rechts für Einzelheiten und größter Radius eines Ausschnitts (eine bzw. zwei Einzelheiten) */
+const DETAIL_COLUMN = 100;
+const DETAIL_RADIUS = { one: 40, two: 30 } as const;
+const DETAIL_LETTERS = ['X', 'Y'] as const;
+/** Ein Element gilt als klein, wenn sein Ausschnitt im Hauptbild höchstens so groß ist */
+const SMALL_DETAIL = 12;
 /** Zeichenbereich für Bauteil und Maße (über dem Schriftfeld) */
 const AREA = { x: 12, y: 8, width: 296, height: 148 } as const;
 /** genormte Maßstäbe (ISO 5455), größter zuerst */
 const SCALES = [10, 5, 2, 1, 0.5, 0.2] as const;
+/** Einzelheiten dürfen auch 20 : 1 (ebenfalls nach ISO 5455) */
+const DETAIL_SCALES = [20, 10, 5, 2, 1] as const;
 /** Schriftgröße der Maße und ungefähre Zeichenbreite (monospace) */
 export const DIM_FONT = 9;
 const CHAR_WIDTH = DIM_FONT * 0.6;
@@ -135,11 +162,11 @@ export function outlineDiameterAt(outline: readonly PartOutlinePoint[], z: numbe
  * Größter genormter Maßstab, bei dem Bauteil und Maße in den Zeichenbereich passen.
  * Höhenstufen der Längenmaße und Randbreite können vom Maßstab abhängen.
  */
-export function chooseScale(length: number, maxDiameter: number, levels: number | ((scale: number) => number), margin: (scale: number) => number = () => 40): number {
+export function chooseScale(length: number, maxDiameter: number, levels: number | ((scale: number) => number), margin: (scale: number) => number = () => 40, reserved = 0): number {
   for (const scale of SCALES) {
     const count = typeof levels === 'number' ? levels : levels(scale);
     const bottom = FIRST_LEVEL + Math.max(0, count - 1) * LEVEL_STEP + 4;
-    const fitsWidth = length * scale <= AREA.width - margin(scale);
+    const fitsWidth = length * scale <= AREA.width - reserved - margin(scale);
     const fitsHeight = maxDiameter * scale + TOP_SPACE + bottom <= AREA.height;
     if (fitsWidth && fitsHeight) return scale;
   }
@@ -221,20 +248,64 @@ export function layoutDrawing(part: PartDefinition): DrawingLayout {
     while (b > zBack && Math.abs(outlineDiameterAt(outline, b - 0.25) - d) < 0.01) b -= 0.25;
     return a - b;
   };
-  const isOutside = (d: PartDimension, s: number) => !fitsInside(d, flatAt(d.z ?? (zFront + zBack) / 2), s);
-  // Maße neben dem Teil: vordere Hälfte rechts, hintere links
-  const widest = outline.find((p) => Math.abs(p.diameter - maxDiameter) < 1e-9)?.z ?? zFront;
-  const toRight = (d: PartDimension) => (d.z ?? 0) >= widest || outline.at(-1)!.diameter >= maxDiameter - 4;
-  const scale = chooseScale(length, maxDiameter, (s) => packLengths(lengthDims, zFront, s).reduce((m, l) => Math.max(m, l.level + 1), 0), (s) => {
-    const out = diameterDims.filter((d) => isOutside(d, s));
-    const beside = 40 + 2 * SIDE_STEP * Math.max(out.filter(toRight).length, out.filter((d) => !toRight(d)).length);
+  /** Ist die Kontur von z bis zum Ende (dir = +1 vorne, −1 hinten) nirgends dicker als d? Dann ist der Weg für eine Hilfslinie frei. */
+  const freeTowards = (z: number, d: number, dir: 1 | -1): boolean => {
+    for (let t = z; dir > 0 ? t <= zFront + 1e-9 : t >= zBack - 1e-9; t += dir * 0.25) if (outlineDiameterAt(outline, t) > d + 0.01) return false;
+    return true;
+  };
+  /**
+   * Wo steht ein Durchmessermaß? Mehrere Ø werden mit Maßhilfslinien nach außen neben das Teil gezogen, auf die Seite,
+   * auf der kein dickerer Absatz im Weg ist. Ein einzelner Ø bleibt an seiner Messstelle, wenn der Text hineinpasst.
+   * Ø in einer Vertiefung (Nutgrund) bleiben innen.
+   */
+  /** Gewinde werden am Nenn-Ø (Außen-Ø der Kontur) bemaßt, nicht am Flanken-Ø */
+  const drawnDiameter = (d: PartDimension): number => (d.kind === 'thread' ? outlineDiameterAt(outline, d.z ?? zFront) : d.nominal);
+  const placeDiameter = (d: PartDimension, s: number): 'inside' | 'right' | 'left' => {
+    const z = d.z ?? (zFront + zBack) / 2;
+    if (diameterDims.length < 2 && fitsInside(d, flatAt(z), s)) return 'inside';
+    // am Kegel gilt der Ø an der Kante
+    const at = d.edgeZ ?? z;
+    const right = freeTowards(at, drawnDiameter(d), 1);
+    const left = freeTowards(at, drawnDiameter(d), -1);
+    if (right && left) return zFront - z <= z - zBack ? 'right' : 'left';
+    return right ? 'right' : left ? 'left' : 'inside';
+  };
+  const candidates = part.details ?? [];
+  // Hinweise stehen unter den Längenmaßen; die Flankenwinkel einer Nut stehen in ihrer Einzelheit
+  const notesBelow = (part.notes ?? []).some((n) => n.id !== 'nut-flanken' || !candidates.some((d) => d.id === 'nut')) ? 1 : 0;
+  const margin = (s: number) => {
+    const sides = diameterDims.map((d) => placeDiameter(d, s));
+    const beside = 40 + 2 * SIDE_STEP * Math.max(sides.filter((p) => p === 'right').length, sides.filter((p) => p === 'left').length);
     // Platz für die Fasentexte links und rechts
     const chamferText = Math.max(0, ...part.dimensions.filter((d) => d.kind === 'chamfer').map((d) => dimensionText(d).length * CHAR_WIDTH));
     return Math.max(beside, chamferText > 0 ? 2 * (LEADER_RUN + chamferText + 2) - 20 : 0);
-  });
+  };
+  const levelsAt = (s: number) => packLengths(lengthDims, zFront, s).reduce((m, l) => Math.max(m, l.level + 1), 0) + notesBelow;
+  /** Einzelheiten, die beim Maßstab des Hauptbilds gezeigt werden, mit eigenem Maßstab */
+  const chooseDetails = (s: number): { detail: PartDetail; scale: number }[] => {
+    const wanted = candidates.filter((d) => d.always || d.radius * s <= SMALL_DETAIL).slice(0, DETAIL_LETTERS.length);
+    const limit = wanted.length > 1 ? DETAIL_RADIUS.two : DETAIL_RADIUS.one;
+    return wanted.flatMap((detail) => {
+      const scale = DETAIL_SCALES.find((ds) => ds > s && detail.radius * ds <= limit);
+      return scale ? [{ detail, scale }] : [];
+    });
+  };
+  let scale = chooseScale(length, maxDiameter, levelsAt, margin);
+  let shown: { detail: PartDetail; scale: number }[] = [];
+  if (candidates.length > 0) {
+    // mit Einzelheiten rückt das Teil nach links, rechts steht die Spalte mit den Ausschnitten
+    const narrow = chooseScale(length, maxDiameter, levelsAt, margin, DETAIL_COLUMN);
+    const withDetails = chooseDetails(narrow);
+    if (withDetails.length > 0) {
+      scale = narrow;
+      shown = withDetails;
+    }
+  }
+  const reserved = shown.length > 0 ? DETAIL_COLUMN : 0;
+  const placement = new Map(diameterDims.map((d) => [d.id, placeDiameter(d, scale)]));
 
   const partWidth = length * scale;
-  const left = AREA.x + (AREA.width - partWidth) / 2;
+  const left = AREA.x + (AREA.width - reserved - partWidth) / 2;
   const x = (z: number) => left + (z - zBack) * scale;
   const axisY = AREA.y + TOP_SPACE + (maxDiameter * scale) / 2;
   const yTop = (diameter: number) => axisY - (diameter / 2) * scale;
@@ -300,25 +371,35 @@ export function layoutDrawing(part: PartDefinition): DrawingLayout {
     bounds.maxY = Math.max(bounds.maxY, py);
   };
 
-  // Durchmessermaße: senkrechte Maßlinie an der Messstelle, Text gedreht links daneben
+  // Durchmessermaße: senkrechte Maßlinie an der Messstelle oder, mit Maßhilfslinien nach außen gezogen, neben dem Teil;
+  // der kleinste Ø steht am nächsten am Teil, so kreuzen sich Hilfslinien und Maßlinien nicht
   const outsideCount = { right: 0, left: 0 };
   for (const dimension of [...diameterDims].sort((a, b) => a.nominal - b.nominal)) {
     const z = dimension.z ?? (zFront + zBack) / 2;
-    const d = dimension.nominal;
-    const outside = isOutside(dimension, scale);
-    const right = toRight(dimension);
+    const d = drawnDiameter(dimension);
+    const side = placement.get(dimension.id) ?? 'inside';
+    const outside = side !== 'inside';
+    const right = side === 'right';
     const step = outside ? ++outsideCount[right ? 'right' : 'left'] : 0;
     const lx = !outside ? x(z) : right ? x(zFront) + 4 + step * SIDE_STEP : x(zBack) - 4 - step * SIDE_STEP;
     const y1 = yTop(d);
     const y2 = yBottom(d);
+    // Hilfslinien beginnen mit kleiner Lücke dort, wo der Zylinder dieses Ø endet (am Kegel an seiner Kante)
+    let edgeZ = outside ? (dimension.edgeZ ?? z) : z;
+    while (right ? edgeZ < zFront : edgeZ > zBack) {
+      const next = edgeZ + (right ? 0.25 : -0.25);
+      if (Math.abs(outlineDiameterAt(outline, next) - d) > 0.01) break;
+      edgeZ = next;
+    }
+    const start = x(edgeZ) + (right ? 1.5 : -1.5);
     dimensions.push({
       id: dimension.id,
       kind: 'diameter',
       lines: outside
         ? [
             { x1: lx, y1, x2: lx, y2 },
-            { x1: x(z), y1, x2: lx + (right ? 2 : -2), y2: y1 },
-            { x1: x(z), y1: y2, x2: lx + (right ? 2 : -2), y2 },
+            { x1: start, y1, x2: lx + (right ? 2 : -2), y2: y1 },
+            { x1: start, y1: y2, x2: lx + (right ? 2 : -2), y2 },
           ]
         : [{ x1: lx, y1, x2: lx, y2 }],
       arrows: [
@@ -335,7 +416,9 @@ export function layoutDrawing(part: PartDefinition): DrawingLayout {
   }
 
   // Längenmaße: unter dem Bauteil, kürzere näher am Bauteil, längere weiter außen
-  packLengths(lengthDims, zFront, scale).forEach(({ dimension, zFrom, zTo, tight, level }) => {
+  const packed = packLengths(lengthDims, zFront, scale);
+  const lowestLevel = packed.reduce((m, l) => Math.max(m, l.level), -1);
+  packed.forEach(({ dimension, zFrom, zTo, tight, level }) => {
     const x1 = x(zFrom);
     const x2 = x(zTo);
     const lineY = yBottom(maxDiameter) + FIRST_LEVEL + level * LEVEL_STEP;
@@ -455,13 +538,26 @@ export function layoutDrawing(part: PartDefinition): DrawingLayout {
     });
     grow(endPoint.x, endPoint.y - DIM_FONT);
   }
+  const details = layoutDetails(shown, { x, yTop, scale, grow });
+  const detailBottom = Math.max(AREA.y, ...details.map((d) => d.view.cy + d.view.r + 4));
+
   // Hinweise (Radius, Freistich): Hinweislinie nach unten links bzw. rechts mit Text
   const notes: DrawingLayout['notes'] = [];
-  for (const note of part.notes ?? []) {
+  // Flankenwinkel und Radius stehen in der Einzelheit, wenn es eine gibt
+  const inDetail = (id: string) => (id === 'nut-flanken' && shown.some((d) => d.detail.id === 'nut')) || (id.startsWith('radius-') && shown.some((d) => d.detail.id === id));
+  for (const note of (part.notes ?? []).filter((n) => !inDetail(n.id))) {
     const tip = { x: x(note.z), y: yBottom(note.diameter) };
-    const dir = note.z > (zFront + zBack) / 2 ? 1 : -1;
-    const knee = { x: tip.x + dir * 8, y: yBottom(maxDiameter) + 6 };
-    const shelf = note.text.length * CHAR_WIDTH * 0.85 + 2;
+    const shelf = note.text.length * CHAR_WIDTH + 2;
+    // zur näheren Seite, aber nie über den Blattrand hinaus
+    // unter den Längenmaßen, damit sich nichts überdeckt
+    const kneeY = yBottom(maxDiameter) + FIRST_LEVEL + (lowestLevel + 1) * LEVEL_STEP;
+    // rechts endet der Platz an der Spalte der Einzelheiten, wenn der Hinweis auf ihrer Höhe steht
+    const rightEdge = AREA.x + AREA.width - (kneeY < detailBottom ? reserved : 0);
+    const roomRight = rightEdge - tip.x - 8;
+    const roomLeft = tip.x - 8 - AREA.x;
+    let dir = note.z > (zFront + zBack) / 2 ? 1 : -1;
+    if ((dir > 0 ? roomRight : roomLeft) < shelf) dir = roomRight >= roomLeft ? 1 : -1;
+    const knee = { x: tip.x + dir * 8, y: kneeY };
     const endPoint = { x: knee.x + dir * shelf, y: knee.y };
     notes.push({
       id: note.id,
@@ -511,7 +607,8 @@ export function layoutDrawing(part: PartDefinition): DrawingLayout {
   };
 
   // Schriftfeld unten rechts: Benennung | Maßstab, Zeichnungs-Nr. | Werkstoff, Toleranz | Einheit
-  const tb = { x: 150, y: 158, rowHeight: 12.5, left: 96, right: 70 };
+  // breit genug für lange Benennungen wie „LAGERSITZ MIT INNENKEGEL“
+  const tb = { x: 120, y: 158, rowHeight: 12.5, left: 126, right: 70 };
   const row = (index: number, leftText: string, rightText: string, bold = false): TitleBlockCell[] => [
     { x: tb.x, y: tb.y + index * tb.rowHeight, width: tb.left, height: tb.rowHeight, text: leftText, bold },
     { x: tb.x + tb.left, y: tb.y + index * tb.rowHeight, width: tb.right, height: tb.rowHeight, text: rightText },
@@ -547,7 +644,144 @@ export function layoutDrawing(part: PartDefinition): DrawingLayout {
     centerline,
     dimensions,
     surfaces,
+    details,
     partBox,
     titleBlock,
+  };
+}
+
+interface MainView {
+  x: (z: number) => number;
+  yTop: (diameter: number) => number;
+  scale: number;
+  grow: (px: number, py: number) => void;
+}
+
+/** Einzelheiten rechts neben dem Teil übereinander, mit ihren Maßen */
+function layoutDetails(shown: readonly { detail: PartDetail; scale: number }[], main: MainView): DrawingDetail[] {
+  const out: DrawingDetail[] = [];
+  const cx = AREA.x + AREA.width - DETAIL_COLUMN / 2;
+  let top = AREA.y + 10;
+  shown.forEach(({ detail, scale }, i) => {
+    const r = detail.radius * scale;
+    const cy = top + r;
+    if (cy + r > AREA.y + AREA.height) return;
+    top = cy + r + 16;
+    const from = { x: main.x(detail.z), y: main.yTop(detail.diameter) };
+    const to = { x: cx, y: cy };
+    const k = scale / main.scale;
+    const P = (z: number, diameter: number): DPoint => ({ x: to.x + (main.x(z) - from.x) * k, y: to.y + (main.yTop(diameter) - from.y) * k });
+    const mr = detail.radius * main.scale;
+    const letter = DETAIL_LETTERS[i]!;
+    out.push({
+      id: detail.id,
+      letter,
+      marker: { cx: from.x, cy: from.y, r: mr },
+      markerText: { x: from.x + mr * 0.72 + 1.5, y: from.y - mr * 0.72 - 1.5, text: letter, rotate: 0, anchor: 'start' },
+      view: { cx, cy, r },
+      k,
+      from,
+      to,
+      label: { x: cx, y: cy - r - 3, text: `${letter} (${scaleLabel(scale)})`, rotate: 0, anchor: 'middle' },
+      marks: detail.marks.map((mark) => detailMark(mark, P)),
+    });
+    main.grow(from.x + mr + 8, from.y - mr - 10);
+    main.grow(cx - r - 14, cy - r - 12);
+    main.grow(cx + r + 14, cy + r + 6);
+  });
+  return out;
+}
+
+const unitVector = (a: DPoint, b: DPoint): DPoint => {
+  const l = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+  return { x: (b.x - a.x) / l, y: (b.y - a.y) / l };
+};
+
+/** Maß in einer Einzelheit (Zeichenkoordinaten über P) */
+function detailMark(mark: DetailMark, P: (z: number, diameter: number) => DPoint): { lines: DLine[]; arrows: DArrow[]; texts: DText[] } {
+  if (mark.kind === 'width') {
+    const a = P(mark.zFrom, mark.dFrom);
+    const b = P(mark.zTo, mark.dTo);
+    const lineY = P(mark.zFrom, mark.at).y;
+    const dir = Math.sign(lineY - a.y) || -1;
+    const left = Math.min(a.x, b.x);
+    const right = Math.max(a.x, b.x);
+    const tight = right - left < 12;
+    const lines: DLine[] = [
+      { x1: a.x, y1: a.y + dir * 1, x2: a.x, y2: lineY + dir * 2 },
+      { x1: b.x, y1: b.y + dir * 1, x2: b.x, y2: lineY + dir * 2 },
+      tight ? { x1: left - 7, y1: lineY, x2: right + 7, y2: lineY } : { x1: left, y1: lineY, x2: right, y2: lineY },
+    ];
+    const textY = dir < 0 ? lineY - 1.5 : lineY + DIM_FONT;
+    return {
+      lines,
+      arrows: tight
+        ? [{ x: left, y: lineY, angle: 0 }, { x: right, y: lineY, angle: Math.PI }]
+        : [{ x: left, y: lineY, angle: Math.PI }, { x: right, y: lineY, angle: 0 }],
+      texts: [{ x: (left + right) / 2, y: textY, text: mark.text, rotate: 0, anchor: 'middle' }],
+    };
+  }
+  if (mark.kind === 'depth') {
+    const a = P(mark.z, mark.from);
+    const b = P(mark.z, mark.to);
+    const topY = Math.min(a.y, b.y);
+    const bottomY = Math.max(a.y, b.y);
+    // kleine Tiefe: Pfeile von außen
+    return {
+      lines: [{ x1: a.x, y1: topY - 7, x2: a.x, y2: bottomY + 7 }],
+      arrows: [{ x: a.x, y: topY, angle: Math.PI / 2 }, { x: a.x, y: bottomY, angle: -Math.PI / 2 }],
+      texts: [{ x: a.x + 2.5, y: (topY + bottomY) / 2 + 3, text: mark.text, rotate: 0, anchor: 'start' }],
+    };
+  }
+  if (mark.kind === 'angle') {
+    const v = P(mark.z, mark.diameter);
+    const f = P(mark.toZ, mark.toDiameter);
+    const toward = unitVector(v, f);
+    // radial (Nutflanke): Winkel über der Kante zwischen Senkrechter und verlängerter Flanke, außerhalb des Teils;
+    // axial (Innenkegel): in der Bohrung zwischen Mantellinie und Achsrichtung
+    const flank = mark.ref === 'radial' ? { x: -toward.x, y: -toward.y } : toward;
+    const ref = mark.ref === 'radial' ? { x: 0, y: -1 } : { x: Math.sign(flank.x) || -1, y: 0 };
+    const length = Math.hypot(f.x - v.x, f.y - v.y);
+    const rho = mark.ref === 'radial' ? 10 : Math.max(9, length * 0.7);
+    const a0 = Math.atan2(ref.y, ref.x);
+    let sweep = Math.atan2(flank.y, flank.x) - a0;
+    while (sweep > Math.PI) sweep -= 2 * Math.PI;
+    while (sweep < -Math.PI) sweep += 2 * Math.PI;
+    const lines: DLine[] = [{ x1: v.x, y1: v.y, x2: v.x + ref.x * rho * 1.2, y2: v.y + ref.y * rho * 1.2 }];
+    // verlängerte Flanke als Hilfslinie bis über den Bogen
+    if (mark.ref === 'radial') lines.push({ x1: v.x, y1: v.y, x2: v.x + flank.x * rho * 1.2, y2: v.y + flank.y * rho * 1.2 });
+    const segments = 10;
+    for (let i = 0; i < segments; i++) {
+      const t0 = a0 + (sweep * i) / segments;
+      const t1 = a0 + (sweep * (i + 1)) / segments;
+      lines.push({ x1: v.x + Math.cos(t0) * rho, y1: v.y + Math.sin(t0) * rho, x2: v.x + Math.cos(t1) * rho, y2: v.y + Math.sin(t1) * rho });
+    }
+    const turn = Math.sign(sweep) || 1;
+    const end = a0 + sweep;
+    const middle = a0 + sweep / 2;
+    const textRadius = rho + 4;
+    const tx = v.x + Math.cos(middle) * textRadius;
+    const ty = v.y + Math.sin(middle) * textRadius;
+    return {
+      lines,
+      arrows: [
+        { x: v.x + Math.cos(a0) * rho, y: v.y + Math.sin(a0) * rho, angle: a0 - (turn * Math.PI) / 2 },
+        { x: v.x + Math.cos(end) * rho, y: v.y + Math.sin(end) * rho, angle: end + (turn * Math.PI) / 2 },
+      ],
+      texts: [{ x: tx, y: ty + 3, text: mark.text, rotate: 0, anchor: Math.cos(middle) > 0.3 ? 'start' : Math.cos(middle) < -0.3 ? 'end' : 'middle' }],
+    };
+  }
+  const tip = P(mark.z, mark.diameter);
+  const side = mark.side ?? 1;
+  const knee = { x: tip.x + side * 8, y: tip.y + (mark.below ? 14 : -10) };
+  const shelf = mark.text.length * CHAR_WIDTH + 2;
+  const end = knee.x + side * shelf;
+  return {
+    lines: [
+      { x1: tip.x, y1: tip.y, x2: knee.x, y2: knee.y },
+      { x1: knee.x, y1: knee.y, x2: end, y2: knee.y },
+    ],
+    arrows: [{ x: tip.x, y: tip.y, angle: Math.atan2(tip.y - knee.y, tip.x - knee.x) }],
+    texts: [{ x: Math.min(knee.x, end) + 1, y: knee.y - 1.5, text: mark.text, rotate: 0, anchor: 'start' }],
   };
 }

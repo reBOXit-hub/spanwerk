@@ -83,6 +83,8 @@ export interface PartDefinition {
   notes?: readonly PartNote[];
   /** Stellen, an denen die Form genauer stimmen muss als die allgemeine Formprüfung (Radien, Freistiche) */
   formPoints?: readonly FormPoint[];
+  /** Einzelheiten: vergrößerte Ausschnitte kleiner Formelemente */
+  details?: readonly PartDetail[];
   /** Linien des Gewindekerns (schmale Volllinie), je Gewinde von z bis z bei Kern-Ø */
   threadLines?: readonly { zFrom: number; zTo: number; diameter: number; inner?: boolean }[];
   tutorialHint: string;
@@ -101,6 +103,35 @@ export interface FormPoint {
   /** in welcher Spannung das Merkmal entsteht */
   setup: 1 | 2;
 }
+
+/**
+ * Einzelheit: ein kleines Formelement (Nut mit Schrägflanken, Freistich, Hohlkehle, Innenkegel), das die
+ * Zeichnung vergrößert neben das Teil stellt. Die Marken sind Maße, die nur in der Einzelheit stehen.
+ */
+export interface PartDetail {
+  id: string;
+  /** Mitte des Ausschnitts am Teil (z, Ø) und sein Radius in mm */
+  z: number;
+  diameter: number;
+  radius: number;
+  /** Element in der Bohrung (Halbschnitt oben) */
+  inner?: boolean;
+  /** immer zeigen (Kegel); sonst nur, wenn das Element im Hauptbild klein ist */
+  always?: boolean;
+  marks: readonly DetailMark[];
+}
+
+/**
+ * width: waagerechtes Maß von zFrom bis zTo, Maßlinie beim Ø at, Hilfslinien von den Ø dFrom/dTo der Kontur.
+ * depth: senkrechtes Maß bei z von Ø from bis Ø to (Tiefe als Radiusmaß).
+ * angle: Winkel am Scheitel (z, Ø) zwischen der Bezugsrichtung (radial zur Achse oder axial) und der Linie zu (toZ, toDiameter).
+ * note: Hinweislinie auf (z, Ø), nach oben oder (below) nach unten, nach rechts oder (side −1) nach links.
+ */
+export type DetailMark =
+  | { kind: 'width'; zFrom: number; zTo: number; dFrom: number; dTo: number; at: number; text: string }
+  | { kind: 'depth'; z: number; from: number; to: number; text: string }
+  | { kind: 'angle'; z: number; diameter: number; toZ: number; toDiameter: number; ref: 'radial' | 'axial'; text: string }
+  | { kind: 'note'; z: number; diameter: number; text: string; below?: boolean; side?: 1 | -1 };
 
 /** Hinweis mit Hinweislinie auf einen Punkt der Kontur */
 export interface PartNote {

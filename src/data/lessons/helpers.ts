@@ -6,6 +6,8 @@ import { checkValues, describeDeviation, extraSteps, fieldMark, findStep, header
 import { LEAVE, type LessonStep, type MoveArrow, type StepContext } from '../../core/tutorial';
 import type { MechanicId } from '../mechanics';
 import { findPart } from '../parts';
+import { findProduct } from '../toolShop';
+import { findMaterial } from '../materials';
 
 /** Bausteine für die Lektionen: häufige Prüfungen und fertige Schritte fürs Programmieren. */
 
@@ -386,7 +388,9 @@ function newCycleMarks(menu: string, task: StepTask): readonly string[] {
     if (menu !== 'kontur') return ['soft:Zurück'];
     return [task.kind === 'kontur' ? 'soft:Neue Kontur' : task.kind === 'konturstechen' ? 'soft:Stechen' : 'soft:Abspanen'];
   }
-  if (task.kind === 'bohren') return menu === 'main' ? ['soft:Bohren'] : menu === 'bohren' ? ['soft:Bohren mittig'] : ['soft:Zurück'];
+  if (task.kind === 'bohren' || task.kind === 'gewindebohren') {
+    return menu === 'main' ? ['soft:Bohren'] : menu === 'bohren' ? [task.kind === 'bohren' ? 'soft:Bohren mittig' : 'soft:Gewinde mittig'] : ['soft:Zurück'];
+  }
   if (menu === 'main') return ['soft:Drehen'];
   if (menu !== 'drehen') return ['soft:Zurück'];
   return [TURNING_KEYS[task.kind] ?? 'soft:Abspannen'];
@@ -612,4 +616,85 @@ export function newProgramMarks(c: StepContext, partName: string, folder = 'Tuto
   if (!m || !m.form) return ['soft:Neu'];
   if (m.directory) return [`text:${partName}||text:${folder}`, 'soft:Übernehmen'];
   return m.partId ? ['sel:.dt-manager-form input', 'soft:Übernehmen'] : ['sel:.dt-manager-form .dt-tool-button'];
+}
+
+// ------------------------------------------------------------------ Einkauf als Teil einer Lektion
+
+/** Werkzeuge der Übung, die man noch gar nicht hat (auch nicht im Werkzeugwagen) */
+export function missingToolIds(c: StepContext, ids: readonly string[]): string[] {
+  return ids.filter((id) => !findTool(c.game.session.toolTable, id));
+}
+
+/**
+ * Fehlt für die Übung ein Werkzeug ganz, kauft man es zuerst bei Schneidwerk Kuhn. Ist alles da,
+ * wird der Schritt ohne Worte übergangen. Danach kommt loadToolsStep.
+ */
+export function buyToolsStep(ids: readonly string[]): LessonStep {
+  const first = (c: StepContext) => missingToolIds(c, ids)[0] ?? '';
+  return {
+    id: 'werkzeuge-kaufen', goal: 'Kauf die fehlenden Werkzeuge', place: 'pc', teaches: ['werkzeughaendler'], quiet: true,
+    voll: (c) => {
+      const list = missingToolIds(c, ids);
+      const groups = [...new Set(list.map((id) => findProduct(id)?.category ?? 'Bohren'))];
+      return `Für die Übung fehlt dir noch ${list.join(' und ') || 'ein Werkzeug'}. Am PC bei Schneidwerk Kuhn in der Gruppe „${groups.join('“ und „')}“ drückst du „Bestellen“. Was du kaufst, liegt danach im Werkzeugwagen.`;
+    },
+    normal: 'Am PC bei Schneidwerk Kuhn die fehlenden Werkzeuge bestellen.',
+    values: (c) => missingToolIds(c, ids).map((id) => [id, findProduct(id)?.label ?? ''] as const),
+    marks: (c) => {
+      const id = first(c);
+      if (c.ui.pc?.site !== 'werkzeug') return ['sel:.pc-tab[data-site="werkzeug"]'];
+      return [`sel:[data-product="${id}"]||text:${findProduct(id)?.category ?? 'Bohren'}`];
+    },
+    done: (c) => missingToolIds(c, ids).length === 0,
+  };
+}
+
+/** Material, das eine Übung braucht */
+export interface MaterialNeed {
+  materialId: string;
+  diameter: number;
+  /** so lang muss ein Stück mindestens sein (mm) */
+  length: number;
+}
+
+/** Liegt passendes Material im Lager oder schon an der Maschine? */
+export function hasMaterial(c: StepContext, need: MaterialNeed): boolean {
+  const fits = (materialId: string, diameter: number, length: number) => materialId === need.materialId && diameter === need.diameter && length >= need.length - 1e-6;
+  return c.game.materials.items.some((i) => fits(i.materialId, i.diameter, i.length))
+    || c.game.machineStock.some((m) => m.pieces.some((p) => fits(m.materialId, m.diameter, p.length)));
+}
+
+/**
+ * Fehlt Material für die Übung, bestellt man es beim Stahlkontor Eisenmann, mit Expresslieferung, damit es
+ * gleich weitergeht. Ist es da, wird der Schritt ohne Worte übergangen.
+ */
+export function buyMaterialStep(need: (c: StepContext) => MaterialNeed | null): LessonStep {
+  const missing = (c: StepContext) => {
+    const n = need(c);
+    return n && !hasMaterial(c, n) ? n : null;
+  };
+  const name = (n: MaterialNeed) => findMaterial(n.materialId)?.name ?? n.materialId;
+  return {
+    id: 'material-kaufen', goal: 'Bestell das fehlende Material', place: 'pc', teaches: ['material-kaufen', 'lager'], quiet: true,
+    voll: (c) => {
+      const n = missing(c);
+      return n
+        ? `Im Lager liegt kein ${name(n)} Ø ${n.diameter} mit mindestens ${n.length} mm. Bestell es am PC beim Stahlkontor Eisenmann mit „Expresslieferung“, dann liegt es sofort im Lager.`
+        : 'Das Material liegt bereit.';
+    },
+    normal: 'Beim Stahlkontor Eisenmann das Material mit Expresslieferung bestellen.',
+    values: (c) => {
+      const n = missing(c);
+      return n ? [['Werkstoff', name(n)], ['Durchmesser', `Ø ${n.diameter}`], ['Länge', `mindestens ${n.length} mm`], ['Lieferung', 'Expresslieferung']] : [];
+    },
+    advice: (c) => {
+      const n = missing(c);
+      if (!n || c.since('material-gekauft') === 0) return null;
+      return c.game.materials.deliveries.some((d) => d.materialId === n.materialId && d.diameter === n.diameter)
+        ? 'Mit Standardlieferung kommt es erst morgen. Für die Übung bestell es mit „Expresslieferung“.'
+        : `Das passt noch nicht: gebraucht wird ${name(n)} Ø ${n.diameter}, mindestens ${n.length} mm lang.`;
+    },
+    marks: (c) => (c.ui.pc?.site !== 'material' ? ['sel:.pc-tab[data-site="material"]'] : ['text:Kostenpflichtig bestellen']),
+    done: (c) => missing(c) === null,
+  };
 }

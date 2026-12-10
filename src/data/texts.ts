@@ -102,9 +102,9 @@ export const KONTUR_HELP: Readonly<Record<string, string>> = {
   X0: 'Startpunkt der Kontur (Ø), meist an der Planfläche. Von hier fahren die Elemente Richtung Futter.',
   Z0: 'Startpunkt der Kontur in Z, meist 0 an der Planfläche.',
   elementKind: 'Gerade oder Kreisbogen. Konvex: nach außen gewölbt (Kuppe). Konkav: Hohlkehle.',
-  elementX: 'Endpunkt des Elements als Ø. Leer lassen, wenn der Konturrechner ihn aus Z und dem Winkel A ausrechnen soll.',
-  elementZ: 'Endpunkt in Z. Leer lassen, wenn er aus X und dem Winkel A folgt.',
-  elementA: 'Gerade: Winkel zur Z-Achse in Grad, positiv wenn der Ø Richtung Futter größer wird. Kegel 1:10 sind 2,86°. Leer lassen, wenn X und Z bekannt sind.',
+  elementX: 'Endpunkt des Elements als Ø. Leer lassen, wenn der Konturrechner ihn aus Z und dem Winkel A ausrechnen soll. Was er ausgerechnet hat, steht dann grau im Feld.',
+  elementZ: 'Endpunkt in Z. Leer lassen, wenn er aus X und dem Winkel A folgt (z. B. Fase 45°: X eingeben, Z leer, A 45). Das Ergebnis steht grau im Feld.',
+  elementA: 'Gerade: Winkel zur Z-Achse in Grad. Mit X zählt nur, wie steil es ist (45, −45 und 135 sind gleich). Nur mit Z: positiv wird der Ø größer, negativ kleiner. Kegel 1:10 sind 2,86°.',
   elementR: 'Kreisbogen: Radius in mm.',
   elementTransition: 'Übergang zum nächsten Element: Fase oder Radius an der Ecke (nur zwischen zwei Geraden), 0 = scharfe Ecke.',
 };

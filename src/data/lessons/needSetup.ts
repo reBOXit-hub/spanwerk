@@ -32,7 +32,7 @@ export const LESSON_SETUP: Lesson = {
   learned: [
     'Am Messplatz entscheidest du: komplett fertig, neu spannen umgedreht oder neu spannen mit der gleichen Seite vorn.',
     'Umgedreht kommt die Rückseite dran; die gleiche Seite nimmt man, um anders zu spannen, etwa kürzer oder weiter heraus.',
-    'Jede Spannung braucht ihr eigenes Programm und einen neuen Nullpunkt; die Simulation rechnet mit dem weggelegten Teil.',
+    'Jede Spannung braucht ihr eigenes Programm und einen neuen Nullpunkt; die Simulation kennt nur den Kopf: ZA bis ZI so lang wie das Halbteil.',
   ],
   steps: [
     {
@@ -45,7 +45,7 @@ export const LESSON_SETUP: Lesson = {
     },
     {
       id: 'programm', goal: 'Ein Programm je Spannung', mood: 'zeigt', teaches: ['weitere-spannung', 'programmkopf', 'simulation'],
-      voll: 'Für jede Spannung schreibst du ein eigenes Programm ohne Abstich. Im Kopf ist ZA das Aufmaß an der Planfläche, ZB liegt vor den Backen. Die Simulation rechnet dann mit deinem weggelegten Teil in genau der Lage, in der du es spannst.',
+      voll: 'Für jede Spannung schreibst du ein eigenes Programm ohne Abstich. Im Kopf ist ZA das Aufmaß an der Planfläche, ZI das Ende des Halbteils und ZB liegt vor den Backen. Die Simulation kennt dein Halbteil nicht, nur dieses Rohteil aus dem Kopf.',
     },
     {
       id: 'spannen', goal: 'Spann das Halbteil', place: 'maschine', teaches: ['spannen'],

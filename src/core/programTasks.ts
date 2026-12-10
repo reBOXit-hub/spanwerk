@@ -1,4 +1,4 @@
-import type { AbspanenStep, BohrenStep, EdgeTreatment, FreistichStep, GewindeStep, KonturAbspanenStep, KonturStechenStep, KonturStep, Program, ProgramHeader, ProgramStep, StechenStep } from '../cnc/program';
+import type { AbspanenStep, BohrenStep, EdgeTreatment, FreistichStep, GewindeBohrenStep, GewindeStep, KonturAbspanenStep, KonturStechenStep, KonturStep, Program, ProgramHeader, ProgramStep, StechenStep } from '../cnc/program';
 import type { ContourElement } from '../cnc/contour';
 import { formatDecimal, parseDecimal } from './decimal';
 
@@ -24,7 +24,7 @@ export interface StepTask {
   id: string;
   label: string;
   /** kontur = die Kontur selbst (Name, Startpunkt, Elemente), konturabspanen = Abspanen an ihr */
-  kind: 'plan' | 'laengs' | 'abstechen' | 'einstechen' | 'bohren' | 'kontur' | 'konturabspanen' | 'konturstechen' | 'freistich' | 'gewinde';
+  kind: 'plan' | 'laengs' | 'abstechen' | 'einstechen' | 'bohren' | 'kontur' | 'konturabspanen' | 'konturstechen' | 'freistich' | 'gewinde' | 'gewindebohren';
   machining: 'schruppen' | 'schlichten' | null;
   /** Abspanen innen (Bohrstange); fehlt = außen */
   position?: 'innen';
@@ -55,7 +55,14 @@ const DIRECTION_NAMES = { laengs: 'längs', plan: 'plan' } as const;
 /** Felder der Maske in ihrer Reihenfolge, samt Bearbeitung und Richtung */
 export function maskFields(task: StepTask): readonly FieldTask[] {
   // Stechen, Bohren, Freistich und Gewinde haben eigene Masken: keine Auswahl Bearbeitung/Richtung
-  if (task.kind === 'abstechen' || task.kind === 'einstechen' || task.kind === 'bohren' || task.kind === 'freistich' || task.kind === 'gewinde' || task.kind === 'kontur') return task.fields;
+  if (task.kind === 'einstechen' && task.machining) {
+    // Einstich: Bearbeitung steht hinter der Breite B
+    const machining: FieldTask = { key: 'machining', label: 'Bearbeitung', value: task.machining, why: task.machining === 'schlichten' ? 'jetzt Wände und Grund auf Fertigmaß' : 'erst stechen, mit Aufmaß an Grund und Wänden', names: MACHINING_NAMES };
+    const found = task.fields.findIndex((f) => f.key === 'infeed' || f.key === 'UX' || f.key === 'UZ');
+    const before = found < 0 ? task.fields.length : found;
+    return [...task.fields.slice(0, before), machining, ...task.fields.slice(before)];
+  }
+  if (task.kind === 'abstechen' || task.kind === 'einstechen' || task.kind === 'bohren' || task.kind === 'freistich' || task.kind === 'gewinde' || task.kind === 'gewindebohren' || task.kind === 'kontur') return task.fields;
   if (task.kind === 'konturabspanen' || task.kind === 'konturstechen') {
     const machining: FieldTask = { key: 'machining', label: 'Bearbeitung', value: task.machining ?? 'schruppen', why: task.machining === 'schlichten' ? 'jetzt entlang der Kontur auf Fertigmaß' : 'erst achsparallel grob, mit Aufmaß', names: MACHINING_NAMES };
     const found = task.fields.findIndex((f) => f.key === 'XA' || f.key === 'infeed');
@@ -117,8 +124,11 @@ export function stepValues(step: ProgramStep): Record<string, string | number> {
 }
 
 function sameKind(step: ProgramStep, task: StepTask): boolean {
-  if (task.kind === 'abstechen' || task.kind === 'einstechen') return step.kind === 'stechen' && step.operation === task.kind;
-  if (task.kind === 'freistich' || task.kind === 'gewinde') return step.kind === task.kind;
+  if (task.kind === 'einstechen') {
+    return step.kind === 'stechen' && step.operation === 'einstechen' && (task.machining === null || (step.machining ?? 'schruppen') === task.machining);
+  }
+  if (task.kind === 'abstechen') return step.kind === 'stechen' && step.operation === task.kind;
+  if (task.kind === 'freistich' || task.kind === 'gewinde' || task.kind === 'gewindebohren') return step.kind === task.kind;
   if (task.kind === 'bohren') return step.kind === 'bohren' && step.tool === task.fields.find((f) => f.key === 'tool')?.value;
   if (task.kind === 'kontur') return step.kind === 'kontur';
   if (task.kind === 'konturabspanen' || task.kind === 'konturstechen') return step.kind === task.kind && step.machining === task.machining;
@@ -170,6 +180,7 @@ export function orderProblem(program: Program, task: ProgramTask): { later: numb
         // erst die Kontur, dann die Zyklen, die sich auf sie beziehen
         (a.t.kind === 'kontur' && (b.t.kind === 'konturabspanen' || b.t.kind === 'konturstechen')) ||
         (a.t.kind === 'konturstechen' && a.t.machining === 'schruppen' && b.t.kind === 'konturstechen' && b.t.machining === 'schlichten') ||
+        (a.t.kind === 'einstechen' && a.t.machining === 'schruppen' && b.t.kind === 'einstechen' && b.t.machining === 'schlichten') ||
         (b.t.kind === 'abstechen' && a.t.kind !== 'abstechen') ||
         // beim Schruppen die Planfläche vor dem Mantel
         (a.t.kind === 'plan' && a.t.machining === 'schruppen' && outer(b.t) && b.t.kind !== 'plan' && b.t.machining === 'schruppen') ||
@@ -178,6 +189,9 @@ export function orderProblem(program: Program, task: ProgramTask): { later: numb
         // gebohrt wird auf der Planfläche, innen gedreht in der Bohrung
         (a.t.kind === 'plan' && b.t.kind === 'bohren') ||
         (a.t.kind === 'bohren' && inner(b.t)) ||
+        // erst das Kernloch, dann der Gewindebohrer; die Kontur innen setzt die Bohrung voraus
+        (a.t.kind === 'bohren' && (b.t.kind === 'gewindebohren' || b.t.kind === 'kontur' || b.t.kind === 'konturabspanen')) ||
+        (a.t.kind === 'konturabspanen' && a.t.machining === 'schruppen' && b.t.kind === 'konturabspanen' && b.t.machining === 'schlichten') ||
         (inner(a.t) && inner(b.t) && a.t.machining === 'schruppen' && b.t.machining === 'schlichten') ||
         // Nut, Freistich und Gewinde kommen auf die fertig gedrehte Fläche, das Gewinde endet im Freistich
         (outer(a.t) && (b.t.kind === 'einstechen' || b.t.kind === 'freistich' || b.t.kind === 'gewinde')) ||
@@ -258,11 +272,18 @@ export function buildProgram(name: string, header: ProgramHeader, task: ProgramT
       } satisfies KonturAbspanenStep;
     }
     if (t.kind === 'einstechen') {
-      return { kind: 'stechen', operation: 'einstechen', tool: String(tool), edge: 1, F: get('F', 0.12), speedMode: mode, speed: get('speed', 1200), X1: get('X1', 0), X2: get('X2', 0), Z0: get('Z0', 0), B: get('B', 3), XR: 0, SR: 0, edges: [none, none, none, none] } satisfies StechenStep;
+      return {
+        kind: 'stechen', operation: 'einstechen', tool: String(tool), edge: 1, F: get('F', 0.12), speedMode: mode, speed: get('speed', 1200), X1: get('X1', 0), X2: get('X2', 0), Z0: get('Z0', 0), B: get('B', 3), XR: 0, SR: 0,
+        edges: [edge(0), edge(1), edge(2), edge(3)], machining: t.machining ?? 'schruppen', infeed: get('infeed', 0), UX: get('UX', 0), UZ: get('UZ', 0),
+      } satisfies StechenStep;
     }
     if (t.kind === 'freistich') {
       const form = t.fields.find((f) => f.key === 'form')?.value;
       return { kind: 'freistich', form: form === 'E' || form === 'F' ? form : 'DIN76', tool: String(tool), edge: 1, F: get('F', 0.08), speedMode: mode, speed: get('speed', 180), X0: get('X0', 0), Z0: get('Z0', 0), P: get('P', 0), machining: t.machining ?? 'schlichten', infeed: get('infeed', 0.5), U: get('U', 0.2) } satisfies FreistichStep;
+    }
+    if (t.kind === 'gewindebohren') {
+      const P = get('P', 1.25);
+      return { kind: 'gewindebohren', tool: String(tool), edge: 1, speedMode: 'S', speed: get('speed', 400), P, F: P, Z0: get('Z0', 0), Z1: get('Z1', -10) } satisfies GewindeBohrenStep;
     }
     if (t.kind === 'gewinde') {
       const P = get('P', 1.5);

@@ -604,9 +604,22 @@ const KEGELBUCHSE: PartSpec = {
 describe('Konturdrehen innen', () => {
   const part = buildPart(KEGELBUCHSE);
 
-  it('beschreibt den Innenkegel mit beiden Kanten-Ø', () => {
-    expect(part.dimensions.map((d) => d.id)).toEqual(expect.arrayContaining(['b1', 'bk1', 'b2']));
+  it('beschreibt den Innenkegel: Ø vorne, Ø der Bohrung dahinter (nicht doppelt), Winkel in der Einzelheit', () => {
+    const ids = part.dimensions.map((d) => d.id);
+    expect(ids).toEqual(expect.arrayContaining(['b1', 'b2']));
+    // der Kegel endet am Ø 12 der Durchgangsbohrung: kein zweites „Ø 12“
+    expect(ids).not.toContain('bk1');
     expect(part.features).toEqual(expect.arrayContaining(['innenkontur']));
+    const cone = part.details?.find((d) => d.id === 'kegel-1');
+    expect(cone?.inner).toBe(true);
+    const angle = cone?.marks.find((m) => m.kind === 'angle');
+    // α/2 = atan(3 / 9,5) = 17,5°
+    expect(angle && 'text' in angle ? angle.text : '').toBe('α/2 = 17,5°');
+  });
+
+  it('bemaßt das Kegelende eigens, wenn danach ein anderer Ø kommt', () => {
+    const other = buildPart({ ...KEGELBUCHSE, bore: { ...KEGELBUCHSE.bore!, steps: [{ diameter: 18, toDiameter: 14, depth: 10 }, { diameter: 12, depth: 25 }] } });
+    expect(other.dimensions.map((d) => d.id)).toContain('bk1');
   });
 
   it('dreht den Innenkegel mit der Bohrstange, geschruppt und geschlichtet', () => {

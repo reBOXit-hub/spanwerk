@@ -87,9 +87,16 @@ function hullInterval(hull: Hull | null, z: number): [number, number] | null {
   return lo >= 0 ? [lo, hi] : [0, Math.max(-lo, hi)];
 }
 
-/** Rauheit von unbearbeitetem Material (Ra in µm) und von fertig vorgegebenen Konturen */
+/**
+ * Rauheit von unbearbeitetem Material (Ra in µm) und von fertig vorgegebenen Konturen. Intern steht Ra
+ * einer noch rohen Fläche (Sägeschnitt, Walzhaut, blanke Stange) mit negativem Vorzeichen: So weiß das
+ * Profil auch nach Speichern und Laden, was noch nie ein Werkzeug gesehen hat.
+ */
 const RAW_SURFACE = 12.5;
+const RAW = -RAW_SURFACE;
 const MACHINED_SURFACE = 1.6;
+/** Ältere Spielstände speicherten rohe Flächen als +12,5 µm */
+const legacyRaw = (v: number): number => (Math.abs(v - RAW_SURFACE) < 1e-6 ? RAW : v);
 /** Dünnere und kürzere Zapfen an einer Stirn gelten als Butzen (mm) */
 const NUB_LIMIT = { radius: 1.1, length: 1.5 } as const;
 
@@ -131,8 +138,8 @@ export class StockProfile {
   /** Ra je Scheibe in µm: wie das Werkzeug die Außenfläche (oder eine weggedrehte Stirn) hinterlassen hat */
   private ra: Float32Array;
   /** Ra der Stirnflächen, wenn die Nachbarscheiben nicht mehr dazugehören */
-  private frontRa = RAW_SURFACE;
-  private backRa = RAW_SURFACE;
+  private frontRa = RAW;
+  private backRa = RAW;
 
   constructor(zStart: number, zEnd: number, outerRadius: number, innerRadius: number, dz = 0.01) {
     this.zStart = zStart;
@@ -140,7 +147,7 @@ export class StockProfile {
     this.dz = dz;
     this.count = Math.max(1, Math.round((zEnd - zStart) / dz));
     this.segs = Array.from({ length: this.count }, () => (outerRadius > innerRadius ? [innerRadius, outerRadius] : []));
-    this.ra = new Float32Array(this.count).fill(RAW_SURFACE);
+    this.ra = new Float32Array(this.count).fill(RAW);
   }
 
   /** Rohteil laut Programmkopf: von ZI bis ZA, Ø XA (bei Rohr innen Ø XI). */
@@ -261,7 +268,7 @@ export class StockProfile {
   copyEnd(other: StockProfile): this {
     let to = this.frontIndex();
     let from = other.frontIndex();
-    this.frontRa = other.faceRa('vorne') ?? RAW_SURFACE;
+    this.frontRa = other.faceValue('vorne') ?? RAW;
     for (; to >= 0 && from >= 0 && other.segs[from]!.length > 0; to--, from--) {
       this.segs[to] = [...other.segs[from]!];
       this.ra[to] = other.ra[from]!;
@@ -285,10 +292,10 @@ export class StockProfile {
     let last = -1;
     for (; back >= 0 && this.segs[back]!.length > 0; back--) {
       const r = this.segs[back]!.at(-1)!;
-      if (r < maxR - 1e-3 || this.ra[back]! < RAW_SURFACE - 1e-3) last = back;
+      if (r < maxR - 1e-3 || this.ra[back]! >= 0) last = back;
     }
-    const face = this.faceRa('vorne') ?? RAW_SURFACE;
-    if (last < 0 && face >= RAW_SURFACE - 1e-3) return null;
+    const face = this.faceValue('vorne') ?? RAW;
+    if (last < 0 && face < 0) return null;
     return this.saveRange(front, Math.max(0, last));
   }
 
@@ -301,8 +308,8 @@ export class StockProfile {
   }
 
   private saveRange(front: number, back: number): SavedProfile {
-    const cents = (v: number | null) => Math.round((v ?? RAW_SURFACE) * 100) / 100;
-    const runs: SavedProfile = [cents(this.faceRa('vorne')), cents(this.faceRa('hinten'))];
+    const cents = (v: number | null) => Math.round((v ?? RAW) * 100) / 100;
+    const runs: SavedProfile = [cents(this.faceValue('vorne')), cents(this.faceValue('hinten'))];
     let bored = false;
     for (let i = front; i >= back && i >= 0; i--) bored ||= (this.segs[i]?.[0] ?? 0) > 1e-6;
     // Mit Bohrung: Kennung BORED, dann je Lauf Anzahl, Außenradius, Ra und Innenradius
@@ -338,7 +345,7 @@ export class StockProfile {
     }
     segs.reverse();
     ra.reverse();
-    return StockProfile.fromSlices(-segs.length * dz, dz, segs).withSurface(Float32Array.from(ra), saved[0]!, saved[1]!);
+    return StockProfile.fromSlices(-segs.length * dz, dz, segs).withSurface(Float32Array.from(ra.map(legacyRaw)), legacyRaw(saved[0]!), legacyRaw(saved[1]!));
   }
 
   /** Ganzes Profil mit Lage, Bohrungen und losen Stücken (für den Zustand der Maschine) */
@@ -377,17 +384,40 @@ export class StockProfile {
       k += 3 + size;
     }
     if (segs.length < 1) return null;
-    return StockProfile.fromSlices(data.zStart, data.dz, segs).withSurface(Float32Array.from(ra), data.front, data.back);
+    return StockProfile.fromSlices(data.zStart, data.dz, segs).withSurface(Float32Array.from(ra.map(legacyRaw)), legacyRaw(data.front), legacyRaw(data.back));
   }
 
   /** Ra der Außenfläche bei z in µm */
   raAt(z: number): number {
     const i = this.indexAt(z);
-    return i < 0 ? RAW_SURFACE : this.ra[i]!;
+    return i < 0 ? RAW_SURFACE : Math.abs(this.ra[i]!);
+  }
+
+  /** Ist die Außenfläche bei z noch roh (nie bearbeitet)? */
+  rawAt(z: number): boolean {
+    const i = this.indexAt(z);
+    return i < 0 || this.ra[i]! < 0;
   }
 
   /** Ra der Stirnfläche vorne (+z) oder hinten in µm, null = kein Material */
   faceRa(side: 'vorne' | 'hinten'): number | null {
+    const value = this.faceValue(side);
+    return value === null ? null : Math.abs(value);
+  }
+
+  /** Ist die Stirnfläche noch roh (gesägt)? */
+  rawFace(side: 'vorne' | 'hinten'): boolean {
+    return (this.faceValue(side) ?? 0) < 0;
+  }
+
+  /** Mantel eines frischen Rohteils: so rau kommt die Stange vom Händler (gewalzt, gezogen, geschliffen) */
+  setRawShell(ra: number): this {
+    for (let i = 0; i < this.count; i++) if (this.ra[i]! < 0) this.ra[i] = -Math.abs(ra);
+    return this;
+  }
+
+  /** Ra einer Stirnfläche mit Vorzeichen (negativ = roh) */
+  private faceValue(side: 'vorne' | 'hinten'): number | null {
     const step = side === 'vorne' ? -1 : 1;
     let i = side === 'vorne' ? this.count - 1 : 0;
     while (i >= 0 && i < this.count && this.segs[i]!.length === 0) i += step;
@@ -432,22 +462,22 @@ export class StockProfile {
     if ((this.segs[first]?.[0] ?? 0) > radius) return this.clone();
     const extra = Math.round(length / this.dz);
     const segs: Intervals[] = [...Array.from({ length: extra }, () => [0, radius]), ...this.segs.slice(first).map((s) => [...s])];
-    const ra = new Float32Array(segs.length).fill(RAW_SURFACE);
+    const ra = new Float32Array(segs.length).fill(RAW);
     ra.set(this.ra.slice(first), extra);
-    const back = this.faceRa('hinten') ?? RAW_SURFACE;
+    const back = this.faceValue('hinten') ?? RAW;
     return StockProfile.fromSlices(this.zStart + (first - extra) * this.dz, this.dz, segs).withSurface(ra, this.frontRa, back);
   }
 
   /** Stirnfläche vorne wurde abgesägt: Ra der Nachbarscheibe zurücksetzen */
   markSawnFront(): void {
     const front = this.frontIndex();
-    if (front + 1 < this.count) this.ra[front + 1] = RAW_SURFACE;
-    this.frontRa = RAW_SURFACE;
+    if (front + 1 < this.count) this.ra[front + 1] = RAW;
+    this.frontRa = RAW;
   }
 
   /** Stirnfläche hinten wurde abgesägt */
   markSawnBack(): void {
-    this.backRa = RAW_SURFACE;
+    this.backRa = RAW;
   }
 
   /** Z-Mitte der Scheibe i */

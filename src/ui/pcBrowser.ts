@@ -11,7 +11,8 @@ import { el } from './dom';
 import { machineStockView, mailView, ORDER_CSS, ordersView, type OrderHost } from './orderViews';
 import { deliveriesView, SHIPPING_CSS } from './shippingViews';
 import { purchasesView } from './purchaseView';
-import { allPlateTypes, field, materialView, selectInput, table, textInput, toolView, uiButton } from './warehouseViews';
+import { allPlateTypes, field, finishText, materialView, selectInput, table, textInput, toolView, uiButton } from './warehouseViews';
+import { BAR_FINISHES, finishesFor, finishOf, type BarFinish } from '../data/barFinishes';
 
 /** Büro-PC: ein kleiner Browser mit Händlern, Postfach und Lagersystem. */
 
@@ -101,7 +102,7 @@ export class PcBrowser {
     render: () => this.render(),
   };
   private note: { text: string; ok: boolean } | null = null;
-  private query: MaterialQuery = { materialId: '11SMnPb30', diameter: 25, length: BAR_LENGTH, count: 1, mode: 'morgen' };
+  private query: MaterialQuery = { materialId: '11SMnPb30', diameter: 25, length: BAR_LENGTH, count: 1, mode: 'morgen', finish: 'gezogen' };
   private lengthText = String(BAR_LENGTH);
   private countText = '1';
   private materialSearch = '';
@@ -231,8 +232,10 @@ export class PcBrowser {
     return box;
   }
 
-  private buyMaterial(materialId: string, diameter: number): void {
-    this.query = { ...this.query, materialId, diameter };
+  private buyMaterial(materialId: string, diameter: number, finish?: BarFinish): void {
+    const offered = finishesFor(materialId);
+    const wanted = finish ?? this.query.finish ?? 'gezogen';
+    this.query = { ...this.query, materialId, diameter, finish: offered.includes(wanted) ? wanted : offered[0]! };
     this.go('material');
   }
 
@@ -252,8 +255,9 @@ export class PcBrowser {
       const enough = this.game.economy.canAfford(offer.total);
       buy.disabled = offer.problem !== null || !enough;
       const problem = offer.problem ?? (enough ? null : 'Dafür reicht das Geld nicht.');
+      const finish = BAR_FINISHES[finishOf(q.finish)];
       result.replaceChildren(
-        el('div', undefined, `Gewicht ${formatDecimal(offer.kgEach, 2)} kg/Stk. · gesamt ${formatDecimal(offer.kgTotal, 2)} kg · ${formatMoney(MATERIAL_PRICES[q.materialId] ?? 0)}/kg`),
+        el('div', undefined, `Gewicht ${formatDecimal(offer.kgEach, 2)} kg/Stk. · gesamt ${formatDecimal(offer.kgTotal, 2)} kg · ${formatMoney((MATERIAL_PRICES[q.materialId] ?? 0) * finish.priceFactor)}/kg ${finish.name}`),
         el('div', undefined, `Einzelpreis ${formatMoney(offer.priceEach)}`),
         el('div', 'pc-sum', formatMoney(offer.total)),
         ...(problem ? [el('div', 'pc-bad', problem)] : []),
@@ -262,8 +266,14 @@ export class PcBrowser {
     };
     const redraw = () => this.render();
     form.append(
-      field('Werkstoff', selectInput(MATERIALS.map((m) => [m.id, `${m.name} (${m.group})`] as const), q.materialId, (v) => { q.materialId = v; redraw(); })),
+      field('Werkstoff', selectInput(MATERIALS.map((m) => [m.id, `${m.name} (${m.group})`] as const), q.materialId, (v) => {
+        q.materialId = v;
+        const offered = finishesFor(v);
+        if (!offered.includes(finishOf(q.finish))) q.finish = offered[0]!;
+        redraw();
+      })),
       field('Durchmesser', selectInput(DIAMETERS.map((d) => [String(d), `Ø ${d}`] as const), String(q.diameter), (v) => { q.diameter = Number(v); redraw(); }), 'mm'),
+      field('Oberfläche', selectInput(finishesFor(q.materialId).map((f) => [f, finishText(f)] as const), finishOf(q.finish), (v) => { q.finish = finishOf(v); redraw(); })),
     );
     const length = el('div', 'pc-row');
     length.append(field('Länge', textInput(this.lengthText, (v) => { this.lengthText = v; update(); }, 50), 'mm'));
@@ -278,9 +288,14 @@ export class PcBrowser {
     const m = findMaterial(q.materialId)!;
     const stock = this.game.materials.items.filter((i) => i.materialId === q.materialId && i.diameter === q.diameter);
     const right = el('div');
-    right.append(result, el('div', 'pc-dim', `Eigener Bestand: ${stock.length === 0 ? '0' : stock.map((i) => `${i.count} × ${i.length} mm`).join(', ')}`));
+    right.append(result, el('div', 'pc-dim', `Eigener Bestand: ${stock.length === 0 ? '0' : stock.map((i) => `${i.count} × ${i.length} mm ${BAR_FINISHES[finishOf(i.finish)].name}`).join(', ')}`));
     const left = el('div');
-    left.append(form, el('div', 'pc-dim', `${m.name} (${m.number}): ${m.machinability} zerspanbar, ${m.note}.`));
+    const chosen = BAR_FINISHES[finishOf(q.finish)];
+    left.append(
+      form,
+      el('div', 'pc-dim', `${m.name} (${m.number}): ${m.machinability} zerspanbar, ${m.note}.`),
+      el('div', chosen.id === 'gewalzt' ? 'pc-bad' : 'pc-dim', `${chosen.name}: ${chosen.description}. Unbearbeitet hat der Mantel Ra ${formatDecimal(chosen.ra, 1)} µm.`),
+    );
     const cols = el('div', 'pc-cols');
     cols.append(left, right);
     update();
@@ -304,6 +319,7 @@ export class PcBrowser {
       const count = owned.filter((t) => t.id === p.id || t.id.startsWith(`${p.id.slice(0, 14)}_`) && /_[B-H]$/.test(t.id)).length;
       if (p.locked) return [el('span', 'pc-dim', p.label), el('span', 'pc-dim', p.locked), formatMoney(p.price), String(count), ''];
       const buy = uiButton('Bestellen', () => this.act(this.game.buyTool(p.id)), 'go');
+      buy.dataset.product = p.id;
       buy.disabled = !this.game.economy.canAfford(p.price);
       return [p.label, p.use, formatMoney(p.price), String(count), buy];
     });

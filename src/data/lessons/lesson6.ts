@@ -177,8 +177,8 @@ export const LESSON_6: Lesson = {
     },
     headerStep(SPACER_2, 'kopf2', {
       goal: 'Programmkopf für Seite 2 ausfüllen',
-      voll: 'Doppelklick auf „Programmkopf“. Der Nullpunkt bleibt G54, wir setzen ihn nach dem Umspannen einfach neu. XA 20, so dick ist das Teil jetzt; ZA 0,2 ist das Aufmaß; ZB −10: 10 mm schauen heraus, der Rest sitzt fest in den Backen.',
-      normal: 'Im Programmkopf: G54, XA 20, ZA 0,2 (Aufmaß) und ZB −10. Mehr muss nicht herausschauen, so sitzt das Teil fester.',
+      voll: 'Doppelklick auf „Programmkopf“: G54, XA 20, so dick ist das Teil jetzt, und ZA 0,2 ist das Aufmaß. Die Simulation kennt das Halbteil nicht, nur den Kopf: Das Teil ist 40,2 mm lang, also ZI −40. ZB −10, denn 10 mm schauen heraus und der Rest sitzt fest in den Backen.',
+      normal: 'Im Programmkopf: G54, XA 20, ZA 0,2 (Aufmaß), ZI −40 (so lang ist das Halbteil) und ZB −10.',
       teaches: ['programmkopf', 'nullpunkt-manuell'],
       requires: ['neu2'],
       past: (c) => c.game.library.managerPrograms.some((f) => f.partId === PART && programDone(f.program, SPACER_2)) || finished(c),

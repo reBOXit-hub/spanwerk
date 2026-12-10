@@ -158,6 +158,37 @@ describe('Fasen beim Planen und Abstechen', () => {
     expect(front.diameterAt(0.5)).toBeCloseTo(9, 1);
   });
 
+  it('Planen schruppen mit Fase: kein zusätzlicher Schnitt bis zur Mitte', () => {
+    const toCenter = (step: AbspanenStep) => {
+      const result = simulate(step, 20);
+      expect(result.crash, result.crash?.message).toBeNull();
+      // Vorschubbewegungen, die an der Drehmitte enden
+      return result.toolpath!.moves.filter((m) => m.type === 'vorschub' && m.to.r < 0.5 && m.from.r > 2).length;
+    };
+    const deep = { Z0: 3 };
+    expect(toCenter(plan({ ...deep, edges: [none, none, none] }))).toBe(3);
+    expect(toCenter(plan({ ...deep }))).toBe(3);
+    const { stock } = simulate(plan({ ...deep }), 20);
+    expect(stock.faceFront()).toBeCloseTo(0, 1);
+    expect(stock.diameterAt(-0.5)).toBeCloseTo(19, 1);
+  });
+
+  it('Längs schruppen mit Fase an der Schulter: kein zusätzlicher Durchgang über die ganze Länge', () => {
+    const laengs = { direction: 'laengs' as const, X0: 20, X1: 14, Z0: 1, Z1: -10, infeed: 1 };
+    const passes = (step: AbspanenStep) => {
+      const result = simulate(step, 20);
+      expect(result.crash, result.crash?.message).toBeNull();
+      // lange Vorschubwege in Z (Schnitte über die Länge)
+      return result.toolpath!.moves.filter((m) => m.type === 'vorschub' && m.from.z - m.to.z > 5).length;
+    };
+    expect(passes(plan({ ...laengs, edges: [none, none, none] }))).toBe(3);
+    expect(passes(plan({ ...laengs, edges: [none, chamfer(), chamfer()] }))).toBe(3);
+    const { stock } = simulate(plan({ ...laengs, edges: [none, chamfer(), chamfer()] }), 20);
+    expect(stock.diameterAt(-5)).toBeCloseTo(14, 1);
+    expect(stock.diameterAt(-9.5)).toBeCloseTo(15, 1);
+    expect(stock.diameterAt(-10.5)).toBeCloseTo(19, 1);
+  });
+
   it('Abstechen: ein paar Hundertstel Übermaß sind kein Crash mehr', () => {
     const step = stechen({ operation: 'abstechen', X2: 0, Z0: -20, edges: [chamfer(), chamfer(), none, none] });
     for (const diameter of [20, 20.05, 20.2]) {
@@ -197,5 +228,50 @@ describe('Schneidenradiuskorrektur', () => {
       if (p.z > 0 && p.r > 5) expect(distance).toBeCloseTo(0.5, 9);
     }
     expect(path[path.length - 1]).toEqual({ z: 0.5, r: 0 });
+  });
+});
+
+describe('Einstechen schruppen und schlichten', () => {
+  const groove = (overrides: Partial<StechenStep>): StechenStep =>
+    stechen({ operation: 'einstechen', X1: 20, X2: 15, Z0: -20, B: 6, UX: 0.2, UZ: 0.2, infeed: 0, machining: 'schruppen', ...overrides });
+  const header = { ...createDefaultHeader(), XA: 25, ZA: 0, ZI: -50, ZB: -45 };
+  const simulate = (steps: StechenStep[]) => simulateProgram({ name: 'TEST', header, steps }, { ...MAT, initialStock: cylinder20() });
+
+  it('Schruppen lässt an Grund und Wänden das Aufmaß stehen', () => {
+    const { stock, crash } = simulate([groove({})]);
+    expect(crash).toBeNull();
+    expect(stock.diameterAt(-23)).toBeCloseTo(15.4, 1);
+    expect(stock.diameterAt(-20.1)).toBeCloseTo(20, 1);
+    expect(stock.diameterAt(-20.3)).toBeCloseTo(15.4, 1);
+    expect(stock.diameterAt(-25.9)).toBeCloseTo(20, 1);
+  });
+
+  it('Schlichten bringt Wände und Grund auf Fertigmaß, auch mit Fasen', () => {
+    const chamfers = { edges: [chamfer(0.5), chamfer(0.5), chamfer(0.5), chamfer(0.5)] as StechenStep['edges'] };
+    const { stock, crash } = simulate([groove(chamfers), groove({ ...chamfers, machining: 'schlichten' })]);
+    expect(crash, crash?.message).toBeNull();
+    expect(stock.diameterAt(-23)).toBeCloseTo(15, 1);
+    expect(stock.diameterAt(-20.6)).toBeCloseTo(15, 1);
+    expect(stock.diameterAt(-25.4)).toBeCloseTo(15, 1);
+    // Fasen außen an beiden Kanten
+    expect(stock.diameterAt(-19.75)).toBeCloseTo(19.5, 1);
+    expect(stock.diameterAt(-26.25)).toBeCloseTo(19.5, 1);
+    expect(stock.diameterAt(-18)).toBeCloseTo(20, 1);
+  });
+
+  it('Tiefe je Stich: dazwischen kurz zurück zum Spanbrechen', () => {
+    const plunges = (infeed: number) => simulate([groove({ infeed, B: 3.4 })]).toolpath!.moves.filter((m) => m.type === 'eilgang' && Math.abs(m.to.r - m.from.r - 0.5) < 1e-6).length;
+    expect(plunges(0)).toBe(0);
+    expect(plunges(1)).toBe(2);
+  });
+
+  it('ältere Einstiche ohne Bearbeitung stechen wie bisher in einem Zug auf Maß', () => {
+    const old = groove({});
+    delete old.machining;
+    delete old.UX;
+    delete old.UZ;
+    delete old.infeed;
+    const { stock } = simulate([old]);
+    expect(stock.diameterAt(-23)).toBeCloseTo(15, 1);
   });
 });

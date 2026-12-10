@@ -186,7 +186,6 @@ export class MachineRenderer {
     this.drawTurret(session, dt, 'vorne');
     this.drawParticles(session, dt);
     this.drawGuide(session, labels);
-    this.drawSpin(session, labels);
     if (session.crash) this.drawCrash(session.crash.point);
     this.drawRuler(session, labels);
     this.drawHeld(session);
@@ -381,37 +380,6 @@ export class MachineRenderer {
       this.pxRect(x0, y - h * 0.6, x1 - x0, h * 2.2, dark ? COLOR.steelDeep : COLOR.white, 0.22 * front);
       this.pxRect(x0, y, x1 - x0, h, dark ? COLOR.steelDeep : COLOR.white, 0.6 * front);
     }
-  }
-
-  /** Drehrichtung als umlaufender Pfeil vor der Planfläche */
-  private drawSpin(session: MachineSession, labels: ViewLabel[]): void {
-    const clamp = session.clamp;
-    if (!session.spindle.on || !clamp) return;
-    const g = this.g;
-    const cx = INNER.x + 20;
-    const cy = INNER.y + 20;
-    const dir = session.spindle.dir === 'M4' ? -1 : 1;
-    const turn = this.glint * Math.PI * 2;
-    g.fillStyle(COLOR.night, 0.6).fillCircle(cx, cy, 13);
-    for (let k = 0; k < 2; k++) {
-      const from = turn + k * Math.PI;
-      g.lineStyle(2, COLOR.ok, 1);
-      let last: XY | null = null;
-      for (let i = 0; i <= 8; i++) {
-        const a = from - dir * (i / 8) * 1.9;
-        const p = { x: cx + Math.cos(a) * 8, y: cy + Math.sin(a) * 8 };
-        if (last) g.lineBetween(last.x, last.y, p.x, p.y);
-        last = p;
-      }
-      // Pfeilspitze in Laufrichtung
-      const tip = { x: cx + Math.cos(from) * 8, y: cy + Math.sin(from) * 8 };
-      const tx = -Math.sin(from) * dir;
-      const ty = Math.cos(from) * dir;
-      const nx = Math.cos(from);
-      const ny = Math.sin(from);
-      g.fillStyle(COLOR.ok, 1).fillTriangle(tip.x + tx * 5, tip.y + ty * 5, tip.x + nx * 3.5, tip.y + ny * 3.5, tip.x - nx * 3.5, tip.y - ny * 3.5);
-    }
-    labels.push({ x: cx + 16, y: cy, text: `${Math.round(session.spindle.rpm)} 1/min ${session.spindle.dir}`, color: PALETTE.ok, align: 'left' });
   }
 
   /** Pfeil an der Schneide: dorthin soll sie als Nächstes */

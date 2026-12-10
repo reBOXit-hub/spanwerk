@@ -68,6 +68,8 @@ export interface BlankSource {
   end?: StockProfile | null;
   /** Lage des Anschlags, an dem das Stück hinten anliegt */
   stopBack?: number | null;
+  /** Ra des unbearbeiteten Mantels (Lieferzustand der Stange); ohne Angabe wie ein Sägeschnitt */
+  shellRa?: number;
 }
 
 export function clampBlank(header: ProgramHeader, kind: 'stange' | 'gesaegt', id: number, protrusion = requiredProtrusion(header), source: BlankSource = {}): Clamp {
@@ -80,6 +82,7 @@ export function clampBlank(header: ProgramHeader, kind: 'stange' | 'gesaegt', id
   const length = Math.round(shown * 100) / 100;
   const front = kind === 'gesaegt' && typeof source.stopBack === 'number' ? Math.round((source.stopBack + length) * 100) / 100 : byHand;
   const stock = new StockProfile(front - length, front, diameter / 2, inner);
+  if (source.shellRa !== undefined) stock.setRawShell(source.shellRa);
   if (source.end) stock.copyEnd(source.end);
   return {
     kind,

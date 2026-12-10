@@ -8,7 +8,8 @@ import { findMaterial } from '../data/materials';
 import { findPart } from '../data/parts';
 import { el } from './dom';
 import { renderPartDrawing } from './partDrawing';
-import { table, textInput, uiButton } from './warehouseViews';
+import { finishCell, table, textInput, uiButton } from './warehouseViews';
+import { BAR_FINISHES, finishOf } from '../data/barFinishes';
 
 /** Postfach und Auftragsverwaltung am Büro-PC. */
 
@@ -183,7 +184,7 @@ function detail(game: Game, order: Order, host: OrderHost): HTMLElement {
     for (const m of usable) {
       const pieces = m.pieces.map((p) => `${p.count} × ${formatDecimal(p.length, 1)} mm`).join(', ');
       const row = el('div', 'pc-row');
-      const text = supplyCount(m) > 0 ? `Ø ${m.diameter}: ${pieces}` : `Ø ${m.diameter}: steckt in der Maschine`;
+      const text = `Ø ${m.diameter} ${BAR_FINISHES[finishOf(m.finish)].name}: ${supplyCount(m) > 0 ? pieces : 'steckt in der Maschine'}`;
       row.append(el('span', m === used ? 'pc-good' : 'pc-dim', `${text}${m === used ? ' (wird genommen)' : ''}`));
       if (supplyCount(m) > 0) row.append(uiButton('Zurück ins Lager', () => {
         game.returnStock(m);
@@ -207,9 +208,9 @@ function detail(game: Game, order: Order, host: OrderHost): HTMLElement {
       const cell = el('span', 'pc-row nowrap');
       cell.append(input, pick);
       const note = each === 0 ? 'zu kurz' : `ca. ${each} Stk.`;
-      return [`Ø ${i.diameter}`, `${formatDecimal(i.length, 1)} mm`, String(i.count), through ? 'Spindel' : 'Futter', el('span', each === 0 ? 'pc-bad' : 'pc-dim', note), cell];
+      return [`Ø ${i.diameter}`, finishCell(i.finish), `${formatDecimal(i.length, 1)} mm`, String(i.count), through ? 'Spindel' : 'Futter', el('span', each === 0 ? 'pc-bad' : 'pc-dim', note), cell];
     });
-    right.append(el('div', 'pc-sub', 'Im Lager'), table(['Ø', 'Länge', 'Bestand', 'Spannart', 'Ausbringung', 'Menge'], list, `Kein Bestand: ${material} ab Ø ${formatDecimal(max, 1)}.`));
+    right.append(el('div', 'pc-sub', 'Im Lager'), table(['Ø', 'Oberfläche', 'Länge', 'Bestand', 'Spannart', 'Ausbringung', 'Menge'], list, `Kein Bestand: ${material} ab Ø ${formatDecimal(max, 1)}.`));
     const buy = el('div', 'pc-row');
     buy.append(uiButton(`Bedarf bestellen: ${material} Ø ${usualDiameter(part)}`, () => host.buyMaterial(part.material, usualDiameter(part))));
     right.append(buy, el('div', 'pc-dim', `Größter Fertig-Ø ${formatDecimal(max, 1)} mm · Spindeldurchlass Ø ${bore} mm`));
@@ -235,9 +236,9 @@ export function machineStockView(game: Game, act: (result: { ok: boolean; messag
       game.returnStock(m);
       act({ ok: true, message: `${material} Ø ${m.diameter} liegt wieder im Lager.` });
     });
-    return [material, `Ø ${m.diameter}`, supplyCount(m) > 0 ? pieces : 'steckt in der Maschine', users.length > 0 ? users.join(', ') : 'kein Auftrag', back];
+    return [material, `Ø ${m.diameter}`, finishCell(m.finish), supplyCount(m) > 0 ? pieces : 'steckt in der Maschine', users.length > 0 ? users.join(', ') : 'kein Auftrag', back];
   });
-  box.append(table(['Werkstoff', 'Ø', 'Stücke', 'für', ''], rows, 'An der Maschine liegt kein Material.'));
+  box.append(table(['Werkstoff', 'Ø', 'Oberfläche', 'Stücke', 'für', ''], rows, 'An der Maschine liegt kein Material.'));
   return box;
 }
 

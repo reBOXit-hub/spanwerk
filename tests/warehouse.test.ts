@@ -242,3 +242,44 @@ describe('Programm-Manager: Ordner', () => {
     expect(hasErrors(validateProgram(program))).toBe(false);
   });
 });
+
+describe('Lieferzustand des Materials', () => {
+  it('gewalzt ist billiger, geschliffen teurer als gezogen', () => {
+    const store = new MaterialStore();
+    const drawn = store.offer(bar({ finish: 'gezogen' })).total;
+    expect(store.offer(bar()).total).toBeCloseTo(drawn, 2);
+    expect(store.offer(bar({ finish: 'gewalzt' })).total).toBeLessThan(drawn);
+    expect(store.offer(bar({ finish: 'geschliffen' })).total).toBeGreaterThan(drawn);
+  });
+
+  it('Zunder gibt es nur bei Stahl', () => {
+    const store = new MaterialStore();
+    expect(store.offer(bar({ materialId: 'POM-C', finish: 'gewalzt' })).problem).toContain('gewalzt');
+    expect(store.offer(bar({ materialId: 'EN-AW-6082', finish: 'geschliffen' })).problem).toBeNull();
+  });
+
+  it('hält Stücke mit anderem Lieferzustand getrennt und behält ihn beim Sägen und Liefern', () => {
+    const store = new MaterialStore();
+    store.add('C45', 30, 1000, 1, undefined, 'gewalzt');
+    store.add('C45', 30, 1000, 1, undefined, 'geschliffen');
+    expect(store.items).toHaveLength(2);
+    const rolled = store.items.find((i) => i.finish === 'gewalzt')!;
+    expect(store.saw(rolled.id, 100, 2).ok).toBe(true);
+    expect(store.items.filter((i) => i.finish === 'gewalzt').map((i) => i.length).sort((a, b) => a - b)).toEqual([100, 796]);
+    store.order(bar({ finish: 'geschliffen', mode: 'morgen' }), 1);
+    store.receive(2);
+    expect(store.items.filter((i) => i.finish === 'geschliffen' && i.length === 3000)).toHaveLength(1);
+  });
+
+  it('gibt dem Material an der Maschine den Lieferzustand mit und bringt ihn zurück ins Lager', () => {
+    const game = newGame();
+    game.materials.items = [];
+    game.materials.add('C45', 30, 500, 2, undefined, 'geschliffen');
+    const item = game.materials.items[0]!;
+    expect(game.bookMaterial(item.id, 1).ok).toBe(true);
+    const entry = game.machineStock.find((m) => m.materialId === 'C45')!;
+    expect(entry.finish).toBe('geschliffen');
+    game.returnStock(entry);
+    expect(game.materials.items.every((i) => i.finish === 'geschliffen')).toBe(true);
+  });
+});

@@ -235,8 +235,8 @@ export const LESSON_7: Lesson = {
     },
     headerStep(CAP_2, 'kopf2', {
       goal: 'Programmkopf für Seite 2 ausfüllen',
-      voll: 'Doppelklick auf „Programmkopf“: G54, XA 28, ZA 0,2. ZB ist −9, das reicht zum Planen, und der Rest steckt sicher in den Backen.',
-      normal: 'Programmkopf: G54, XA 28, ZA 0,2 und ZB −9.',
+      voll: 'Doppelklick auf „Programmkopf“: G54, XA 28, ZA 0,2 und ZI −18, denn das Halbteil ist 18,2 mm lang. ZB ist −9, das reicht zum Planen, und der Rest steckt sicher in den Backen.',
+      normal: 'Programmkopf: G54, XA 28, ZA 0,2, ZI −18 (Länge des Halbteils) und ZB −9.',
       teaches: ['programmkopf'],
       requires: ['neu2'],
       past: (c) => secondProgram(c) || stage(c) >= 3,

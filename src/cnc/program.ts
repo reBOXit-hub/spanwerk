@@ -125,6 +125,20 @@ export interface StechenStep {
   SR: number;
   /** Vier Einstichkanten; beim Abstechen werden nur die ersten zwei verwendet. */
   edges: FourEdges;
+  /** Einstechen: ▽ schruppen (mit Aufmaß) oder ▽▽▽ schlichten; fehlt bei älteren Programmen = schruppen ohne Aufmaß */
+  machining?: Machining;
+  /** Einstechen schruppen: Tiefe je Stich (Radius), 0 = in einem Zug */
+  infeed?: number;
+  /** Einstechen schruppen: Aufmaß am Grund (Radius) und an den Wänden */
+  UX?: number;
+  UZ?: number;
+}
+
+/** Bearbeitung eines Einstichs mit den Werten älterer Programme (schruppen ohne Aufmaß, in einem Zug) */
+export function grooveMachining(s: StechenStep): { machining: Machining; infeed: number; UX: number; UZ: number } {
+  const machining = s.machining === 'schlichten' ? 'schlichten' : 'schruppen';
+  const rough = machining === 'schruppen';
+  return { machining, infeed: rough ? (s.infeed ?? 0) : 0, UX: rough ? (s.UX ?? 0) : 0, UZ: rough ? (s.UZ ?? 0) : 0 };
 }
 
 /** Tiefe bezogen auf die Spitze oder auf den Schaft (voller Durchmesser) */
@@ -434,7 +448,8 @@ export function createDefaultStechen(
     X2: operation === 'einstechen' ? Math.max(0, header.XA - 4) : 0,
     // nur ein Startwert, die Lage gehört zur Zeichnung; vor den Backen bleibt Platz für die Schneide
     Z0: Math.max(header.ZB + 3, -10),
-    B: operation === 'einstechen' ? 3 : 0,
+    // mit 4 mm bleibt neben der 3-mm-Schneide Platz für das Aufmaß an beiden Wänden
+    B: operation === 'einstechen' ? 4 : 0,
     XR: operation === 'abstechen' ? 3 : 0,
     SR: operation === 'abstechen' ? 500 : 0,
     edges: [
@@ -443,6 +458,7 @@ export function createDefaultStechen(
       { mode: 'none', value: 0 },
       { mode: 'none', value: 0 },
     ],
+    ...(operation === 'einstechen' ? { machining: 'schruppen' as const, infeed: 0, UX: 0.2, UZ: 0.2 } : {}),
   };
 }
 
@@ -695,9 +711,19 @@ function validateStechen(s: StechenStep, index: number, h: ProgramHeader, tools:
     const minZ = s.Z0 - (tool?.cuttingWidth ?? 0);
     if (minZ < h.ZB) add('fehler', 'Z0', `${nr}: Die Schneide reicht bis Z ${fmt(minZ)} hinter die Bearbeitungsgrenze ZB = ${fmt(h.ZB)}.`);
   } else {
+    const g = grooveMachining(s);
     if (s.B <= 0) add('fehler', 'B', `${nr}: Die Einstichbreite B muss größer als 0 sein.`);
     if (tool && s.B < tool.cuttingWidth) {
       add('fehler', 'B', `${nr}: B = ${fmt(s.B)} mm ist schmaler als die ${fmt(tool.cuttingWidth)}-mm-Schneide.`);
+    } else if (tool && g.machining === 'schruppen' && g.UZ > 0 && s.B - 2 * g.UZ < tool.cuttingWidth - 1e-6) {
+      add('fehler', 'UZ', `${nr}: Zwischen den Wänden bleiben mit UZ ${fmt(g.UZ)} nur ${fmt(s.B - 2 * g.UZ)} mm, die Schneide ist ${fmt(tool.cuttingWidth)} mm breit. So schmale Einstiche sticht man in einem Zug: UZ = 0, oder ein schmaleres Werkzeug.`);
+    }
+    if (![g.infeed, g.UX, g.UZ].every(Number.isFinite)) add('fehler', null, `${nr}: D, UX und UZ müssen gültige Zahlen sein.`);
+    else {
+      if (g.infeed < 0) add('fehler', 'infeed', `${nr}: Die Tiefe je Stich D darf nicht negativ sein (0 = in einem Zug).`);
+      if (g.UX < 0) add('fehler', 'UX', `${nr}: Das Aufmaß UX darf nicht negativ sein.`);
+      if (g.UZ < 0) add('fehler', 'UZ', `${nr}: Das Aufmaß UZ darf nicht negativ sein.`);
+      if (g.UX > 0 && s.X2 + 2 * g.UX >= s.X1) add('fehler', 'UX', `${nr}: Mit UX ${fmt(g.UX)} bliebe vom Einstich nichts übrig.`);
     }
     if (s.Z0 < h.ZB || s.Z0 - s.B < h.ZB) {
       add('fehler', 'B', `${nr}: Der Einstich reicht hinter die Bearbeitungsgrenze ZB = ${fmt(h.ZB)}.`);
@@ -999,7 +1025,7 @@ export function describeStep(step: ProgramStep): string {
   if (step.kind === 'kontur') return `Kontur ${step.name}${step.position === 'innen' ? ' innen' : ''}`;
   if (step.kind === 'konturabspanen') return `Abspanen Kontur ${step.machining === 'schruppen' ? '▽' : '▽▽▽'}`;
   if (step.kind === 'konturstechen') return `Stechen Kontur ${step.machining === 'schruppen' ? '▽' : '▽▽▽'}`;
-  if (step.kind === 'stechen') return step.operation === 'abstechen' ? 'Abstechen' : 'Einstechen';
+  if (step.kind === 'stechen') return step.operation === 'abstechen' ? 'Abstechen' : `Einstechen ${grooveMachining(step).machining === 'schlichten' ? '▽▽▽' : '▽'}`;
   const symbol = step.machining === 'schruppen' ? '▽' : '▽▽▽';
   const dir = step.direction === 'laengs' ? 'längs' : 'plan';
   return `Abspanen ${symbol} ${step.position === 'innen' ? 'innen ' : ''}${dir}`;

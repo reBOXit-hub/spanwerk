@@ -1408,7 +1408,7 @@ export class MachineUI {
         el('td', undefined, `Ra ${s.surface.kind === 'mantel' ? s.surface.label : s.surface.kind === 'stirn-vorne' ? 'vorne' : 'hinten'}`),
         el('td', undefined, `≤ ${num(s.surface.ra, 1)}`),
         el('td', undefined, s.nub ? 'Butzen' : s.ra === null ? '–' : fixed(s.ra, 1)),
-        el('td', s.ok ? 'mc-ok' : 'mc-bad', s.ok ? 'OK' : s.nub ? 'planen' : 'zu rau'),
+        el('td', s.ok ? 'mc-ok' : 'mc-bad', s.ok ? 'OK' : s.nub ? 'planen' : s.raw ? 'roh' : 'zu rau'),
       );
       table.append(tr);
     }
@@ -1434,7 +1434,12 @@ export class MachineUI {
     } else {
       notes.push(el('div', 'mc-dim', `${open} Maße offen. Ungeprüft verwenden geht, aber Fehler merkt dann erst der Kunde.`));
     }
-    if (rough && !rough.nub) notes.push(el('div', 'mc-bad', `${rough.surface.label}: zu rau. Kleinerer Vorschub, größerer Eckenradius, passende Schnittgeschwindigkeit oder frische Platte helfen.${s.upkeep.coolant < COOLANT_LOW ? ' Es fehlt auch Kühlschmierstoff.' : ''}`));
+    if (rough?.raw) {
+      // Rohfläche: An Vorschub oder Platte liegt es nicht, die Fläche wurde nie bearbeitet
+      notes.push(el('div', 'mc-bad', rough.surface.kind === 'mantel'
+        ? `${rough.surface.label}: Das ist noch die Oberfläche der Stange (Ra ${num(rough.ra ?? 0, 1)}). Sie wurde nicht überdreht. Gewalztes Material immer überdrehen; gezogenes oder geschliffenes darf nur roh bleiben, wenn seine Oberfläche reicht.`
+        : `${rough.surface.label}: noch der Sägeschnitt. Plan die Fläche.`));
+    } else if (rough && !rough.nub) notes.push(el('div', 'mc-bad', `${rough.surface.label}: zu rau. Kleinerer Vorschub, größerer Eckenradius, passende Schnittgeschwindigkeit oder frische Platte helfen.${s.upkeep.coolant < COOLANT_LOW ? ' Es fehlt auch Kühlschmierstoff.' : ''}`));
     const place = s.bench.length > 1 ? ` · Platz ${s.benchIndex + 1} von ${s.bench.length}` : '';
     this.sub.replaceChildren(el('div', 'mc-title', `Prüfprotokoll · Teil ${inspection.nr} · ${inspection.side}. Spannung${place}`), table, ...notes);
   }

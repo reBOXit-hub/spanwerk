@@ -1,4 +1,5 @@
 import { StockProfile, type SavedProfile } from './stock';
+import type { BarFinish } from '../data/barFinishes';
 
 /**
  * Material, das für einen Auftrag an der Maschine bereitliegt. Ein Stück kann ein schon
@@ -16,6 +17,8 @@ export interface MachineSupply {
   materialId: string;
   diameter: number;
   pieces: SupplyPiece[];
+  /** Lieferzustand der Oberfläche (gewalzt, gezogen, geschliffen); fehlt bei älteren Spielständen */
+  finish?: BarFinish;
 }
 
 /** Stange, die gerade in der Spindel steckt */

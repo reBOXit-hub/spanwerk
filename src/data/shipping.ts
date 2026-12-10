@@ -22,6 +22,7 @@ export const CAUSE_HINTS: Readonly<Record<IssueCause, string>> = {
   untermass: 'Heinz: Zu klein ist Ausschuss, da kommt nichts wieder dran. Prüf Werkzeugmaße, Nullpunkt und Korrektur und miss das erste Teil ganz durch.',
   fehlt: 'Heinz: Da fehlt ein Merkmal aus der Zeichnung. Geh sie vor dem Programmieren Maß für Maß durch, oft steckt es auf der Rückseite.',
   oberflaeche: 'Heinz: Zu rau. Weniger Vorschub, ein größerer Eckenradius oder eine frische Platte, dann wird die Fläche glatt.',
+  rohflaeche: 'Heinz: Da ist noch die Oberfläche vom Rohmaterial drauf, die Fläche wurde nie überdreht. Gewalztes Material muss überall überdreht werden; gezogenes oder geschliffenes darf nur roh bleiben, wenn seine Oberfläche reicht.',
   butzen: 'Heinz: Hinten steht noch der Butzen vom Abstechen. Spann das Teil um und plan die Rückseite.',
 };
 

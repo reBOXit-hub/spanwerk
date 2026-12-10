@@ -1,8 +1,11 @@
-import { MachineSession } from '../cnc/machineSession';
+import { halfInClamp, MachineSession } from '../cnc/machineSession';
+import { blankHints, type BlankFacts } from '../cnc/blankCheck';
+import type { Issue } from '../cnc/program';
 import type { ToolTable, WorkOffsets } from '../cnc/toolTable';
 import type { MachineData } from '../data/machines';
 import { MINUTES_PER_SECOND, RUN_SPEED, SHIFT_MINUTES, START_MONEY } from '../data/shift';
 import { createStartStock, MaterialStore, type Delivery, type MaterialQuery, type StoreResult } from './materialStore';
+import { finishOf, LEGACY_FINISH, type BarFinish } from '../data/barFinishes';
 import { StockProfile } from '../cnc/stock';
 import { OrderBook, type Order } from './orders';
 import { DrawingArchive } from './drawings';
@@ -169,7 +172,7 @@ export class Game {
     const part = this.attached ? findPart(this.attached.partId) : undefined;
     const diameter = saved.bar?.diameter ?? (saved.clamp?.kind === 'stange' ? saved.clamp.gripDiameter : null);
     if (save.supplyIndex === undefined && !supply && part && diameter !== null && saved.barMaterial === part.material && this.session.materialInside()) {
-      this.session.supply = this.stockEntry(saved.barMaterial, diameter);
+      this.session.supply = this.stockEntry(saved.barMaterial, diameter, LEGACY_FINISH);
     }
     this.session.missingMaterial = this.attached && !this.session.supply ? this.noMaterialText(this.attached) : null;
   }
@@ -285,17 +288,17 @@ export class Game {
   // ------------------------------------------------------------ Material an der Maschine
 
   /** Posten an der Maschine für diesen Werkstoff und Ø (wird angelegt) */
-  private stockEntry(materialId: string, diameter: number): MachineSupply {
-    let entry = this.machineStock.find((m) => m.materialId === materialId && m.diameter === diameter);
+  private stockEntry(materialId: string, diameter: number, finish: BarFinish): MachineSupply {
+    let entry = this.machineStock.find((m) => m.materialId === materialId && m.diameter === diameter && finishOf(m.finish) === finish);
     if (!entry) {
-      entry = { materialId, diameter, pieces: [] };
+      entry = { materialId, diameter, pieces: [], finish };
       this.machineStock.push(entry);
     }
     return entry;
   }
 
   private mergeStock(supply: MachineSupply): void {
-    const entry = this.stockEntry(supply.materialId, supply.diameter);
+    const entry = this.stockEntry(supply.materialId, supply.diameter, finishOf(supply.finish));
     entry.pieces.push(...supply.pieces.map((p) => ({ ...p })));
   }
 
@@ -318,6 +321,22 @@ export class Game {
     return `Für ${order.number} liegt kein Material an der Maschine. Buch im ERP am Büro-PC Material an die Maschine.`;
   }
 
+  /** Was für dieses Teil wirklich gespannt wird: Material an der Maschine oder das weggelegte Halbteil */
+  blankFacts(partId: string): BlankFacts {
+    if (!partId) return { supplyDiameter: null, half: null };
+    const order = this.orders.atMachine.find((o) => o.partId === partId);
+    const supply = order ? this.supplyFor(order) : null;
+    const saved = this.session.halfPartsOf(partId)[0];
+    const clamped = saved ? halfInClamp(saved) : null;
+    const half = clamped ? { length: Math.round(((clamped.faceFront() ?? 0) - (clamped.faceBack() ?? 0)) * 100) / 100, diameter: Math.round(2 * clamped.maxRadius() * 100) / 100 } : null;
+    return { supplyDiameter: supply?.diameter ?? null, half };
+  }
+
+  /** Hinweise der Steuerung, wenn das Rohteil im Kopf nicht zum gespannten Material passt */
+  blankHints(program: Program, partId: string): Issue[] {
+    return blankHints(program, this.blankFacts(partId));
+  }
+
   /** Stücke aus dem Lager an die Maschine buchen */
   bookMaterial(itemId: number, count: number): StoreResult {
     const item = this.materials.items.find((i) => i.id === itemId);
@@ -325,7 +344,7 @@ export class Game {
     const taken = this.materials.withdraw(itemId, count);
     if (!taken) return { ok: false, message: 'So viele Stücke sind nicht da.' };
     this.track('reserviert');
-    this.stockEntry(item.materialId, item.diameter).pieces.push({ length: taken.length, count: taken.count, ...(taken.end ? { end: taken.end } : {}) });
+    this.stockEntry(item.materialId, item.diameter, finishOf(item.finish)).pieces.push({ length: taken.length, count: taken.count, ...(taken.end ? { end: taken.end } : {}) });
     this.refreshMaterial();
     return { ok: true, message: `${taken.count} × ${taken.length} mm Ø ${taken.diameter} an ${this.session.machine.shortName} gebucht.` };
   }
@@ -350,7 +369,7 @@ export class Game {
   returnStock(entry: MachineSupply): void {
     const s = this.session;
     if (entry === s.supply && !s.busy && !s.partInWork) this.detach();
-    for (const p of entry.pieces) if (p.length >= MIN_PIECE) this.materials.add(entry.materialId, entry.diameter, p.length, p.count, p.end);
+    for (const p of entry.pieces) if (p.length >= MIN_PIECE) this.materials.add(entry.materialId, entry.diameter, p.length, p.count, p.end, finishOf(entry.finish));
     entry.pieces = [];
     if (entry !== s.supply) this.machineStock = this.machineStock.filter((m) => m !== entry);
     this.refreshMaterial();

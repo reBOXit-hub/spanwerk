@@ -1,11 +1,12 @@
 import { partLength, partMaxDiameter, usualDiameter } from '../../core/orders';
 import { JAW_DEPTH } from '../machines';
 import { findPart } from '../parts';
-import type { Lesson, StepContext } from '../../core/tutorial';
+import type { Lesson, LessonStep, StepContext } from '../../core/tutorial';
+import type { ProgramTask } from '../../core/programTasks';
 import { CONDITION_LOW, COOLANT_LOW } from '../upkeep';
 import { programDone } from '../../core/programTasks';
-import { activeProgram, cycleStep, programAdvice, loadToolsStep, taskTools } from './helpers';
-import { CONTOUR_GROOVE, GROOVE } from './tasks';
+import { activeProgram, buyMaterialStep, buyToolsStep, cycleStep, programAdvice, loadToolsStep, taskTools } from './helpers';
+import { CONTOUR_GROOVE, GROOVE, INNER_CONE, TAP_M8 } from './tasks';
 import { openOrder, orderWithFeature, orderWithoutMaterial } from './needHelpers';
 
 /** Lektionen bei Bedarf: Material, Säge, neue Merkmale an Teilen, Pflege und Crash */
@@ -152,6 +153,15 @@ export const LESSON_THICK: Lesson = {
         return !supply || supply.pieces.every((p) => short(p.length, c));
       },
     },
+    buyMaterialStep((c) => {
+      const stock = thickStock(c);
+      // schon gesägte Stücke an der Maschine: nichts zu kaufen
+      if (!stock?.order || c.game.supplyFor(stock.order)?.pieces.some((p) => short(p.length, c))) return null;
+      // genug für alle Stücke samt Sägeschnitt, auf 100 mm aufgerundet
+      const length = Math.ceil(((stock.length + 2) * stock.order.quantity) / 100) * 100;
+      if (c.game.materials.items.some((i) => i.materialId === stock.materialId && i.diameter === stock.diameter && i.length >= stock.length)) return null;
+      return { materialId: stock.materialId, diameter: stock.diameter, length };
+    }),
     {
       id: 'saegen', goal: 'Säg die Stücke an der Bandsäge ab', place: 'werkstatt', object: 'saege', windows: ['saege', 'materiallager'], teaches: ['saegen', 'dickes-material'],
       voll: (c) => {
@@ -167,7 +177,12 @@ export const LESSON_THICK: Lesson = {
         if (!stock || c.game.materials.items.some((i) => i.materialId === stock.materialId && i.diameter === stock.diameter)) return null;
         return `Im Lager liegt kein Ø ${stock.diameter}. Bestell erst Material: im ERP beim Auftrag „Bedarf bestellen“.`;
       },
-      marks: (c) => (c.ui.window === 'saege' || c.ui.window === 'materiallager' ? ['text:Sägen'] : ['object:saege']),
+      marks: (c) => {
+        if (c.ui.window !== 'saege' && c.ui.window !== 'materiallager') return ['object:saege'];
+        // genau die Stange mit dem richtigen Werkstoff und Ø, nicht irgendeine; im offenen Formular dessen „Sägen“
+        const stock = thickStock(c);
+        return stock ? [`sel:[data-saw="go"]||sel:[data-stock="${stock.materialId}|${stock.diameter}"]`] : ['sel:[data-saw="go"]'];
+      },
       done: (c) => {
         const stock = thickStock(c);
         if (stock?.order && c.game.supplyFor(stock.order)?.pieces.some((p) => short(p.length, c))) return true;
@@ -192,27 +207,88 @@ export const LESSON_THICK: Lesson = {
 
 // ------------------------------------------------------------------ Merkmale: Gewinde, Gewindebohren, Innenkontur, Einstich
 
+/** PM öffnen und ein freies Programm (ohne Zeichnung) anlegen: zwei Schritte, wie in allen Übungen */
+function freeProgramSteps(name: string): LessonStep[] {
+  return [
+    {
+      id: 'pm', goal: 'Öffne den Programm-Manager', place: 'steuerung', teaches: ['programm-manager'],
+      voll: 'Drück PM unten rechts.',
+      marks: ['mode:PM'],
+      done: (c) => c.ui.control?.mode === 'manager' || freeProgram(c),
+    },
+    {
+      id: 'neu', goal: `Leg ein freies Programm „${name}“ an`, place: 'manager', teaches: ['neues-programm'],
+      voll: `Drück „Neu“ und gib als Namen ${name} ein. Die Zeichnung bleibt leer, dann ist es ein freies Programm; zum Schluss „Übernehmen“.`,
+      normal: `„Neu“, Name ${name}, keine Zeichnung, „Übernehmen“.`,
+      values: () => [['Name', name], ['Zeichnung', 'keine']],
+      advice: (c) => (c.ui.control?.manager?.form && c.ui.control.manager.partId ? 'Für ein freies Programm bleibt die Zeichnung leer.' : null),
+      marks: (c) => {
+        const m = c.ui.control?.manager;
+        if (c.ui.control?.mode !== 'manager') return ['mode:PM'];
+        if (!m?.form) return ['soft:Neu'];
+        return m.directory ? ['soft:Abbrechen'] : ['sel:.dt-manager-form input', 'soft:Übernehmen'];
+      },
+      start: (c) => {
+        c.memo.set('programme', c.game.library.managerPrograms.length);
+      },
+      done: (c) => freeProgram(c) && c.game.library.managerPrograms.length > (c.memo.get('programme') ?? 0) && (c.ui.control?.mode === 'plan' || c.ui.control?.mode === 'mask'),
+    },
+  ];
+}
+
+/** Simulation einer Übung im freien Programm */
+function simulationStep(task: ProgramTask, voll: string, teaches: LessonStep['teaches']): LessonStep {
+  return {
+    id: 'simulation', goal: 'Simuliere das Programm', place: 'programm', teaches: ['simulation', ...(teaches ?? [])],
+    voll,
+    advice: (c, exact) => programAdvice(c, task, exact),
+    marks: (c) => (c.ui.control?.mode === 'sim' ? [] : c.ui.control?.mode === 'plan' ? ['soft:Simulation'] : ['mode:PRG']),
+    done: (c) => c.since('sim-gut') > 0 && freeProgram(c) && programDone(activeProgram(c), task),
+  };
+}
+
 export const LESSON_TAP: Lesson = {
   id: 'gewindebohren',
   title: 'Gewindebohren',
-  summary: 'Kernloch, Gewindebohrer, Gewinde mittig',
+  summary: 'freies Programm: Kernloch bohren, Gewinde mittig mit dem Gewindebohrer',
   need: {
     when: (game) => orderWithFeature(game, 'gewindebohren'),
-    offer: 'Ein Teil mit kleinem Innengewinde ist angefragt. Das schneidest du mit einem Gewindebohrer, ich erklär dir wie.',
+    offer: 'Ein Teil mit kleinem Innengewinde ist angefragt. Das schneidest du mit einem Gewindebohrer, wir üben es kurz.',
   },
   learned: [
     'Innengewinde bis M12 schneidet ein Gewindebohrer mit „Bohren → Gewinde mittig“.',
     'Vorher kommt das Kernloch mit etwa Nenn-Ø minus Steigung, bei M8 also Ø 6,8.',
-    'Im Sackloch bohrst du tiefer als das Gewinde, denn der Anschnitt reicht weiter.',
+    'Das Kernloch bohrst du tiefer als das Gewinde, denn der Anschnitt reicht 2,5 Gänge weiter.',
   ],
   steps: [
     {
-      id: 'kernloch', goal: 'Erst das Kernloch', mood: 'zeigt', teaches: ['gewindebohren', 'bohren'],
-      voll: 'Vor dem Gewindebohrer kommt das Kernloch mit etwa Nenn-Ø minus Steigung, bei M8 also Ø 6,8. Im Sackloch bohrst du tiefer als das Gewinde, denn der Anschnitt reicht 2,5 Gänge weiter.',
+      id: 'ziel', goal: 'Ein Innengewinde M8', place: 'steuerung', mood: 'zeigt', teaches: ['gewindebohren'],
+      voll: 'Kleine Innengewinde dreht man nicht, man schneidet sie mit einem Gewindebohrer. Er braucht ein Kernloch, das etwas kleiner ist als das Gewinde. Wir üben M8 in einem freien Programm.',
     },
     {
-      id: 'gewinde-mittig', goal: 'Dann „Gewinde mittig“', mood: 'zeigt', teaches: ['gewindebohren'],
-      voll: 'Den Gewindebohrer setzt du mit „Bohren → Gewinde mittig“ ein. Die Spindel fährt synchron hinein und mit umgekehrter Drehrichtung wieder heraus.',
+      id: 'kernloch-regel', goal: 'Wie groß das Kernloch ist', place: 'steuerung', mood: 'zeigt', teaches: ['gewindebohren', 'bohren'],
+      voll: 'Kernloch = Nenn-Ø minus Steigung: M8 hat 1,25 mm Steigung, also Ø 6,8. Der Gewindebohrer hat vorne einen Anschnitt von 2,5 Gängen, darum bohrst du das Kernloch gut 3 mm tiefer als das Gewinde.',
+    },
+    buyToolsStep(taskTools(TAP_M8)),
+    loadToolsStep(taskTools(TAP_M8)),
+    ...freeProgramSteps('M8'),
+    cycleStep(TAP_M8, 0, {
+      goal: 'Bohr das Kernloch',
+      voll: '„Bohren“, dann „Bohren mittig“ mit dem BOHRER_6_8. Das Rohteil beginnt bei Z 1, geplant wird in dieser Übung nicht: Z0 ist 1. Das Gewinde soll 12 mm tief werden, das Kernloch bohrst du bis Z −16.',
+      normal: '„Bohren → Bohren mittig“: BOHRER_6_8, Z0 1, Tiefe bis Z −16 (Schaft).',
+      teaches: ['bohren', 'gewindebohren'],
+    }),
+    cycleStep(TAP_M8, 1, {
+      goal: 'Schneid das Gewinde mit „Gewinde mittig“',
+      voll: 'Wieder „Bohren“, dann „Gewinde mittig“ mit dem GEWINDEBOHR_M8. P ist die Steigung 1,25, Z0 der Anfang bei 1 und Z1 das Ende des vollen Gewindes bei −11. Die Drehzahl S bleibt klein, etwa 400.',
+      normal: '„Bohren → Gewinde mittig“: GEWINDEBOHR_M8, P 1,25, Z0 1, Z1 −11, S 400.',
+      tip: 'Die Spindel fährt synchron mit der Steigung hinein und mit umgekehrter Drehrichtung wieder heraus.',
+      teaches: ['gewindebohren'],
+    }),
+    simulationStep(TAP_M8, 'Drück „Simulation“. Erst bohrt der Bohrer das Kernloch, dann fährt der Gewindebohrer synchron hinein und mit umgekehrter Drehrichtung heraus.', ['gewindebohren']),
+    {
+      id: 'lehre', goal: 'Geprüft wird mit dem Lehrdorn', place: 'programm', mood: 'freut', teaches: ['gewindebohren', 'messplatz'],
+      voll: 'Am Messplatz prüfst du ein Innengewinde mit dem Gewinde-Lehrdorn: Die Gutseite muss hinein, die Ausschussseite nicht. Beim echten Teil gehört vorne noch eine kleine Fase an das Kernloch.',
     },
   ],
 };
@@ -220,25 +296,54 @@ export const LESSON_TAP: Lesson = {
 export const LESSON_INNER_CONTOUR: Lesson = {
   id: 'innenkontur',
   title: 'Konturen innen',
-  summary: 'Kontur mit Lage innen, Abspanen mit der Bohrstange',
+  summary: 'freies Programm: vorbohren, Kontur mit Lage innen, Abspanen mit der Bohrstange',
   need: {
     when: (game) => orderWithFeature(game, 'innenkontur'),
-    offer: 'Jetzt will ein Kunde eine Kontur in der Bohrung. Das kennst du fast schon, nur gespiegelt.',
+    offer: 'Jetzt will ein Kunde eine Kontur in der Bohrung. Das kennst du fast schon, nur gespiegelt; wir üben einen Innenkegel.',
   },
   learned: [
     'Konturen gehen auch innen: „Neue Kontur“ mit Lage „innen“, darunter „Abspanen“ mit der Bohrstange.',
     'Innen ist XA die vorhandene Bohrung; geschruppt wird von dort nach außen.',
-    'Die Bohrstange braucht eine Mindestbohrung, sonst passt sie nicht hinein.',
+    'Die Bohrstange braucht eine Mindestbohrung: erst vorbohren, dann innen drehen.',
   ],
   steps: [
     {
-      id: 'innenkontur', goal: 'Konturen gibt es auch innen', mood: 'zeigt', teaches: ['innenkontur'],
-      voll: 'Eine Kontur geht auch in einer Bohrung: „Neue Kontur“ mit Lage „innen“, darunter „Abspanen“ mit der Bohrstange. XA ist dann die vorhandene Bohrung, von der aus nach außen geschruppt wird.',
+      id: 'ziel', goal: 'Ein Kegel in der Bohrung', place: 'steuerung', mood: 'zeigt', teaches: ['innenkontur'],
+      voll: 'Ein Innenkegel ist eine Kontur in der Bohrung. Du beschreibst ihn wie außen, nur mit Lage „innen“, und drehst ihn mit der Bohrstange. Wir üben das in einem freien Programm.',
     },
     {
-      id: 'vorbohren', goal: 'Erst Platz für die Bohrstange', mood: 'zeigt', teaches: ['innenkontur', 'bohren'],
-      voll: 'Die Bohrstange passt erst ab einer Mindestbohrung. Bohr also vorher groß genug vor, dann wird ein Innenkegel mit Kontur und Abspanen fertig.',
+      id: 'reihenfolge', goal: 'Erst bohren, dann innen drehen', place: 'steuerung', mood: 'zeigt', teaches: ['innenkontur', 'bohren'],
+      voll: 'Die Bohrstange Ø 8 passt erst ab einer Bohrung Ø 10 hinein. Darum: erst mit dem Spiralbohrer Ø 10 vorbohren, dann die Kontur, dann Abspanen schruppen und schlichten.',
     },
+    buyToolsStep(taskTools(INNER_CONE)),
+    loadToolsStep(taskTools(INNER_CONE)),
+    ...freeProgramSteps('KEGEL_I'),
+    cycleStep(INNER_CONE, 0, {
+      goal: 'Bohr mit Ø 10 vor',
+      voll: '„Bohren“, dann „Bohren mittig“ mit dem BOHRER_10. Das Rohteil beginnt bei Z 1, geplant wird in dieser Übung nicht: Z0 ist 1. Gebohrt wird bis Z −16, tiefer als der Kegel.',
+      normal: '„Bohren → Bohren mittig“: BOHRER_10, Z0 1, bis Z −16 (Schaft).',
+      teaches: ['bohren'],
+    }),
+    cycleStep(INNER_CONE, 1, {
+      goal: 'Beschreib den Kegel als Kontur innen',
+      voll: '„Kontur drehen“, dann „Neue Kontur“, Lage „innen“. Start X0 18 bei Z0 1, dann zwei Geraden: der Kegel auf Ø 12 bei Z −7 und noch ein Stück Ø 12 bis Z −10.',
+      normal: 'Neue Kontur, Lage innen: Start Ø 18 bei Z 1, Kegel auf Ø 12 bei Z −7, Ø 12 bis Z −10.',
+      tip: 'Innen ist X0 der Ø am Anfang der Kontur: vorne ist der Kegel am weitesten.',
+      teaches: ['innenkontur', 'konturrechner'],
+    }),
+    cycleStep(INNER_CONE, 2, {
+      goal: 'Schrupp den Kegel mit der Bohrstange',
+      voll: 'Direkt darunter „Abspanen“ aus demselben Menü, Bearbeitung „Schruppen“, mit der BOHRSTANGE_8. XA ist innen die vorhandene Bohrung Ø 10, von dort wird nach außen geschruppt.',
+      normal: 'Darunter „Abspanen“, Schruppen mit der Bohrstange, XA 10 (Bohrung).',
+      teaches: ['innenkontur', 'innendrehen', 'aufmass'],
+    }),
+    cycleStep(INNER_CONE, 3, {
+      goal: 'Schlicht den Kegel',
+      voll: 'Noch einmal „Abspanen“, jetzt „Schlichten“. Die Bohrstange fährt die Kontur einmal auf Fertigmaß ab.',
+      normal: 'Noch ein „Abspanen“: Schlichten.',
+      teaches: ['innenkontur', 'schruppen-schlichten'],
+    }),
+    simulationStep(INNER_CONE, 'Drück „Simulation“. Erst bohrt der Bohrer, dann schruppt die Bohrstange den Kegel von innen nach außen und schlichtet ihn zum Schluss.', ['innenkontur']),
   ],
 };
 
@@ -326,6 +431,7 @@ export const LESSON_GROOVE: Lesson = {
     'Ein freies Programm hat keine Zeichnung: gut zum Ausprobieren.',
     'Eine Nut am Umfang ist ein Einstich: „Drehen → Einstich“. X1 ist der Außen-Ø, X2 der Grund, Z0 die rechte Kante.',
     'Die Breite B ist nie kleiner als die Schneide; ist sie größer, sticht der Zyklus mehrmals nebeneinander.',
+    'Erst ▽ schruppen mit Aufmaß an Grund und Wänden, dann ▽▽▽ schlichten: Wände hinunter, Grund bis zur Mitte.',
   ],
   steps: [
     {
@@ -357,15 +463,21 @@ export const LESSON_GROOVE: Lesson = {
       done: (c) => freeProgram(c) && c.game.library.managerPrograms.length > (c.memo.get('programme') ?? 0) && (c.ui.control?.mode === 'plan' || c.ui.control?.mode === 'mask'),
     },
     cycleStep(GROOVE, 0, {
-      goal: 'Leg den Einstich an',
-      voll: '„Drehen“, dann „Einstich“. X1 ist der Außen-Ø, X2 der Grund der Nut und Z0 ihre rechte Kante. B ist die Breite, sie ist nie kleiner als die Schneide.',
-      normal: '„Drehen → Einstich“: Nut von Ø 25 auf Ø 20, rechte Kante bei Z −10, 4 mm breit.',
+      goal: 'Schrupp den Einstich',
+      voll: '„Drehen“, dann „Einstich“: X1 ist der Außen-Ø, X2 der Grund, Z0 die rechte Kante und B die Breite, nie kleiner als die Schneide. Erst schruppen, mit UX und UZ bleiben an Grund und Wänden 0,2 mm stehen.',
+      normal: '„Drehen → Einstich“, ▽ Schruppen: Nut von Ø 25 auf Ø 20, rechte Kante bei Z −10, 4 mm breit, Aufmaß 0,2.',
       tip: 'Rechte Kante Z0 −10, nach links kommt die Breite B dazu: Die Nut reicht bis Z −14.',
-      teaches: ['einstechen'],
+      teaches: ['einstechen', 'schruppen-schlichten'],
+    }),
+    cycleStep(GROOVE, 1, {
+      goal: 'Schlicht den Einstich',
+      voll: 'Noch einmal „Einstich“ mit denselben Maßen, jetzt „▽▽▽ Schlichten“. Der Meißel fährt jede Wand hinunter und am Grund bis zur Mitte, so werden beide Wände und der Grund sauber.',
+      normal: 'Noch ein „Einstich“, gleiche Maße, ▽▽▽ Schlichten.',
+      teaches: ['einstechen', 'schruppen-schlichten'],
     }),
     {
       id: 'simulation', goal: 'Simuliere die Nut', place: 'programm', teaches: ['simulation', 'einstechen'],
-      voll: 'Drück „Simulation“. Die Schneide ist 3 mm breit, die Nut 4 mm: Sie sticht zweimal nebeneinander ein.',
+      voll: 'Drück „Simulation“. Die Schneide ist 3 mm breit, die Nut ohne Aufmaß 3,6 mm: Sie sticht zweimal nebeneinander ein. Danach kommen die Schlichtschnitte an den Wänden.',
       advice: (c, exact) => programAdvice(c, GROOVE, exact),
       marks: (c) => (c.ui.control?.mode === 'sim' ? [] : c.ui.control?.mode === 'plan' ? ['soft:Simulation'] : ['mode:PRG']),
       done: (c) => c.since('sim-gut') > 0 && freeProgram(c) && programDone(activeProgram(c), GROOVE),

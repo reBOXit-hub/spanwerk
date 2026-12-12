@@ -1,4 +1,4 @@
-import { CHAPTERS, type ChapterData } from '../data/chapters';
+import { CHAPTERS, SERIES_ORDER, type ChapterData } from '../data/chapters';
 import { LESSON_IDS } from '../data/lessonIds';
 import type { OrderBook } from './orders';
 import { tutorialDone, type TutorialData } from './tutorialState';
@@ -29,20 +29,24 @@ export function chapterProgress(tutorial: TutorialData, orders: OrderBook): Chap
   }
   const oneDone = delivered >= one.orders && reputation >= one.reputation - 1e-9;
   if (!oneDone) return { chapter: one, delivered, reputation, done: false };
-  return { chapter: CHAPTERS[2]!, delivered, reputation, done: false };
+  // Kapitel 2 „Wachsen“ endet mit der ersten gelieferten Serie
+  const seriesDone = orders.orders.some((o) => o.status === 'geliefert' && o.customerId === SERIES_ORDER.customer);
+  if (!seriesDone) return { chapter: CHAPTERS[2]!, delivered, reputation, done: false };
+  return { chapter: CHAPTERS[3]!, delivered, reputation, done: false };
 }
 
 /** Kurzer Text für die Anzeige oben, z. B. „Kapitel 1 · 3/10 Aufträge“ */
 export function chapterLabel(p: ChapterProgress): string {
   if (p.chapter.nr === 0) return 'Kapitel 0 · Tutorial';
   if (p.chapter.nr === 1) return `Kapitel 1 · ${Math.min(p.delivered, p.chapter.orders)}/${p.chapter.orders} Aufträge`;
+  if (p.chapter.nr === 2) return 'Kapitel 2 · Wachsen';
   return `Kapitel ${p.chapter.nr} · folgt`;
 }
 
 /** Erklärung zum Ziel (Tooltip) */
 export function chapterTitle(p: ChapterProgress): string {
   const c = p.chapter;
-  if (c.nr === 2) return `Kapitel 1 „Erste Kunden“ ist geschafft. Kapitel 2 „${c.title}“ (${c.focus}) kommt mit der nächsten Ausbaustufe.`;
+  if (c.nr === 3) return `Kapitel 2 „Wachsen“ ist geschafft. Kapitel 3 „${c.title}“ (${c.focus}) kommt mit der nächsten Ausbaustufe.`;
   return `Kapitel ${c.nr} „${c.title}“: ${c.focus}. Ziel: ${c.goal}.`;
 }
 
@@ -54,7 +58,7 @@ export function congratulate(tutorial: TutorialData, orders: OrderBook, day: num
     day,
     'Meister Heinz',
     CHAPTER_ONE_MAIL,
-    'Zehn Aufträge raus, und die Kunden reden über dich: Du bist jetzt ein gefragter Zulieferer. Bohren, Gewinde, Konturen, das sitzt. Als Nächstes kommen Kleinserien; dafür brauchst du bald mehr Platz.',
+    'Zehn Aufträge raus, und die Kunden reden über dich: Du bist jetzt ein gefragter Zulieferer. Bohren, Gewinde, Konturen, das sitzt.\n\nJetzt ist die Zeit zum Wachsen. Die Garage wird zu klein, und die erste Serie klopft schon an. Schau, was dir die Bank anbietet, und komm dann zu mir.',
     null,
   );
   return true;

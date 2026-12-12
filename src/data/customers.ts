@@ -15,6 +15,8 @@ export interface CustomerData {
   quantity: readonly [number, number];
   /** Anfang der E-Mail */
   greetings: readonly string[];
+  /** fragt nur Serien an (erst, wenn die Werkstatt Stangenlader und Teilefänger hat) */
+  seriesOnly?: boolean;
 }
 
 export const CUSTOMERS: readonly CustomerData[] = [
@@ -178,6 +180,22 @@ export const CUSTOMERS: readonly CustomerData[] = [
       'Guten Tag, wir suchen einen zuverlässigen Fertiger für unsere Ersatzteilversorgung.',
       'Guten Tag, eine Förderstrecke steht still. Wir sind auf pünktliche Lieferung angewiesen.',
     ],
+  },
+  {
+    id: 'kornelsen',
+    name: 'Hydraulik Kornelsen',
+    branch: 'Hydraulikzylinder',
+    contact: 'Jens Kornelsen',
+    email: 'einkauf@kornelsen.example',
+    reputation: 2,
+    parts: ['kh-0250', 'kh-0262'],
+    levels: [1, 2],
+    quantity: [100, 300],
+    greetings: [
+      'Guten Tag, Ihr Name fiel bei uns schon öfter, wenn es um saubere Drehteile ging.',
+      'Guten Tag, die nächste Charge Zylinder ist eingeplant. Dafür brauchen wir wieder Teile in Serie.',
+    ],
+    seriesOnly: true,
   },
 ];
 

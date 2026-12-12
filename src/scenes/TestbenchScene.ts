@@ -10,7 +10,7 @@ import type { Move, PathPoint } from '../cnc/toolpath';
 import { buildToolShape, drillTipLength, type ToolShape } from '../cnc/toolShape';
 import { formatDecimal } from '../core/decimal';
 import type { Game } from '../core/game';
-import { BAUER_DL180, JAWS } from '../data/machines';
+import { BAUER_DL180, JAWS, type MachineData } from '../data/machines';
 import { isDrillKind, TOOL_CATALOG, type ToolCatalog } from '../data/tools';
 import { saveGame } from '../ui/gameStorage';
 import { settings } from '../ui/settingsStore';
@@ -120,6 +120,11 @@ export class TestbenchScene extends Phaser.Scene {
     super('Testbench');
   }
 
+  /** Maschine, an der die Steuerung hängt */
+  private get machineData(): MachineData {
+    return (this.registry.get('game') as Game | undefined)?.session.machine ?? BAUER_DL180;
+  }
+
   create(): void {
     // Die Szene kann mit einem anderen Spielstand neu beginnen
     this.preview = null;
@@ -135,6 +140,8 @@ export class TestbenchScene extends Phaser.Scene {
     const parent = this.game.canvas.parentElement;
     if (!parent) throw new Error('Canvas hat kein Elternelement.');
     const state = this.registry.get('game') as Game;
+    // Die Steuerung gehört zu dieser Maschine; wechselt man die Maschine, beginnt die Szene neu
+    this.registry.set('testbenchSession', state.session);
 
     this.ui = new TestbenchUI(
       parent,
@@ -197,6 +204,7 @@ export class TestbenchScene extends Phaser.Scene {
       this.ui?.destroy();
       this.ui = null;
       this.machine = null;
+      this.registry.remove('testbenchSession');
     });
     this.syncOverlay();
   }
@@ -845,7 +853,7 @@ export class TestbenchScene extends Phaser.Scene {
 
       // Werkzeugwechsel vor dieser Bewegung: Revolver dreht, Zeit läuft
       if (sim.progress === 0 && sim.changeBefore.has(sim.moveIndex) && !sim.changesDone.has(sim.moveIndex)) {
-        sim.toolChangeLeft ??= BAUER_DL180.toolChangeSeconds;
+        sim.toolChangeLeft ??= this.machineData.toolChangeSeconds;
         const used = Math.min(sim.toolChangeLeft, budget);
         sim.toolChangeLeft -= used;
         budget -= used;
@@ -866,10 +874,10 @@ export class TestbenchScene extends Phaser.Scene {
       let speed: number;
       let maxStep = Number.POSITIVE_INFINITY;
       if (move.type === 'eilgang') {
-        const axisTime = rapidMoveTime(move, BAUER_DL180) * 60; // s
+        const axisTime = rapidMoveTime(move, this.machineData) * 60; // s
         speed = axisTime > 0 ? fullLength / axisTime : 1e9;
       } else {
-        speed = feedRateAt(move, sim.pos, s1, BAUER_DL180) / 60;
+        speed = feedRateAt(move, sim.pos, s1, this.machineData) / 60;
         maxStep = 0.5; // in kleinen Stücken, weil sich n beim Plandrehen ändert
       }
       const step = Math.max(0, Math.min(remaining, speed * budget, maxStep));
@@ -948,17 +956,17 @@ export class TestbenchScene extends Phaser.Scene {
     } else if (move && move.type === 'eilgang') {
       moveKind = 'eilgang';
       moveText = 'Eilgang G0';
-      vf = BAUER_DL180.rapidRate;
+      vf = this.machineData.rapidRate;
     } else if (move) {
       moveKind = 'vorschub';
       moveText = `Vorschub G1  (${move.speedMode === 'V' ? 'G96 konst. vc' : 'G97 feste Drehzahl'})`;
       const d = cuttingDiameter(sim.pos, rho);
       feed = move.feed;
-      rpm = effectiveRpm(move, d, s1, BAUER_DL180);
+      rpm = effectiveRpm(move, d, s1, this.machineData);
       const wanted = move.speedMode === 'S' ? move.speed : d > 1e-6 ? spindleSpeed(move.speed, d) : Number.POSITIVE_INFINITY;
-      if (wanted > rpm + 0.5) rpmLimit = rpm >= BAUER_DL180.maxRpm - 0.5 && s1 > BAUER_DL180.maxRpm ? 'Maschine' : 'S1';
+      if (wanted > rpm + 0.5) rpmLimit = rpm >= this.machineData.maxRpm - 0.5 && s1 > this.machineData.maxRpm ? 'Maschine' : 'S1';
       vc = cuttingSpeed(rpm, d);
-      vf = feedRateAt(move, sim.pos, s1, BAUER_DL180);
+      vf = feedRateAt(move, sim.pos, s1, this.machineData);
     }
 
     this.ui.updateSimStatus({

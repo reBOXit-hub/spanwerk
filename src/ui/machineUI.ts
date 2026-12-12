@@ -522,6 +522,7 @@ export class MachineUI {
       s.mode, this.panelMode, s.toolId, s.spindle.on, s.door, s.clamp?.id, s.clamp?.touched, s.clamp?.finished, s.probeOut,
       s.probeTouched.X, s.probeTouched.Z, s.probeAxis, s.probeRun?.phase, this.panelMode === 'werkzeug' ? s.probeCheck()?.text : '', s.zeroState, s.zeroHint, s.zero?.source, run?.state, run?.halt, run?.stepIndex, run?.toolId, s.released,
       s.fallen !== null, s.clamp?.remainder, s.ruler.X, s.ruler.Z, this.rulerOn, run?.overloads.size, s.inspection?.nr, s.parts.length, s.emergency, s.single, s.tempo, !!s.crash, s.canSawOff, !!this.bench, s.contact !== null, s.contact ? s.scratchDepth.toFixed(2) : '',
+      s.series.on, s.series.made, s.caughtCount, s.feeding, s.magazine, s.seriesNote, s.chipsFull, s.bench.length,
     ].join('|');
   }
 
@@ -957,6 +958,10 @@ export class MachineUI {
       nodes.push(el('div', 'mc-dim', `Teile: ${lot.used} fertig${lot.half > 0 ? `, ${lot.half} nach 1. Spannung` : ''}, ${lot.scrap} Ausschuss${lot.unchecked > 0 ? `, ${lot.unchecked} nicht ganz geprüft` : ''}`));
     }
     nodes.push(el('div', s.released ? 'mc-ok' : 'mc-dim', s.released ? '✔ Programm freigegeben' : 'noch nicht eingefahren'));
+    if (s.loader) {
+      const line = s.series.on ? `Serie ${s.series.made}/${s.series.target}${s.feeding ? ' · Stange wird nachgeschoben' : ''}` : (s.seriesNote ?? 'Serie aus');
+      nodes.push(el('div', s.series.on ? 'mc-ok' : 'mc-dim', `${line} · Magazin ${s.magazine}/${s.loader.magazine}${s.catcher ? ` · Fänger ${s.caughtCount}` : ''}`));
+    }
     this.sub.replaceChildren(...nodes);
   }
 
@@ -989,10 +994,11 @@ export class MachineUI {
     if (this.picker) return;
     const s = this.session;
     if (this.bench) {
+      const sampled = s.bench[s.benchIndex]?.sample === true;
       this.host.setSoftkeys([
-        { label: 'Teil verw.\nkomplett\nfertig', action: () => this.decide('fertig') },
-        { label: 'Neu\nspannen\numdrehen', action: () => this.decide('spannung1') },
-        { label: 'Neu spannen\ngleiche\nSeite', action: () => this.decide('gleich') },
+        sampled ? { label: 'Stichprobe\nin\nOrdnung', action: () => this.decide('fertig') } : { label: 'Teil verw.\nkomplett\nfertig', action: () => this.decide('fertig') },
+        sampled ? EMPTY : { label: 'Neu\nspannen\numdrehen', action: () => this.decide('spannung1') },
+        sampled ? EMPTY : { label: 'Neu spannen\ngleiche\nSeite', action: () => this.decide('gleich') },
         { label: 'Aus-\nschuss', action: () => this.decide('ausschuss') },
         { label: 'Nächstes\nMaß', action: () => this.bench?.measureNext() },
         s.bench.length > 1 ? { label: `Nächstes\nTeil\n(${s.benchIndex + 1}/${s.bench.length})`, action: () => this.nextBenchPart() } : EMPTY,
@@ -1009,6 +1015,11 @@ export class MachineUI {
       { label: 'Simu-\nlation', action: () => this.host.simulate(), disabled: s.busy || (s.job?.program.steps.length ?? 0) === 0 },
     ];
     const saw: Softkey = s.canSawOff ? { label: 'Teil ab-\nsägen', action: () => this.sawOff() } : EMPTY;
+    // Serie mit Stangenlader und Teilefänger
+    const series: Softkey = s.loader
+      ? { label: s.series.on ? `Serie\n${s.series.made}/${s.series.target}` : 'Serie\nstarten', active: s.series.on, action: () => this.toggleSeries() }
+      : EMPTY;
+    const sample: Softkey = s.catcher ? { label: 'Stich-\nprobe', action: () => this.takeSample(), disabled: s.caught.length === 0 } : EMPTY;
     if (s.mode === 'AUTO') {
       this.host.setSoftkeys(
         [
@@ -1020,7 +1031,7 @@ export class MachineUI {
           { label: `Zeitraffer\n×${s.tempo}`, active: s.tempo > 1, action: () => this.cycleTempo() },
           ...common,
         ],
-        [saw, ...NO_KEYS.slice(1)],
+        [saw, series, sample, ...NO_KEYS.slice(3)],
       );
       return;
     }
@@ -1051,6 +1062,20 @@ export class MachineUI {
   private leaveMeasureThen(next: () => void): void {
     this.session.endToolMeasure();
     next();
+  }
+
+  /** Serie ein/aus: so viele Teile, wie dem Auftrag noch fehlen */
+  private toggleSeries(): void {
+    const progress = this.host.order()?.progress;
+    const target = progress ? progress.open + progress.machine : 100;
+    this.act(this.session.toggleSeries(target));
+    this.render();
+  }
+
+  /** Letztes Teil aus dem Teilefänger auf den Messplatz */
+  private takeSample(): void {
+    if (this.act(this.session.takeSample())) this.openBench();
+    this.render();
   }
 
   private setSingle(value: MachineSession['single']): void {

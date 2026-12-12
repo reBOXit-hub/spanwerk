@@ -13,10 +13,13 @@ import { deliveriesView, SHIPPING_CSS } from './shippingViews';
 import { purchasesView } from './purchaseView';
 import { allPlateTypes, field, finishText, materialView, selectInput, table, textInput, toolView, uiButton } from './warehouseViews';
 import { BAR_FINISHES, finishesFor, finishOf, type BarFinish } from '../data/barFinishes';
+import { bankView, estateView, EXPANSION_CSS, marketView, type MarketTab } from './expansionViews';
+import { BANK } from '../data/bank';
+import { loanProduct } from '../data/bank';
 
 /** Büro-PC: ein kleiner Browser mit Händlern, Postfach und Lagersystem. */
 
-export const PC_CSS = ORDER_CSS + SHIPPING_CSS + `
+export const PC_CSS = ORDER_CSS + SHIPPING_CSS + EXPANSION_CSS + `
 .pc-browser { position:absolute; left:14px; top:24px; width:612px; height:330px; display:flex; flex-direction:column; pointer-events:auto;
   color:${P.night}; background:${P.white}; border:3px solid ${P.machineGrey}; box-shadow:0 0 0 2px ${P.night}; }
 .pc-tabs { flex:none; display:flex; gap:2px; padding:3px 3px 0; background:${P.machineGrey}; }
@@ -56,15 +59,17 @@ export const PC_CSS = ORDER_CSS + SHIPPING_CSS + `
 .ws-window.wide .ws-window-body { max-height:220px; overflow-y:auto; scrollbar-width:thin; }
 `;
 
-type Site = 'post' | 'material' | 'werkzeug' | 'erp' | 'maschinen' | 'arbeit';
+type Site = 'post' | 'material' | 'werkzeug' | 'erp' | 'maschinen' | 'arbeit' | 'bank' | 'immobilien';
 
 const SITES: readonly { id: Site; tab: string; url: string; title: string; slogan: string; color: string }[] = [
   { id: 'post', tab: 'Posteingang', url: 'mail.garagenwerkstatt.example/eingang', title: 'Posteingang', slogan: 'info@garagenwerkstatt.example', color: '#3b5f8c' },
   { id: 'erp', tab: 'ERP', url: 'erp.garagenwerkstatt.example', title: 'WerkPlan ERP', slogan: 'Fertigung · Lager · Finanzen', color: P.greenDark },
   { id: 'material', tab: 'Stahlkontor Eisenmann', url: 'www.stahlkontor-eisenmann.example', title: 'Stahlkontor Eisenmann', slogan: 'Rundstahl · Aluminium · Messing · Zuschnitte', color: '#5c6670' },
   { id: 'werkzeug', tab: 'Schneidwerk Kuhn', url: 'www.schneidwerk-kuhn.example', title: 'Schneidwerk Kuhn', slogan: 'Zerspanungswerkzeuge und Spannmittel', color: '#8c3f3a' },
-  { id: 'maschinen', tab: 'Maschinenbörse Nord', url: 'www.maschinenboerse-nord.example', title: 'Maschinenbörse Nord', slogan: 'Neu- und Gebrauchtmaschinen', color: '#4a2f1d' },
-  { id: 'arbeit', tab: 'Jobportal Metall', url: 'www.jobportal-metall.example', title: 'Jobportal Metall', slogan: 'Fachkräfte für die Zerspanung', color: '#4a2f1d' },
+  { id: 'maschinen', tab: 'Maschinenbörse', url: 'www.maschinenboerse-nord.example', title: 'Maschinenbörse Nord', slogan: 'Neu- und Gebrauchtmaschinen, Automation', color: '#4a2f1d' },
+  { id: 'bank', tab: 'Gewerbebank', url: 'www.lindentaler-gewerbebank.example/firmenkunden', title: BANK.name, slogan: BANK.slogan, color: '#1f4f78' },
+  { id: 'immobilien', tab: 'Immobilien', url: 'www.lindental-gewerbeimmobilien.example', title: BANK.estate, slogan: 'Hallen und Werkstätten in der Region', color: '#5a4a7a' },
+  { id: 'arbeit', tab: 'Jobportal', url: 'www.jobportal-metall.example', title: 'Jobportal Metall', slogan: 'Fachkräfte für die Zerspanung', color: '#4a2f1d' },
 ];
 
 export interface PcHost {
@@ -107,6 +112,9 @@ export class PcBrowser {
   private countText = '1';
   private materialSearch = '';
   private category: ToolCategory = 'Drehen außen';
+  private marketTab: MarketTab = 'maschinen';
+  /** Für welche Maschine Werkzeuge gekauft werden */
+  private toolMachine: string;
 
   constructor(
     private readonly game: Game,
@@ -114,6 +122,7 @@ export class PcBrowser {
   ) {
     // Liegt Post da, öffnet sich das Postfach
     this.site = game.orders.unread > 0 ? 'post' : 'erp';
+    this.toolMachine = game.active.id;
     this.orderId = game.orders.active[0]?.id ?? null;
     this.render();
   }
@@ -181,7 +190,15 @@ export class PcBrowser {
       case 'werkzeug':
         return this.toolShop();
       case 'maschinen':
-        return [el('div', 'pc-empty', 'Derzeit keine Angebote.')];
+        return marketView(this.game, this.marketTab, (tab) => {
+          this.marketTab = tab;
+          this.note = null;
+          this.render();
+        }, (result) => this.act(result));
+      case 'bank':
+        return bankView(this.game, (result) => this.act(result));
+      case 'immobilien':
+        return estateView(this.game, (result) => this.act(result));
       default:
         return [el('div', 'pc-empty', 'Derzeit keine Bewerber in Ihrer Region.')];
     }
@@ -204,7 +221,9 @@ export class PcBrowser {
     if (this.erpTab === 'werkzeuge') return [bar, toolView(this.game)];
     if (this.erpTab === 'konto') {
       const entries = [...this.game.economy.entries].reverse();
-      return [bar, table(['Buchungstag', 'Verwendungszweck', 'Betrag'], entries.map((e) => [`Tag ${e.day}`, e.label, el('span', e.amount < 0 ? 'pc-bad' : 'pc-good', formatMoney(e.amount))]), 'Keine Buchungen.')];
+      const loans = this.game.loans;
+      const summary = el('div', 'pc-dim', `Täglich ab 6 Uhr: Nebenkosten ${formatMoney(this.game.property.dailyCost)}${loans.map((l) => ` · ${loanProduct(l.kind).name} ${formatMoney(l.daily)} (Rest ${formatMoney(l.rest)})`).join('')}`);
+      return [bar, summary, table(['Buchungstag', 'Verwendungszweck', 'Betrag'], entries.map((e) => [`Tag ${e.day}`, e.label, el('span', e.amount < 0 ? 'pc-bad' : 'pc-good', formatMoney(e.amount))]), 'Keine Buchungen.')];
     }
     return [bar, machineStockView(this.game, (result) => this.act(result)), materialView(this.game, { buy: (materialId, diameter) => this.buyMaterial(materialId, diameter), changed: () => this.host.changed() }), this.catalog()];
   }
@@ -314,11 +333,21 @@ export class PcBrowser {
         this.render();
       }, this.category === c ? 'on' : ''));
     }
-    const owned = this.game.session.toolTable.tools;
+    const slot = this.game.slotById(this.toolMachine) ?? this.game.active;
+    const owned = slot.session.toolTable.tools;
+    if (this.game.machines.length > 1) {
+      const pick = el('div', 'pc-row');
+      pick.append(el('span', undefined, 'Für:'));
+      for (const m of this.game.machines) pick.append(uiButton(m.label, () => {
+        this.toolMachine = m.id;
+        this.render();
+      }, m.id === slot.id ? 'on' : ''));
+      bar.append(pick);
+    }
     const rows = TOOL_PRODUCTS.filter((p) => p.category === this.category).map((p) => {
       const count = owned.filter((t) => t.id === p.id || t.id.startsWith(`${p.id.slice(0, 14)}_`) && /_[B-H]$/.test(t.id)).length;
       if (p.locked) return [el('span', 'pc-dim', p.label), el('span', 'pc-dim', p.locked), formatMoney(p.price), String(count), ''];
-      const buy = uiButton('Bestellen', () => this.act(this.game.buyTool(p.id)), 'go');
+      const buy = uiButton('Bestellen', () => this.act(this.game.buyTool(p.id, slot.id)), 'go');
       buy.dataset.product = p.id;
       buy.disabled = !this.game.economy.canAfford(p.price);
       return [p.label, p.use, formatMoney(p.price), String(count), buy];

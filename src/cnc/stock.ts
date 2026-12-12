@@ -532,6 +532,15 @@ export class StockProfile {
     return null;
   }
 
+  /** Rauminhalt des Materials in mm³ (für Gewicht von Teilen, Resten und Schrott) */
+  volume(): number {
+    let sum = 0;
+    for (const segs of this.segs) {
+      for (let k = 0; k + 1 < segs.length; k += 2) sum += segs[k + 1]! ** 2 - segs[k]! ** 2;
+    }
+    return sum * Math.PI * this.dz;
+  }
+
   /** Größter Außenradius des ganzen Werkstücks */
   maxRadius(): number {
     let max = 0;

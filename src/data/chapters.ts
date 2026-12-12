@@ -19,8 +19,22 @@ export interface ChapterData {
 export const CHAPTERS: readonly ChapterData[] = [
   { nr: 0, title: 'Die alte Garage', focus: 'Tutorial', goal: 'Spanführerschein', orders: 0, reputation: 0 },
   { nr: 1, title: 'Erste Kunden', focus: 'Einzelteile, Kontur, Bohren, Einstich, Freistich, Gewinde', goal: '10 Aufträge geliefert und „Gefragter Zulieferer“', orders: 10, reputation: 2 },
-  { nr: 2, title: 'Kleinserien', focus: 'zwei Aufspannungen effizient, zweite Maschine, erster Mitarbeiter', goal: 'Umzug in die kleine Halle', orders: Number.POSITIVE_INFINITY, reputation: 10 },
+  { nr: 2, title: 'Wachsen', focus: 'Kredit, eigene Halle, zweite Maschine, Stangenlader und erste Serie', goal: 'die erste Serie geliefert', orders: Number.POSITIVE_INFINITY, reputation: 10 },
+  { nr: 3, title: 'Serienfertigung', focus: 'Mitarbeiter, Schichtbetrieb, Rahmenverträge', goal: 'erster Rahmenvertrag', orders: Number.POSITIVE_INFINITY, reputation: 10 },
 ];
+
+/** Der Großauftrag nach Kapitel 1: Anlass für Halle, zweite Maschine und Stangenlader */
+export const SERIES_ORDER = {
+  customer: 'kornelsen',
+  part: 'kh-0250',
+  quantity: 250,
+  /** Liefertermin in Tagen */
+  days: 12,
+  /** so lange gilt die Anfrage */
+  valid: 5,
+  /** Serienpreis: Anteil am Preis aus der Stückkostenrechnung */
+  priceShare: 0.5,
+} as const;
 
 /**
  * Ab welchem Spieltag Kunden Teile mit diesem Merkmal anfragen. Die erste Bohrung kommt an Tag 3,

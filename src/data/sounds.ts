@@ -42,6 +42,10 @@ const LIST = {
   halt: { channel: 'maschinen', volume: 1.6, gap: 0.2, layers: [beep(880, 0.1, 0, 0.06)] },
   'programm-fertig': { channel: 'maschinen', volume: 1.5, gap: 0.5, room: 0.15, layers: [beep(660, 0.16, 0, 0.12), beep(880, 0.16, 0.2, 0.22)] },
   'teil-faellt': { channel: 'maschinen', volume: 1.7, room: 0.25, vary: 0.06, layers: [ring(1850, 0.16, 0, 0.35), ring(2790, 0.08, 0, 0.25), tick(2200, 0.35), { source: 'knister', gain: 0.4, at: 0.02, attack: 0.002, release: 0.35, freq: 1.4, filter: { type: 'highpass', freq: 1400 } }, ring(1640, 0.06, 0.17, 0.2)] },
+  // Stangenlader: Druckluft schiebt, Stange schlägt am Anschlag an
+  nachschieben: { channel: 'maschinen', volume: 1.4, gap: 0.5, room: 0.2, layers: [hiss(1400, 2600, 0.14, 0.25), { source: 'sawtooth', freq: 58, to: 74, gain: 0.08, at: 0.05, attack: 0.04, hold: 0.35, release: 0.08, filter: { type: 'lowpass', freq: 420 } }, thud(160, 0.45, 0.45, 0.12), tick(1200, 0.3, 0.45, 0.04), ring(1900, 0.05, 0.46, 0.2)] },
+  // Spänewanne in den Container kippen: rauschendes Metall
+  'spaene-kippen': { channel: 'effekte', volume: 1.6, gap: 1, room: 0.3, layers: [{ source: 'knister', gain: 0.6, attack: 0.05, hold: 0.7, release: 0.5, freq: 1.2, filter: { type: 'highpass', freq: 900 } }, hiss(2600, 1200, 0.18, 0.8, 0.05, 0.4), thud(110, 0.4, 0, 0.2), ring(2300, 0.05, 0.3, 0.3)] },
   'not-aus': { channel: 'maschinen', volume: 0.8, room: 0.25, layers: [tick(700, 0.7, 0, 0.06), thud(90, 0.8, 0, 0.2), hiss(2600, 500, 0.35, 0.1, 0.06, 0.6)] },
   alarm: { channel: 'maschinen', volume: 2, gap: 1.5, layers: [0, 0.3, 0.6].map((at): SoundLayer => ({ source: 'square', freq: 980, gain: 0.07, at, attack: 0.004, hold: 0.16, release: 0.03, filter: { type: 'lowpass', freq: 3200 } })) },
   crash: {
@@ -125,6 +129,12 @@ export const ACTION_SOUNDS: Readonly<Record<string, SoundId>> = {
   'platte-gekauft': 'bezahlen',
   'material-gekauft': 'bezahlen',
   'werkzeug-gekauft': 'bezahlen',
+  'maschine-gekauft': 'bezahlen',
+  'lader-gekauft': 'bezahlen',
+  'faenger-gekauft': 'bezahlen',
+  'immobilie-gekauft': 'bezahlen',
+  nachgeschoben: 'nachschieben',
+  'spaene-geleert': 'spaene-kippen',
   verschickt: 'versand',
   reserviert: 'papier',
   protokoll: 'papier',

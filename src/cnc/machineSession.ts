@@ -1,5 +1,6 @@
 import { formatDecimal } from '../core/decimal';
 import { JAW_DEPTH, type MachineData } from '../data/machines';
+import type { BarLoaderData } from '../data/automation';
 import { DIFFICULTIES } from '../data/difficulty';
 import { findMaterial, type MaterialData } from '../data/materials';
 import { isDrillKind, type ToolKind } from '../data/tools';
@@ -161,6 +162,9 @@ export const HANDWHEEL_STEPS = [0.001, 0.01, 0.1, 1] as const;
 /** freier Abstand zum Werkstück, den der Revolver zum Drehen braucht */
 const TURRET_CLEARANCE = 15;
 
+/** So oft wird ein Serienteil ohne Bediener wiederholt, bevor wieder genau gerechnet wird */
+const TEMPLATE_USES = 50;
+
 /** So viele Teile haben auf dem Messplatz Platz */
 export const BENCH_PLACES = 6;
 
@@ -173,6 +177,17 @@ export interface BenchItem {
   complete: boolean;
   /** war umgedreht zur Zeichnung gespannt (fehlt bei älteren Ständen: aus der Spannung geschlossen) */
   turned?: boolean;
+  /** Stichprobe aus dem Teilefänger: zählt schon beim Auftrag */
+  sample?: boolean;
+}
+
+/** Serienbetrieb mit Stangenlader und Teilefänger */
+export interface SeriesState {
+  on: boolean;
+  /** so viele Teile sollen es werden */
+  target: number;
+  /** so viele sind in dieser Serie schon im Teilefänger */
+  made: number;
 }
 /** freier Abstand zum ausgeklappten Messtaster beim Schwenken */
 const PROBE_CLEARANCE = 6;
@@ -277,6 +292,36 @@ export class MachineSession {
   private shapeCache = new Map<string, ToolShape>();
   /** Kühlschmierstoff, Zustand und Störung */
   upkeep: Upkeep = createUpkeep();
+  /** Späne in der Spänewanne je Werkstoff (kg); mit Späneförderer gehen sie gleich in den Container */
+  chipPan: Record<string, number> = {};
+  /** Späne aus dem Förderer (kg) */
+  onChips: (materialId: string, kg: number) => void = () => {};
+  /** Stückschrott: Reste, abgetrennte Ringe, Ausschuss (kg) */
+  onScrapMetal: (materialId: string, kg: number) => void = () => {};
+  /** Eine Stichprobe aus dem Teilefänger war Ausschuss: Sie zählt nicht mehr beim Auftrag */
+  onSampleScrap: (partId: string) => void = () => {};
+  /** Stangenlader an der Maschine (null = keiner) */
+  loader: BarLoaderData | null = null;
+  /** Teilefänger an der Maschine */
+  catcher = false;
+  series: SeriesState = { on: false, target: 0, made: 0 };
+  /** Stangen, die noch im Magazin des Laders liegen */
+  magazine = 0;
+  /** Teile im Teilefänger seit dem letzten Leeren (sie zählen schon beim Auftrag); die letzten fünf liegen oben */
+  caught: PartInspection[] = [];
+  caughtCount = 0;
+  /** Warum die Serie zuletzt aufgehört hat */
+  seriesNote: string | null = null;
+  /** Der Lader schiebt gerade nach (s) */
+  private loaderWait = 0;
+  /** Kennung des Rohteils, an dem der laufende Serienteil-Lauf begann (zum schnellen Durchrechnen) */
+  private runKey: string | null = null;
+  /**
+   * Vorlage für gleiche Serienteile ohne Bediener: Läuft die Maschine lange allein (Feierabend),
+   * wird nicht jedes Teil neu durchgerechnet, sondern das zuletzt gerechnete wiederholt. Alle
+   * TEMPLATE_USES Teile wird wieder genau gerechnet, damit sich der Verschleiß auswirkt.
+   */
+  private template: { key: string; seconds: number; minutes: number; volume: number; wear: [string, { wear: number; minutes: number }][]; after: StockProfile; part: StockProfile; z: number; uses: number } | null = null;
   /** Zufall für Störungen (in Tests ersetzbar) */
   random: () => number = Math.random;
   /** selbst gefertigte halbfertige Teile je Bauteil (für die zweite Aufspannung) */
@@ -558,7 +603,265 @@ export class MachineSession {
   }
 
   get busy(): boolean {
-    return this.run !== null && (this.run.state === 'laeuft' || this.run.state === 'halt' || this.run.state === 'stopp');
+    return this.loaderWait > 0 || (this.run !== null && (this.run.state === 'laeuft' || this.run.state === 'halt' || this.run.state === 'stopp'));
+  }
+
+  // ---------------------------------------------------------------- Späne und Schrott
+
+  /** Gewicht eines Volumens (mm³) aus dem Werkstoff des Programms in kg */
+  private kg(volume: number, materialId = this.job?.materialId ?? this.barMaterial): number {
+    return (volume * (findMaterial(materialId)?.density ?? 7.85)) / 1e6;
+  }
+
+  /** Zerspantes Volumen (mm³) landet in der Wanne oder auf dem Förderer */
+  private addChips(volume: number): void {
+    const materialId = this.job?.materialId ?? this.barMaterial;
+    const kg = this.kg(volume, materialId);
+    if (!(kg > 0) || !materialId) return;
+    if (this.machine.chipConveyor) this.onChips(materialId, kg);
+    else this.chipPan[materialId] = (this.chipPan[materialId] ?? 0) + kg;
+  }
+
+  /** Späne in der Wanne (kg) */
+  get chipKg(): number {
+    return Object.values(this.chipPan).reduce((a, b) => a + b, 0);
+  }
+
+  /** Wanne voll: Es startet kein Programm mehr. */
+  get chipsFull(): boolean {
+    return !this.machine.chipConveyor && this.chipKg >= this.machine.chipPan;
+  }
+
+  /** Wanne leeren: was drin war, je Werkstoff */
+  emptyChipPan(): Record<string, number> {
+    const content = this.chipPan;
+    this.chipPan = {};
+    this.chips = 0;
+    return content;
+  }
+
+  /** Stück Schrott aus einem Profil */
+  private scrapStock(stock: StockProfile, materialId?: string): void {
+    const id = materialId ?? this.job?.materialId ?? this.barMaterial;
+    const kg = this.kg(stock.volume(), id);
+    if (kg > 0 && id) this.onScrapMetal(id, kg);
+  }
+
+  // ---------------------------------------------------------------- Stangenlader, Teilefänger, Serie
+
+  /** Warum die Serie gerade nicht geht (null = geht) */
+  get seriesProblem(): string | null {
+    if (!this.loader) return 'Für die Serie braucht die Maschine einen Stangenlader.';
+    if (!this.catcher) return 'Für die Serie braucht die Maschine einen Teilefänger, sonst fallen die Teile in die Späne.';
+    if (!this.job) return 'Öffne zuerst ein Programm.';
+    if (!this.job.program.steps.some((st) => st.kind === 'stechen' && st.operation === 'abstechen')) return 'Ohne Abstich im Programm fällt kein Teil in den Teilefänger.';
+    if (!this.released) return 'Erst einfahren: das erste Teil messen und verwenden. Dann ist das Programm freigegeben.';
+    if (this.lastClamp?.kind !== 'stange') return 'Spann eine Stange: Der Lader schiebt nur Stangen nach.';
+    const d = this.blankDiameter;
+    if (d < this.loader.minDiameter || d > this.loader.maxDiameter) return `Der ${this.loader.name} nimmt Stangen von Ø ${this.loader.minDiameter} bis Ø ${this.loader.maxDiameter}.`;
+    return null;
+  }
+
+  /** Serie ein- oder ausschalten; target = so viele Teile sollen es werden */
+  toggleSeries(target: number): CommandResult {
+    if (this.series.on) {
+      this.series = { ...this.series, on: false };
+      this.seriesNote = 'Serie aus: Das laufende Teil wird noch fertig.';
+      this.onAction('serie-aus');
+      return { ok: true, message: this.seriesNote };
+    }
+    const problem = this.seriesProblem;
+    if (problem) return { ok: false, message: problem };
+    if (!(target >= 1)) return { ok: false, message: 'Für diesen Auftrag fehlen keine Teile mehr.' };
+    this.series = { on: true, target: Math.floor(target), made: 0 };
+    this.seriesNote = null;
+    this.onAction('serie-an');
+    return { ok: true, message: `Serie an: ${Math.floor(target)} Teile. NC-Start, dann läuft sie allein, auch wenn du weggehst.` };
+  }
+
+  /** Magazin des Laders auffüllen */
+  fillMagazine(): void {
+    if (this.loader) this.magazine = this.loader.magazine;
+  }
+
+  /** Teilefänger leeren (die Teile zählen schon beim Auftrag) */
+  emptyCatcher(): number {
+    const n = this.caughtCount;
+    this.caughtCount = 0;
+    this.caught = [];
+    return n;
+  }
+
+  /** Der Lader schiebt die Stange auf die alte Ausspannlänge nach, wenn nötig mit einer neuen Stange. */
+  private loaderFeed(): CommandResult {
+    const loader = this.loader;
+    const job = this.job;
+    const last = this.lastClamp;
+    if (!loader || !job) return { ok: false, message: 'An der Maschine ist kein Stangenlader.' };
+    if (!last || last.kind !== 'stange') return { ok: false, message: 'Der Stangenlader schiebt nur Stangen nach.' };
+    const diameter = this.blankDiameter;
+    const protrusion = last.protrusion;
+    const need = protrusion + MIN_GRIP;
+    const old = this.currentBar();
+    let bar: Bar | null = old && old.materialId === job.materialId && old.length >= need ? old : null;
+    let wait = loader.feedSeconds;
+    if (!bar) {
+      if (this.magazine <= 0) return { ok: false, message: 'Das Magazin des Stangenladers ist leer. Füll es in der Werkstatt an der Maschine nach.' };
+      if (this.supply) {
+        const fitting = this.supply.pieces.filter((p) => p.length >= need && p.length <= loader.barLength).sort((a, b) => b.length - a.length)[0];
+        if (!fitting) {
+          const long = this.supply.pieces.some((p) => p.length > loader.barLength);
+          return { ok: false, message: long ? `Die Stangen sind länger als ${fmt(loader.barLength, 0)} mm. Säg sie an der Bandsäge ab und buch sie an die Maschine.` : 'Für diesen Auftrag liegt keine Stange mehr an der Maschine. Buch im ERP neues Material an die Maschine.' };
+        }
+        const piece = takePiece(this.supply, fitting)!;
+        bar = { materialId: job.materialId, diameter, length: piece.length, end: piece.end ? StockProfile.loadEnd(piece.end) : null };
+      } else {
+        bar = { materialId: job.materialId, diameter, length: Math.min(3000, loader.barLength), end: null };
+      }
+      // der Rest der alten Stange fällt in die Schrottkiste
+      if (old && old.length > 0) this.onScrapMetal(old.materialId, this.kg(Math.PI * (old.diameter / 2) ** 2 * old.length, old.materialId));
+      this.magazine--;
+      wait += loader.changeSeconds;
+    }
+    const h = job.program.header;
+    this.barMaterial = bar.materialId;
+    this.bar = null;
+    this.clamp = clampBlank(h, 'stange', this.lastClampId, protrusion, { diameter, length: bar.length, end: bar.end, ...this.shellSurface() });
+    this.lastClamp = { kind: 'stange', protrusion, back: this.clamp.stock.faceBack() ?? 0, required: this.requiredProtrusion };
+    this.clampFront = this.clamp.stock.faceFront() ?? protrusion;
+    this.contact = null;
+    this.run = null;
+    this.loaderWait = wait;
+    this.onAction('nachgeschoben');
+    return { ok: true, message: '' };
+  }
+
+  /** Abgestochenes Teil in den Teilefänger: Es zählt gleich beim Auftrag. */
+  private catchPart(): void {
+    const fallen = this.fallen;
+    const part = this.job?.part;
+    this.fallen = null;
+    if (!fallen || !part) return;
+    const inspection = createInspection(this.parts.length + this.bench.length + 1, part, 1, fallen.stock);
+    inspection.decision = 'verwendet';
+    inspection.finished = true;
+    judgeFinished(inspection, part);
+    this.parts.push(inspection);
+    if (this.parts.length > 80) this.parts.splice(0, this.parts.length - 80);
+    this.caught.push(inspection);
+    if (this.caught.length > 5) this.caught.shift();
+    this.caughtCount++;
+    this.series.made++;
+    this.onAction('gefangen');
+    this.onPart(inspection, true);
+  }
+
+  /** Nach jedem Teil der Serie: fangen, nachschieben, weiter oder anhalten */
+  private seriesStep(): void {
+    const stop = (text: string) => {
+      this.series = { ...this.series, on: false };
+      this.seriesNote = text;
+      this.say(text, 'warnung');
+    };
+    if (!this.fallen) return stop('Serie angehalten: Das Teil wurde nicht abgestochen.');
+    if (!this.catcher) return stop('Serie angehalten: Ohne Teilefänger ist das Teil in die Späne gefallen.');
+    this.catchPart();
+    if (this.series.made >= this.series.target) {
+      this.series = { ...this.series, on: false };
+      this.seriesNote = `Serie fertig: ${this.series.made} Teile im Teilefänger.`;
+      this.say(this.seriesNote, 'gut');
+      return;
+    }
+    if (this.upkeep.broken) return stop('Serie angehalten: Störung.');
+    if (this.chipsFull) return stop(`Serie angehalten: Die Spänewanne ist voll (${fmt(this.machine.chipPan, 0)} kg). Leer sie am Spänecontainer.`);
+    const broken = this.job ? machiningSteps(this.job.program).find(({ step }) => findTool(this.toolTable, step.tool)?.broken)?.step : undefined;
+    if (broken) return stop(`Serie angehalten: Die Schneide von ${broken.tool} ist gebrochen.`);
+    const fed = this.loaderFeed();
+    if (!fed.ok) stop(`Serie angehalten: ${fed.message}`);
+  }
+
+  /** Wartezeit des Laders abarbeiten; danach startet das nächste Teil. Gibt die übrige Zeit (s) zurück. */
+  private advanceLoader(dt: number, tellTime: boolean): number {
+    if (this.loaderWait <= 0) return dt;
+    const used = Math.min(dt, this.loaderWait);
+    this.loaderWait -= used;
+    if (tellTime) this.onTime(used / 60);
+    if (this.loaderWait > 1e-9) return 0;
+    this.loaderWait = 0;
+    const rest = dt - used;
+    const job = this.job;
+    const material = this.material;
+    if (!this.series.on || !job || !material || !this.clamp || this.crash || this.emergency || this.upkeep.broken) return rest;
+    if (!tellTime) {
+      const copied = this.replicate(rest);
+      if (copied !== null) return rest - copied;
+    }
+    this.beginRun(job, material);
+    return rest;
+  }
+
+  /** Kennung des gespannten Rohteils samt Programm: Gleiche Kennung gibt das gleiche Teil. */
+  private seriesKey(): string | null {
+    if (!this.clamp || !this.job) return null;
+    return JSON.stringify([this.clamp.stock.saveRaw(), this.clamp.protrusion, this.job.program]);
+  }
+
+  /** Gleiches Serienteil wie zuletzt ohne neue Rechnung; gibt die Laufzeit (s) zurück oder null */
+  private replicate(rest: number): number | null {
+    const t = this.template;
+    const clamp = this.clamp;
+    if (!t || !clamp || t.uses >= TEMPLATE_USES || rest < t.seconds || this.seriesKey() !== t.key) return null;
+    t.uses++;
+    clamp.stock = t.after.clone();
+    clamp.touched = true;
+    clamp.remainder = true;
+    clamp.finished = true;
+    this.fallen = { stock: t.part.clone(), z: t.z };
+    this.addChips(t.volume);
+    this.ledger.push({ label: 'Programm gelaufen', minutes: t.minutes, euros: 0 });
+    for (const [id, added] of t.wear) {
+      const tool = findTool(this.toolTable, id);
+      if (!tool) continue;
+      const result = updateTool(this.toolTable, { ...tool, wear: tool.wear + added.wear, cuttingMinutes: tool.cuttingMinutes + added.minutes });
+      if (result.ok) this.toolTable = result.table;
+    }
+    this.saveTables();
+    this.run = null;
+    if (consume(this.upkeep, t.minutes, this.random)) {
+      this.series = { ...this.series, on: false };
+      this.seriesNote = `Störung! Die Maschine ist stehen geblieben. ${BROKEN_TEXT}`;
+      this.say(this.seriesNote, 'warnung');
+      return t.seconds;
+    }
+    this.seriesStep();
+    return t.seconds;
+  }
+
+  /** Programmlauf am gespannten Rohteil beginnen */
+  private beginRun(job: MachineJob, material: MaterialData): void {
+    const clamp = this.clamp!;
+    this.runKey = this.series.on ? this.seriesKey() : null;
+    clamp.finished = false;
+    const tool = this.tool;
+    const tools = toolCatalog(this.toolTable) as ReadonlyMap<string, ToolEntry>;
+    this.runSnapshot = { stock: clamp.stock.clone(), touched: clamp.touched, pos: { ...this.pos }, toolId: this.toolId };
+    this.run = new ProgramRun({
+      program: job.program,
+      tools,
+      machine: this.machine,
+      material,
+      stock: clamp.stock,
+      jaws: clamp.jaws,
+      overhang: clamp.protrusion / Math.max(1, clamp.gripDiameter),
+      coolant: { wear: coolantWear(this.upkeep.coolant), roughness: coolantRoughness(this.upkeep.coolant) },
+      shiftOf: (t) => this.shiftOf(t),
+      inRevolver: (id) => this.toolTable.slots.includes(id),
+      start: tool ? { toolId: tool.id, phys: this.centerFor(tool, this.pos) } : null,
+    });
+    this.run.start();
+    this.ruler = { X: null, Z: null };
+    clamp.touched = true;
+    this.contact = null;
   }
 
   /**
@@ -657,7 +960,8 @@ export class MachineSession {
       return;
     }
     if (this.mode === 'AUTO') {
-      this.updateRun(dt);
+      const rest = this.advanceLoader(dt * this.tempo, true) / this.tempo;
+      if (rest > 0) this.updateRun(rest);
       return;
     }
     const key = this.jogKey;
@@ -731,6 +1035,7 @@ export class MachineSession {
             }
             this.contact = { axis, z: next.z, start: this.contact?.start ?? this.pos.z };
             this.showJogCut(tool, b, Math.abs(axis === 'X' ? delta / 2 : delta), hit.removedArea);
+            this.addChips(hit.removedArea * Math.PI * Math.max(1, 2 * b.r));
             this.pos = next;
             return true;
           }
@@ -1042,6 +1347,12 @@ export class MachineSession {
       proven: [...this.proven],
       timeTravels: this.timeTravels,
       chips: Math.round(this.chips * 100) / 100,
+      chipPan: { ...this.chipPan },
+      series: { ...this.series },
+      magazine: this.magazine,
+      caughtCount: this.caughtCount,
+      caught: this.caught.map(saveInspection),
+      loaderWait: this.loaderWait,
       clamp: c && {
         kind: c.kind,
         id: c.id,
@@ -1066,7 +1377,7 @@ export class MachineSession {
       benchJob: '',
       benchSide: this.benchSide,
       partComplete: this.partComplete,
-      benchList: this.bench.map((b) => ({ inspection: saveInspection(b.inspection), job: b.job, complete: b.complete, turned: b.turned ?? b.inspection.side >= 2 })),
+      benchList: this.bench.map((b) => ({ inspection: saveInspection(b.inspection), job: b.job, complete: b.complete, turned: b.turned ?? b.inspection.side >= 2, ...(b.sample ? { sample: true } : {}) })),
       benchIndex: this.benchIndex,
       parts: this.parts.slice(-60).map(saveInspection),
       halves: [...this.halfParts].filter(([, list]) => list.length > 0).map(([partId, list]) => ({ partId, list: list.map(half) })),
@@ -1098,6 +1409,12 @@ export class MachineSession {
     for (const [id, text] of saved.proven) this.proven.set(id, text);
     this.timeTravels = saved.timeTravels;
     this.chips = saved.chips;
+    this.chipPan = { ...(saved.chipPan ?? {}) };
+    this.series = saved.series ? { ...saved.series } : { on: false, target: 0, made: 0 };
+    this.magazine = saved.magazine ?? 0;
+    this.caughtCount = saved.caughtCount ?? 0;
+    this.caught = (saved.caught ?? []).map(loadInspection).filter((p): p is PartInspection => p !== null);
+    this.loaderWait = saved.loaderWait ?? 0;
     this.halfParts.clear();
     for (const { partId, list } of saved.halves) this.halfParts.set(partId, list.flatMap(halfOf));
     this.clamp = null;
@@ -1124,7 +1441,7 @@ export class MachineSession {
     this.bench = old ? [{ inspection: old, job: saved.benchJob, complete: saved.partComplete, turned: old.side >= 2 }] : [];
     for (const b of saved.benchList ?? []) {
       const inspection = loadInspection(b.inspection);
-      if (inspection) this.bench.push({ inspection, job: b.job, complete: b.complete, turned: b.turned ?? inspection.side >= 2 });
+      if (inspection) this.bench.push({ inspection, job: b.job, complete: b.complete, turned: b.turned ?? inspection.side >= 2, ...(b.sample ? { sample: true } : {}) });
     }
     this.benchIndex = Math.min(saved.benchIndex ?? 0, Math.max(0, this.bench.length - 1));
     this.benchSide = saved.benchSide;
@@ -1473,6 +1790,21 @@ export class MachineSession {
     }
   }
 
+  /** Stichprobe: das letzte Teil aus dem Teilefänger auf den Messplatz legen */
+  takeSample(): CommandResult {
+    if (!this.job?.part) return { ok: false, message: 'Öffne zuerst das Programm des Auftrags.' };
+    const last = this.caught.at(-1);
+    if (!last) return { ok: false, message: 'Im Teilefänger liegt kein Teil.' };
+    if (this.bench.length >= BENCH_PLACES) return { ok: false, message: `Auf dem Messplatz liegen schon ${BENCH_PLACES} Teile.` };
+    const part = this.partLookup(last.partId) ?? this.job.part;
+    this.caught.pop();
+    this.bench.push({ inspection: createInspection(this.parts.length + this.bench.length + 1, part, 1, last.stock), job: this.job.id, complete: true, turned: false, sample: true });
+    this.benchIndex = this.bench.length - 1;
+    this.book('Stichprobe genommen', ACTION_MINUTES.entnehmen);
+    this.onAction('stichprobe');
+    return { ok: true, message: 'Stichprobe liegt am Messplatz. Sie zählt schon beim Auftrag; nur Ausschuss nimmt sie wieder heraus.' };
+  }
+
   /** Anderes Teil auf dem Messplatz nach vorn holen */
   selectBench(index: number): void {
     if (index >= 0 && index < this.bench.length) this.benchIndex = index;
@@ -1502,6 +1834,19 @@ export class MachineSession {
     const { inspection } = item;
     const part = this.benchPart(item);
     this.onAction(`entschieden-${decision}`);
+    if (item.sample) {
+      // Stichprobe: zählt schon beim Auftrag; nur Ausschuss nimmt sie wieder heraus
+      inspection.decision = decision === 'ausschuss' ? 'ausschuss' : 'verwendet';
+      inspection.finished = decision !== 'ausschuss';
+      if (part) judgeFinished(inspection, part);
+      this.bench.splice(this.benchIndex, 1);
+      this.benchIndex = Math.max(0, Math.min(this.benchIndex, this.bench.length - 1));
+      if (decision === 'ausschuss') {
+        this.scrapStock(inspection.stock);
+        this.onSampleScrap(inspection.partId);
+      }
+      return this.released;
+    }
     inspection.decision = decision === 'ausschuss' ? 'ausschuss' : 'verwendet';
     inspection.finished = decision === 'fertig';
     if (inspection.finished && part) judgeFinished(inspection, part);
@@ -1520,6 +1865,7 @@ export class MachineSession {
       }
       this.onPart(inspection, inspection.finished);
     } else {
+      this.scrapStock(inspection.stock);
       this.onScrap(inspection.partId);
     }
     return this.released;
@@ -1710,6 +2056,12 @@ export class MachineSession {
     if (!job || !material) return { ok: false, message: 'Öffne zuerst ein Programm.' };
     if (this.bench.length > 0 && !this.released) return { ok: false, message: 'Miss zuerst das Teil auf dem Messplatz und entscheide darüber. Erst danach ist das Programm eingefahren.' };
     if (this.fallen) return { ok: false, message: 'Das Teil liegt noch in den Spänen. Tür auf und herausnehmen.' };
+    if (this.chipsFull) return { ok: false, message: `Die Spänewanne ist voll (${fmt(this.machine.chipPan, 0)} kg). Leer sie in der Werkstatt am Spänecontainer.` };
+    if (this.series.on && this.loader && (!this.clamp || this.clamp.remainder)) {
+      const fed = this.loaderFeed();
+      if (!fed.ok) return fed;
+      this.loaderWait = 0;
+    }
     if (!this.clamp) return { ok: false, message: 'Es ist kein Rohteil gespannt. Tür auf und das Futter anklicken.' };
     if (this.clamp.remainder) return { ok: false, message: 'Im Futter steckt nur der Rest der Stange. Tür auf, Futter anklicken und nachschieben.' };
     const tools = toolCatalog(this.toolTable) as ReadonlyMap<string, ToolEntry>;
@@ -1731,26 +2083,7 @@ export class MachineSession {
     this.startConfirmed = '';
     this.onAction('nc-start');
     const zeroHint = this.zeroHint;
-    this.clamp.finished = false;
-    const tool = this.tool;
-    this.runSnapshot = { stock: this.clamp.stock.clone(), touched: this.clamp.touched, pos: { ...this.pos }, toolId: this.toolId };
-    this.run = new ProgramRun({
-      program: job.program,
-      tools,
-      machine: this.machine,
-      material,
-      stock: this.clamp.stock,
-      jaws: this.clamp.jaws,
-      overhang: this.clamp.protrusion / Math.max(1, this.clamp.gripDiameter),
-      coolant: { wear: coolantWear(this.upkeep.coolant), roughness: coolantRoughness(this.upkeep.coolant) },
-      shiftOf: (t) => this.shiftOf(t),
-      inRevolver: (id) => this.toolTable.slots.includes(id),
-      start: tool ? { toolId: tool.id, phys: this.centerFor(tool, this.pos) } : null,
-    });
-    this.run.start();
-    this.ruler = { X: null, Z: null };
-    this.clamp.touched = true;
-    this.contact = null;
+    this.beginRun(job, material);
     return zeroHint ? { ok: true, message: `Hinweis: ${zeroHint}.` } : { ok: true };
   }
 
@@ -1839,20 +2172,41 @@ export class MachineSession {
 
   /** Läuft gerade ein Programm, das ohne Bediener weiterlaufen darf? */
   get running(): boolean {
-    return this.run?.state === 'laeuft' && this.mode === 'AUTO' && !this.crash && !this.emergency;
+    return (this.run?.state === 'laeuft' || (this.loaderWait > 0 && this.series.on)) && this.mode === 'AUTO' && !this.crash && !this.emergency;
   }
 
-  /** Programm ohne Bediener um dt Sekunden Maschinenzeit weiterlaufen lassen. */
+  /** Der Stangenlader schiebt gerade nach */
+  get feeding(): boolean {
+    return this.loaderWait > 0;
+  }
+
+  /**
+   * Programm ohne Bediener um dt Sekunden Maschinenzeit weiterlaufen lassen. In der Serie folgt
+   * Teil auf Teil, bis die Zeit um ist oder die Serie anhält.
+   */
   runUnattended(dt: number): void {
     if (dt <= 0 || this.crash || this.emergency || this.mode !== 'AUTO') return;
     this.cutAge += dt;
-    this.updateRun(dt, true);
+    let rest = dt;
+    for (let guard = 0; rest > 1e-6 && guard < 4000; guard++) {
+      rest = this.advanceLoader(rest, false);
+      const run = this.run;
+      // schnell durchgerechnetes Teil: weiter mit dem nächsten Nachschieben
+      if (!run && this.loaderWait > 0 && rest > 1e-6) continue;
+      if (rest <= 1e-6 || !run || run.state !== 'laeuft') break;
+      const before = run.minutes;
+      this.updateRun(rest, true);
+      const used = (run.minutes - before) * 60;
+      rest = run.state === 'laeuft' ? 0 : Math.max(0, rest - used);
+      if (this.loaderWait <= 0) break;
+    }
   }
 
   private updateRun(dt: number, unattended = false): void {
     const run = this.run;
     if (!run || run.state !== 'laeuft') return;
     const before = run.removed;
+    const volumeBefore = run.removedVolume;
     const minutesBefore = run.minutes;
     run.advance(dt, {
       override: this.override,
@@ -1868,12 +2222,18 @@ export class MachineSession {
       this.cutAge = 0;
     }
     this.chips += run.removed - before;
+    this.addChips(run.removedVolume - volumeBefore);
     this.dropLoose(run);
     const move = run.currentMove;
     this.spindle = { on: true, dir: 'M3', rpm: run.cut?.rpm ?? (this.spindle.rpm || (move?.speedMode === 'S' ? move.speed : 1500)) };
     const state = run.state as ProgramRun['state'];
     if (state === 'fertig') {
       this.parkAtRun(run);
+      // Vorlage für die nächsten gleichen Serienteile (vor closeRun, das den Verschleiß überträgt)
+      if (this.series.on && this.runKey && this.fallen && this.clamp && run.overloads.size === 0) {
+        this.template = { key: this.runKey, seconds: run.minutes * 60, minutes: run.minutes, volume: run.removedVolume, wear: [...run.wearAdded].map(([id, w]) => [id, { ...w }]), after: this.clamp.stock.clone(), part: this.fallen.stock.clone(), z: this.fallen.z, uses: 0 };
+      }
+      this.runKey = null;
       this.closeRun(run, 'gelaufen');
       if (this.clamp) this.clamp.finished = true;
       const stuck = !this.fallen && this.clamp !== null && !canPullOut(this.clamp);
@@ -1881,7 +2241,8 @@ export class MachineSession {
       const worst = [...run.overloads.values()].sort((a, b) => b.load - a.load)[0];
       if (worst) this.say(`Programm fertig, aber es flogen Funken. ${this.describeOverload(worst)}. Das kostet Standzeit.`, 'warnung');
       else if (stuck) this.say('Programm fertig, aber das Teil hängt noch an der Stange. Ergänze den Abstich und starte noch einmal, oder öffne die Tür und säg es ab.', 'warnung');
-      else this.say(`Programm fertig. Öffne die Tür und nimm das Teil ${where}.`, 'gut');
+      else if (!this.series.on) this.say(`Programm fertig. Öffne die Tür und nimm das Teil ${where}.`, 'gut');
+      if (this.series.on) this.seriesStep();
     } else if (state === 'stopp' && run.missingTool) {
       this.stopSpindle();
       this.cut = null;
@@ -1923,6 +2284,7 @@ export class MachineSession {
       clamp.remainder = true;
     } else {
       this.chips += 4;
+      for (const p of loose) this.scrapStock(clamp.stock.section(p.first, p.last));
       const size = loose.reduce((sum, p) => sum + p.last - p.first + 1, 0) * clamp.stock.dz;
       if (size > 1) this.say('Ein abgetrenntes Stück ist in die Späne gefallen. Das Rohteil stand wohl weiter heraus als im Programm.', 'info');
     }

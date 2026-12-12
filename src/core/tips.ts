@@ -8,6 +8,13 @@ export function workshopTip(game: Game): string | null {
   const { session, orders, clock } = game;
   const { upkeep } = session;
   if (session.crash) return 'An der Maschine hat es gekracht. Geh hin, dann sehen wir uns den Schaden an.';
+  // andere Maschinen: Störung, volle Wanne, angehaltene Serie
+  for (const m of game.machines) {
+    const s = m.session;
+    if (m !== game.active && (s.crash || s.upkeep.broken)) return `Die ${m.label} steht mit ${s.crash ? 'einem Crash' : 'einer Störung'}. Geh hin und sieh nach.`;
+    if (s.chipsFull) return `Die Spänewanne der ${m.label} ist voll, so startet sie nicht mehr. Leer sie am Spänecontainer.`;
+    if (!s.series.on && s.seriesNote?.startsWith('Serie angehalten')) return `${m.label}: ${s.seriesNote}`;
+  }
   if (upkeep.broken) return 'Die Maschine hat eine Störung und steht. An der Werkbank kannst du sie beheben, danach läuft das Programm weiter.';
   const waiting = orders.active.filter((o) => o.status === 'angenommen' || o.status === 'maschine');
   for (const order of waiting) {
@@ -27,5 +34,7 @@ export function workshopTip(game: Game): string | null {
   const open = waiting.find((o) => o.status === 'angenommen');
   if (open && orders.atMachine.length === 0) return `${open.number} wartet. Buch ihn im ERP am Büro-PC auf die Maschine, dann kannst du ihn programmieren.`;
   if (orders.active.length === 0 && orders.orders.some((o) => o.status === 'anfrage')) return 'Im Posteingang warten Anfragen. Sieh sie dir am Büro-PC an.';
+  if (game.expansion.offered && game.property.id === 'garage') return 'Die Garage wird zu klein. Schau dir am Büro-PC das Angebot der Gewerbebank und die Hallen an.';
+  if (game.machines.some((m) => !m.data.chipConveyor && m.session.chipKg >= m.data.chipPan * 0.8)) return 'Eine Spänewanne ist fast voll. Leer sie am Spänecontainer, bevor die Maschine stehen bleibt.';
   return null;
 }

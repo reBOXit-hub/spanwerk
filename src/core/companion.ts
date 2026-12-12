@@ -26,7 +26,7 @@ export class Companion {
   private goalKey = '';
 
   constructor(
-    private readonly map: TileMap<Placed>,
+    public map: TileMap<Placed>,
     start: Point,
   ) {
     this.x = start.x;

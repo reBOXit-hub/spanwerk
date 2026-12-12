@@ -119,6 +119,20 @@ const LIST = [
   ['kss', 'Kühlschmierstoff', true],
   ['wartung', 'Wartung', false],
   ['stoerung', 'Störung', false],
+  // Wachsen (M8)
+  ['spaene', 'Späne sammeln und Spänewanne leeren', true],
+  ['schrott', 'Späne und Schrott verkaufen', false],
+  ['kredit', 'Kredit bei der Hausbank', true],
+  ['nebenkosten', 'Nebenkosten und Kreditraten jeden Morgen', false],
+  ['immobilie', 'Halle kaufen und umziehen', true],
+  ['maschinenkauf', 'Maschine in der Maschinenbörse kaufen', true],
+  ['mehrere-maschinen', 'Mehrere Maschinen, Aufträge je Maschine', false],
+  ['automation-kauf', 'Stangenlader und Teilefänger kaufen', true],
+  ['baumodus', 'Baumodus: umstellen und aufstellen', true],
+  ['serie', 'Serie mit Stangenlader und Teilefänger', true],
+  ['geisterschicht', 'Nachts mannlos mit Späneförderer', false],
+  ['magazin', 'Magazin des Stangenladers füllen', false],
+  ['stichprobe', 'Stichprobe aus dem Teilefänger', true],
 ] as const;
 
 export type MechanicId = (typeof LIST)[number][0];

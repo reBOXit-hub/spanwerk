@@ -164,6 +164,8 @@ export class ProgramRun {
   readonly overloads = new Map<number, Overload>();
   /** bisher zerspante Fläche im Z-R-Schnitt, mm² */
   removed = 0;
+  /** zerspantes Volumen in mm³ (Fläche im Halbschnitt mal Umfang an der Schneide, Näherung) */
+  removedVolume = 0;
   /** Restdauer des laufenden Werkzeugwechsels in s */
   toolChangeLeft: number | null = null;
   /** Werkzeug, das beim Wechsel nicht im Revolver war: Das Programm steht und muss abgebrochen werden. */
@@ -479,6 +481,7 @@ export class ProgramRun {
 
     const ap = this.averageDepth(step, hit.removedArea);
     const d = Math.max(cuttingDiameter(b, move.noseRadius), 0.5);
+    this.removedVolume += hit.removedArea * Math.PI * Math.max(d, 1);
     const rpm = effectiveRpm(move, cuttingDiameter(wks, move.noseRadius), program.header.S1, machine);
     const vc = cuttingSpeed(rpm, move.toolDiameter ?? d);
     // Bohren: Pc = f · vc · D · kc / 240000 (wie Drehen mit ap = D / 4)

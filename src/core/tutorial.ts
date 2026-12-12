@@ -669,7 +669,9 @@ export class Tutorial {
     const route = !done && step.place && !(step.done?.(c) ?? false) ? (this.programRoute(lesson, step, c) ?? routeTo(step.place, this.ui, this.game, [...(step.windows ?? []), ...(step.object ? [step.object] : [])])) : null;
     const spoken = help === 'voll' ? this.text(step.voll, c) : help === 'normal' ? this.text(step.normal ?? step.voll, c) : this.text(step.wenig, c);
     const marks = typeof step.marks === 'function' ? step.marks(c) : (step.marks ?? []);
-    const object = route?.object ?? step.object ?? (step.place ? PLACE_OBJECT[step.place] : null);
+    const raw = route?.object ?? step.object ?? (step.place ? PLACE_OBJECT[step.place] : null);
+    // „Die Drehmaschine“ ist die, an der man gerade arbeitet
+    const object = raw === 'drehmaschine' ? (this.game.objectIdOf(this.game.active) as WorkshopObjectId) : raw;
     const again = this.again && !done ? 'Das brauchst du noch einmal, dann geht es weiter.' : null;
     return {
       ...base,

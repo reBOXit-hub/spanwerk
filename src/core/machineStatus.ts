@@ -14,6 +14,7 @@ export function machineStatus(s: MachineSession): MachineStatus {
   if (s.crash) return { lamp: 'rot', text: 'Crash', progress: null };
   if (s.emergency) return { lamp: 'rot', text: 'Not-Aus', progress: null };
   if (s.upkeep.broken) return { lamp: 'rot', text: 'Störung', progress: null };
+  if (s.feeding && s.series.on) return { lamp: 'gruen', text: 'Stange nachschieben', progress: null };
   const run = s.run;
   if (run?.state === 'laeuft') {
     const progress = run.progressShare;
@@ -23,6 +24,7 @@ export function machineStatus(s: MachineSession): MachineStatus {
   if (s.fallen || (s.clamp?.finished && !s.clamp.remainder)) return { lamp: 'gelb', text: 'Teil fertig', progress: null };
   if (s.inspection) return { lamp: 'gelb', text: 'Teil messen', progress: null };
   if (s.clamp?.remainder) return { lamp: 'gelb', text: 'neu spannen', progress: null };
+  if (s.chipsFull) return { lamp: 'gelb', text: 'Spänewanne voll', progress: null };
   if (s.clamp) return { lamp: 'gelb', text: s.released ? 'bereit' : 'einrichten', progress: null };
   return { lamp: 'aus', text: '', progress: null };
 }

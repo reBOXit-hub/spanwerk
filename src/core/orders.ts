@@ -12,7 +12,7 @@ import { roundMass } from './materialStore';
 import { createRandom, pick } from './random';
 import { usualSetups } from '../cnc/workpiece';
 import { findMachine } from '../data/machines';
-import { FEATURE_DAYS, FIRST_FEATURE_ORDERS } from '../data/chapters';
+import { FEATURE_DAYS, FIRST_FEATURE_ORDERS, SERIES_ORDER } from '../data/chapters';
 import type { PartFeature } from '../data/parts';
 import { isInnerKind } from '../data/tools';
 
@@ -216,6 +216,8 @@ export class OrderBook {
   reputation = 0;
   /** Gibt es schon Automation (Teilefänger, Stangenlader)? Erst dann kommen größere Stückzahlen. */
   automation = false;
+  /** Name einer Maschine der Werkstatt (setzt das Spiel; sonst das Modell) */
+  machineName: (id: string | null) => string | null = (id) => findMachine(id)?.shortName ?? null;
   private nextOrder = 1;
   private nextMail = 1;
 
@@ -332,7 +334,8 @@ export class OrderBook {
     const first = this.firstFeatureOrder(day, random);
     const open = this.orders.filter((o) => o.status === 'anfrage').length;
     const wanted = 1 + (random() < 0.5 ? 1 : 0) + (this.reputation >= 2 && random() < 0.5 ? 1 : 0) - first;
-    const customers = CUSTOMERS.filter((c) => c.reputation <= this.reputation);
+    // Serienkunden fragen erst an, wenn die Werkstatt Serien kann
+    const customers = CUSTOMERS.filter((c) => c.reputation <= this.reputation && (!c.seriesOnly || this.automation));
     for (let i = 0; i < Math.min(wanted, MAX_OPEN - open); i++) {
       // Ein neuer Kunde, der durch die Marktstellung dazukommt, meldet sich zuerst
       const fresh = customers.find((c) => c.reputation > 0 && !this.orders.some((o) => o.customerId === c.id));
@@ -347,6 +350,27 @@ export class OrderBook {
       const partId = own && random() < 0.7 ? own : this.generatedFor(level, day, random);
       this.addInquiry(day, customer, partId, this.automation ? serialQuantity(random, customer) : handQuantity(random), random,fresh ? `${REFERRAL_TEXT}\n` : '');
     }
+  }
+
+  /**
+   * Nach Kapitel 1: der erste Großauftrag. Von Hand ist er nicht zu schaffen; er ist der Anlass für
+   * Halle, zweite Maschine und Stangenlader. Darum gilt die Anfrage länger und der Termin ist weit.
+   */
+  seriesInquiry(day: number): Order | null {
+    const customer = findCustomer(SERIES_ORDER.customer);
+    const part = findPart(SERIES_ORDER.part);
+    if (!customer || !part || this.orders.some((o) => o.customerId === customer.id)) return null;
+    const price = Math.round(estimatePrice(part, SERIES_ORDER.quantity) * SERIES_ORDER.priceShare * 20) / 20;
+    const order = this.create({ customerId: customer.id, partId: part.id, quantity: SERIES_ORDER.quantity, price, createdDay: day, dueDay: day + SERIES_ORDER.days, rush: null });
+    order.validUntil = day + SERIES_ORDER.valid;
+    this.addMail(
+      day,
+      customer.name,
+      `Anfrage Serie: ${SERIES_ORDER.quantity} Stk. ${part.name}, Zeichnung ${part.drawingNumber}`,
+      `${customer.greetings[0]}\n\nWir suchen einen Zulieferer für ${SERIES_ORDER.quantity} Stück ${part.name} laut Zeichnung ${part.drawingNumber}, Werkstoff ${findMaterial(part.material)?.name ?? part.material}, Lieferung bis Tag ${day + SERIES_ORDER.days}. Ihr Angebot gilt bis Tag ${order.validUntil}; läuft das gut, kommen weitere Serien.\n\nMit freundlichen Grüßen\n${customer.contact}\n${customer.name} · ${customer.email}`,
+      order.id,
+    );
+    return order;
   }
 
   /** Kunden, die sich lange nicht gemeldet haben, sind eher wieder dran; nie zweimal hintereinander derselbe */
@@ -452,7 +476,7 @@ export class OrderBook {
       case 'angenommen':
         return order.parts.length > 0 ? 'unterbrochen, nicht gebucht' : 'nicht gebucht';
       case 'maschine':
-        return findMachine(order.machineId)?.shortName ?? 'Maschine';
+        return this.machineName(order.machineId) ?? 'Maschine';
       case 'fertig':
         return 'versandbereit';
       case 'geliefert':

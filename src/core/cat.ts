@@ -17,7 +17,7 @@ export class Cat {
   private petted = 0;
 
   constructor(
-    private readonly map: TileMap<Placed>,
+    public map: TileMap<Placed>,
     start: Point,
     private readonly random: () => number = Math.random,
   ) {

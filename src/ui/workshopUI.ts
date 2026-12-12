@@ -58,11 +58,26 @@ const CSS = `
 .ws-row { display:flex; justify-content:space-between; padding:1px 0; border-bottom:1px dotted ${P.concrete}; }
 .ws-buttons { display:flex; gap:6px; justify-content:flex-end; padding:0 6px 6px; }
 .ws-buttons .ws-btn { padding:3px 8px; border-color:${P.woodDark}; }
+.ws-build { position:absolute; left:6px; top:24px; width:170px; padding:4px 6px; pointer-events:auto; color:${P.night}; background:${P.white};
+  border:2px solid ${P.woodDark}; box-shadow:0 0 0 2px ${P.wood}; }
+.ws-build b { display:block; color:${P.woodDark}; }
+.ws-build .ws-btn { margin:2px 2px 0 0; }
+.ws-build[hidden] { display:none; }
 `;
 
 export interface WorkshopUIHost {
   endShift(): void;
   openMenu(): void;
+  /** Baumodus an oder aus */
+  toggleBuild(): void;
+  /** Noch nicht aufgestelltes Ding in die Hand nehmen */
+  place(id: string): void;
+}
+
+/** Was die Leiste im Baumodus zeigt */
+export interface BuildInfo {
+  text: string;
+  unplaced: readonly { id: string; label: string }[];
 }
 
 export interface WorkshopLabel {
@@ -107,6 +122,8 @@ export class WorkshopUI {
   private primary: WindowButton | null = null;
   private labelKey = '';
   private hintKey = '';
+  private readonly build = el('div', 'ws-build');
+  private readonly buildButton: HTMLButtonElement;
 
   constructor(
     parent: HTMLElement,
@@ -128,10 +145,14 @@ export class WorkshopUI {
     end.title = 'Den Tag beenden';
     const menu = this.button('☰ Menü', () => this.host.openMenu());
     menu.title = 'Pausenmenü (Esc)';
-    bar.append(menu, this.day, this.clock, speeds, end, this.chapter, this.reputation, this.money);
+    this.buildButton = this.button('Bauen', () => this.host.toggleBuild());
+    this.buildButton.title = 'Baumodus: Einrichtung umstellen';
+    this.buildButton.dataset.build = 'on';
+    bar.append(menu, this.day, this.clock, speeds, end, this.buildButton, this.chapter, this.reputation, this.money);
+    this.build.hidden = true;
     this.reputation.title = 'Marktstellung: steigt mit pünktlichen, fehlerfreien Lieferungen';
     this.toast.hidden = true;
-    this.root.append(this.labels, this.quests, this.tip, bar, this.hint, this.toast);
+    this.root.append(this.labels, this.quests, this.tip, this.build, bar, this.hint, this.toast);
     parent.appendChild(this.root);
     this.update();
   }
@@ -279,6 +300,23 @@ export class WorkshopUI {
         return box;
       }),
     );
+  }
+
+  /** Leiste im Baumodus; null = Baumodus aus */
+  setBuildPanel(info: BuildInfo | null): void {
+    this.buildButton.classList.toggle('on', info !== null);
+    this.build.hidden = info === null;
+    this.quests.hidden = info !== null;
+    if (!info) return;
+    const nodes: Node[] = [el('b', undefined, 'Baumodus'), el('div', undefined, info.text)];
+    if (info.unplaced.length > 0) {
+      nodes.push(el('b', undefined, 'Noch aufzustellen'));
+      for (const u of info.unplaced) nodes.push(this.button(u.label, () => this.host.place(u.id)));
+    }
+    const done = this.button('Fertig', () => this.host.toggleBuild());
+    done.classList.add('go');
+    nodes.push(el('div'), done);
+    this.build.replaceChildren(...nodes);
   }
 
   /** Hinweis unten: was die Taste E gerade tut (null = Laufhilfe) */

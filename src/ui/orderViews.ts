@@ -158,12 +158,18 @@ function detail(game: Game, order: Order, host: OrderHost): HTMLElement {
 
   // 1. Maschine
   right.append(el('div', 'pc-sub', 'Arbeitsplatz'));
-  const machine = game.session.machine.shortName;
+  const slot = game.slotOf(order) ?? game.active;
+  const machine = slot.label;
   if (order.status === 'angenommen') {
-    right.append(uiButton(`Auf ${machine} buchen`, () => host.act(game.startOrder(order.id)), 'go'));
+    const buttons = el('div', 'pc-row');
+    for (const m of game.machines) buttons.append(uiButton(`Auf ${m.label} buchen`, () => host.act(game.startOrder(order.id, m.id)), 'go'));
+    right.append(buttons);
     right.append(el('div', 'pc-dim', 'Gebuchte Aufträge stehen an der Maschine im Zeichnungsverzeichnis. Programmieren geht gleich, spannen erst mit Material an der Maschine.'));
-    const others = game.orders.atMachine;
-    if (others.length > 0) right.append(el('div', 'pc-dim', `Schon auf ${machine}: ${others.map((o) => o.number).join(', ')}`));
+    for (const m of game.machines) {
+      const others = game.orders.atMachine.filter((o) => o.machineId === m.id);
+      const auto = m.loaderId && m.catcher ? ' · mit Stangenlader und Teilefänger' : '';
+      if (others.length > 0 || game.machines.length > 1) right.append(el('div', 'pc-dim', `${m.label}${auto}: ${others.length > 0 ? others.map((o) => o.number).join(', ') : 'frei'}`));
+    }
   } else if (order.status === 'maschine') {
     const row = el('div', 'pc-row');
     row.append(el('b', 'pc-good', machine), uiButton('Von Maschine nehmen', () => host.act(game.abortOrder(order.id)), 'stop'));
@@ -173,9 +179,9 @@ function detail(game: Game, order: Order, host: OrderHost): HTMLElement {
   }
 
   // 2. Material an der Maschine
-  if (order.status === 'angenommen' || order.status === 'maschine') {
+  if (order.status === 'angenommen' || order.status === 'maschine') game.on(slot, () => {
     const max = partMaxDiameter(part);
-    const bore = game.session.machine.spindleBore;
+    const bore = slot.data.spindleBore;
     const material = findMaterial(part.material)?.name ?? part.material;
     right.append(el('div', 'pc-sub', `Material an ${machine}`));
     const usable = game.machineStock.filter((m) => m.materialId === part.material && m.diameter >= max);
@@ -187,7 +193,7 @@ function detail(game: Game, order: Order, host: OrderHost): HTMLElement {
       const text = `Ø ${m.diameter} ${BAR_FINISHES[finishOf(m.finish)].name}: ${supplyCount(m) > 0 ? pieces : 'steckt in der Maschine'}`;
       row.append(el('span', m === used ? 'pc-good' : 'pc-dim', `${text}${m === used ? ' (wird genommen)' : ''}`));
       if (supplyCount(m) > 0) row.append(uiButton('Zurück ins Lager', () => {
-        game.returnStock(m);
+        game.on(slot, () => game.returnStock(m));
         host.act({ ok: true, message: `Ø ${m.diameter} ${material} liegt wieder im Lager.` });
       }));
       right.append(row);
@@ -214,7 +220,7 @@ function detail(game: Game, order: Order, host: OrderHost): HTMLElement {
     const buy = el('div', 'pc-row');
     buy.append(uiButton(`Bedarf bestellen: ${material} Ø ${usualDiameter(part)}`, () => host.buyMaterial(part.material, usualDiameter(part))));
     right.append(buy, el('div', 'pc-dim', `Größter Fertig-Ø ${formatDecimal(max, 1)} mm · Spindeldurchlass Ø ${bore} mm`));
-  }
+  });
   right.append(...feasibility(game, order, host));
   return box;
 }
@@ -222,18 +228,24 @@ function detail(game: Game, order: Order, host: OrderHost): HTMLElement {
 /** Alles, was an der Maschine liegt, unabhängig vom Auftrag: zum Nachsehen und Zurücklegen */
 export function machineStockView(game: Game, act: (result: { ok: boolean; message: string }) => void): HTMLElement {
   const box = el('div');
-  const machine = game.session.machine.shortName;
+  for (const slot of game.machines) box.append(game.on(slot, () => slotStockView(game, slot, act)));
+  return box;
+}
+
+function slotStockView(game: Game, slot: Game['machines'][number], act: (result: { ok: boolean; message: string }) => void): HTMLElement {
+  const box = el('div');
+  const machine = slot.label;
   game.adoptSupply();
   box.append(el('div', 'pc-sub', `An ${machine}`));
   const rows = game.machineStock.map((m) => {
     const material = findMaterial(m.materialId)?.name ?? m.materialId;
     const pieces = m.pieces.map((p) => `${p.count} × ${formatDecimal(p.length, 1)} mm`).join(', ');
-    const users = game.orders.atMachine.filter((o) => {
+    const users = game.bookedHere.filter((o) => {
       const part = findPart(o.partId);
       return part && part.material === m.materialId && m.diameter >= partMaxDiameter(part);
     }).map((o) => o.number);
     const back = uiButton('Zurück ins Lager', () => {
-      game.returnStock(m);
+      game.on(slot, () => game.returnStock(m));
       act({ ok: true, message: `${material} Ø ${m.diameter} liegt wieder im Lager.` });
     });
     return [material, `Ø ${m.diameter}`, finishCell(m.finish), supplyCount(m) > 0 ? pieces : 'steckt in der Maschine', users.length > 0 ? users.join(', ') : 'kein Auftrag', back];

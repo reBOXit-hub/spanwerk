@@ -1,6 +1,6 @@
 import { linear } from '../audio/curve';
 import type { LoopLayer } from '../audio/soundTypes';
-import { BAUER_DL180 } from './machines';
+import { BAUER_DL180, BAUER_DL200, HANSE_HT160, KRAFT_TC250 } from './machines';
 import type { ToolKind } from './tools';
 
 /**
@@ -308,9 +308,37 @@ const OLD_LATHE: MachineSound = {
   ],
 };
 
+/** Die DL 200: wie die DL 180, nur etwas strammer und mit Hydraulikpumpe */
+const MIDDLE_LATHE: MachineSound = {
+  ...OLD_LATHE,
+  spinUp: 1.4,
+  layers: [
+    ...OLD_LATHE.layers.filter((l) => l.id !== 'lager'),
+    { id: 'hydraulik', source: 'braun', gain: { by: 'on', points: [[0, 0], [1, 0.018]] }, filter: { type: 'bandpass', freq: 220, q: 1.2 }, tremolo: { rate: 24, depth: 0.15 } },
+  ],
+};
+
+/**
+ * Neuere Maschinen mit Direktantrieb: kein Getriebe und kein Riemen, dafür singt der Umrichter,
+ * und die Hydraulik summt. Hochlaufen geht schneller.
+ */
+const MODERN_LATHE: MachineSound = {
+  spinUp: 1.0,
+  spinDown: 0.8,
+  brake: 0.3,
+  layers: [
+    ...OLD_LATHE.layers.filter((l) => !['getriebe', 'riemen', 'netzbrummen'].includes(l.id)),
+    { id: 'hydraulik', source: 'braun', gain: { by: 'on', points: [[0, 0], [1, 0.014]] }, filter: { type: 'bandpass', freq: 260, q: 1.2 }, tremolo: { rate: 30, depth: 0.12 } },
+    { id: 'spindelsingen', source: 'sine', gain: { by: 'rpm', points: [[0, 0], [500, 0.006], [4500, 0.014]] }, freq: linear('rpm', 4 / 60) },
+  ],
+};
+
 /** Ersatz für Maschinen ohne eigenes Profil */
 export const DEFAULT_MACHINE_SOUND = OLD_LATHE;
 
 export const MACHINE_SOUNDS: Readonly<Record<string, MachineSound>> = {
   [BAUER_DL180.id]: OLD_LATHE,
+  [BAUER_DL200.id]: MIDDLE_LATHE,
+  [HANSE_HT160.id]: MODERN_LATHE,
+  [KRAFT_TC250.id]: MODERN_LATHE,
 };

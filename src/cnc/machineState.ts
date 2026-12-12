@@ -58,6 +58,13 @@ export interface SavedMachine {
   proven: [string, string][];
   timeTravels: number;
   chips: number;
+  /** Späne in der Wanne je Werkstoff (kg; fehlt bei älteren Ständen) */
+  chipPan?: Record<string, number>;
+  series?: { on: boolean; target: number; made: number };
+  magazine?: number;
+  caughtCount?: number;
+  caught?: SavedInspection[];
+  loaderWait?: number;
   clamp: SavedClamp | null;
   /** selbst gefertigtes Halbteil, das gerade gespannt ist */
   ownHalf: SavedHalf | null;
@@ -73,7 +80,7 @@ export interface SavedMachine {
   benchSide: number;
   partComplete: boolean;
   /** alle Teile auf dem Messplatz (ältere Spielstände haben nur bench) */
-  benchList?: { inspection: SavedInspection; job: string; complete: boolean; turned?: boolean }[];
+  benchList?: { inspection: SavedInspection; job: string; complete: boolean; turned?: boolean; sample?: boolean }[];
   benchIndex?: number;
   parts: SavedInspection[];
   halves: { partId: string; list: SavedHalf[] }[];
@@ -162,6 +169,12 @@ export function parseMachine(v: unknown, zeros: SavedZeros | null): SavedMachine
     proven: Array.isArray(v.proven) ? v.proven.filter((p): p is [string, string] => Array.isArray(p) && isText(p[0]) && isText(p[1])) : [],
     timeTravels: num(v.timeTravels, 0),
     chips: num(v.chips, 0),
+    chipPan: isRecord(v.chipPan) ? (Object.fromEntries(Object.entries(v.chipPan).filter(([, kg]) => isNumber(kg) && kg >= 0)) as Record<string, number>) : {},
+    series: isRecord(v.series) && typeof v.series.on === 'boolean' && isNumber(v.series.target) && isNumber(v.series.made) ? { on: v.series.on, target: v.series.target, made: v.series.made } : { on: false, target: 0, made: 0 },
+    magazine: Math.max(0, num(v.magazine, 0)),
+    caughtCount: Math.max(0, num(v.caughtCount, 0)),
+    caught: Array.isArray(v.caught) ? v.caught.filter(isInspection) : [],
+    loaderWait: Math.max(0, num(v.loaderWait, 0)),
     clamp: isClamp(v.clamp) ? v.clamp : null,
     ownHalf: isHalf(v.ownHalf) ? v.ownHalf : null,
     bar:
@@ -179,7 +192,7 @@ export function parseMachine(v: unknown, zeros: SavedZeros | null): SavedMachine
     benchSide: isNumber(v.benchSide) && v.benchSide >= 1 ? Math.floor(v.benchSide) : 1,
     partComplete: v.partComplete === true,
     benchList: Array.isArray(v.benchList)
-      ? v.benchList.filter((b): b is NonNullable<SavedMachine['benchList']>[number] => isRecord(b) && isInspection(b.inspection) && isText(b.job)).map((b) => ({ inspection: b.inspection, job: b.job, complete: b.complete === true, ...(typeof b.turned === 'boolean' ? { turned: b.turned } : {}) }))
+      ? v.benchList.filter((b): b is NonNullable<SavedMachine['benchList']>[number] => isRecord(b) && isInspection(b.inspection) && isText(b.job)).map((b) => ({ inspection: b.inspection, job: b.job, complete: b.complete === true, ...(typeof b.turned === 'boolean' ? { turned: b.turned } : {}), ...(b.sample === true ? { sample: true } : {}) }))
       : [],
     benchIndex: num(v.benchIndex, 0),
     parts: Array.isArray(v.parts) ? v.parts.filter(isInspection) : [],

@@ -625,6 +625,30 @@ const SPECS: readonly PartSpec[] = [
     bore: { steps: [{ diameter: 14.4, depth: 20 }], through: true, chamfer: 0.8, thread: { diameter: 16, pitch: 1.5, depth: 16 } },
     hint: 'Vorbohren, mit der Bohrstange auf den Kern-Ø 14,4 drehen, dann „Drehen → Gewinde“ innen mit dem Gewindedrehmeißel innen.',
   },
+  {
+    id: 'kh-0250',
+    name: 'Distanzhülse',
+    drawingNumber: 'KH-0250',
+    material: '11SMnPb30',
+    difficulty: 2,
+    sections: [{ diameter: 18, length: 16 }],
+    chamferFront: 0.5,
+    chamferBack: 0.5,
+    bore: { steps: [{ diameter: 8, depth: 16 }], through: true, chamfer: 0 },
+    hint: 'Serienteil in einer Spannung von der Stange Ø 20: planen, außen drehen, Ø 8 durchbohren, die hintere Fase macht der Abstich (zweite Kante). Durch die Bohrung abgestochen bleibt kein Butzen.',
+  },
+  {
+    id: 'kh-0262',
+    name: 'Führungsring',
+    drawingNumber: 'KH-0262',
+    material: '11SMnPb30',
+    difficulty: 2,
+    sections: [{ diameter: 22, length: 12 }],
+    chamferFront: 0.5,
+    chamferBack: 0.5,
+    bore: { steps: [{ diameter: 10, depth: 12 }], through: true, chamfer: 0 },
+    hint: 'Serienteil in einer Spannung von der Stange Ø 25, wie die Distanzhülse KH-0250.',
+  },
 ];
 
 export const ORDER_PARTS = SPECS.map(buildPart);

@@ -78,38 +78,86 @@ export const LATHE_WINDOW = { x: 12, y: 21, width: 30, height: 14 } as const;
 /** Lage der Signalleuchte im Sprite (unterstes von drei Feldern) */
 export const LATHE_LAMP = { x: 57, y: 2 } as const;
 
-function lathe(): Raster {
-  const r = new Raster(64, 56);
+/** Farben einer Maschine im Werkstattbild */
+interface LatheColors {
+  body: string;
+  light: string;
+  dark: string;
+  lid: string;
+}
+
+const LATHE_COLORS: Readonly<Record<string, LatheColors>> = {
+  'ws-drehmaschine': { body: P.machineGreen, light: P.greenLight, dark: P.greenDark, lid: '#8bb897' },
+  'ws-dl200': { body: '#5f7f99', light: '#86a5bd', dark: '#3f5a70', lid: '#a9c2d4' },
+  'ws-ht160': { body: '#c9ccc5', light: '#eceee9', dark: '#8f958d', lid: '#ffffff' },
+  'ws-tc250': { body: '#7f8c96', light: '#aab6be', dark: '#4f5a63', lid: '#c8d1d7' },
+};
+
+/** Lage der Signalleuchte im Sprite einer Maschine dieser Breite */
+export function latheLamp(width: number): { x: number; y: number } {
+  return { x: width - 7, y: LATHE_LAMP.y };
+}
+
+function lathe(c: LatheColors = LATHE_COLORS['ws-drehmaschine']!, w = 64, conveyor = false): Raster {
+  const r = new Raster(w, 56);
+  const panel = w - 18;
+  const lamp = latheLamp(w).x;
   // Schatten und Sockel
-  r.rect(2, 52, 60, 4, P.shadow);
-  r.box(1, 42, 62, 12, { edge: DARK, fill: P.machineGrey, light: P.concrete });
-  r.rect(4, 48, 56, 1, '#3d454c');
+  r.rect(2, 52, w - 4, 4, P.shadow);
+  r.box(1, 42, w - 2, 12, { edge: DARK, fill: P.machineGrey, light: P.concrete });
+  r.rect(4, 48, w - 8, 1, '#3d454c');
   // Deckel (Draufsicht)
-  r.box(0, 10, 64, 8, { edge: DARK, fill: P.greenLight, light: '#8bb897' });
-  r.rect(6, 13, 20, 1, P.machineGreen).rect(6, 15, 20, 1, P.machineGreen);
+  r.box(0, 10, w, 8, { edge: DARK, fill: c.light, light: c.lid });
+  r.rect(6, 13, 20, 1, c.body).rect(6, 15, 20, 1, c.body);
   // Vorderseite
-  r.box(0, 17, 64, 27, { edge: DARK, fill: P.machineGreen, light: P.greenLight, dark: P.greenDark });
+  r.box(0, 17, w, 27, { edge: DARK, fill: c.body, light: c.light, dark: c.dark });
   // Spindelkasten links
-  r.box(2, 20, 8, 20, { edge: P.greenDark, fill: P.machineGreen, light: P.greenLight });
-  r.rect(4, 24, 4, 1, P.greenDark).rect(4, 27, 4, 1, P.greenDark).rect(4, 30, 4, 1, P.greenDark).rect(4, 33, 4, 1, P.greenDark);
+  r.box(2, 20, 8, 20, { edge: c.dark, fill: c.body, light: c.light });
+  r.rect(4, 24, 4, 1, c.dark).rect(4, 27, 4, 1, c.dark).rect(4, 30, 4, 1, c.dark).rect(4, 33, 4, 1, c.dark);
   // Tür mit Fenster
-  r.box(10, 19, 34, 22, { edge: DARK, fill: P.greenLight });
+  r.box(10, 19, 34, 22, { edge: DARK, fill: c.light });
   r.rect(LATHE_WINDOW.x, LATHE_WINDOW.y, LATHE_WINDOW.width, LATHE_WINDOW.height, '#20272b');
   r.rect(41, 26, 2, 8, P.steelLight).rect(41, 33, 2, 1, P.machineGrey);
-  r.rect(13, 37, 22, 1, P.machineGreen);
+  r.rect(13, 37, 22, 1, c.body);
+  // breitere Maschinen: Verkleidung zwischen Tür und Pult
+  if (panel > 46) {
+    r.box(45, 19, panel - 46, 22, { edge: c.dark, fill: c.body, light: c.light });
+    for (let y = 23; y < 38; y += 3) r.rect(47, y, panel - 50, 1, c.dark);
+  }
   // Bedienpult
-  r.box(46, 18, 16, 24, { edge: DARK, fill: P.concrete, light: P.concreteLight });
-  r.box(48, 20, 12, 9, { edge: DARK, fill: P.screenPanel });
-  r.rect(50, 22, 6, 1, P.coolant).rect(50, 24, 4, 1, P.ok).rect(50, 26, 7, 1, P.screenLine);
-  for (let i = 0; i < 4; i++) r.rect(48 + i * 3, 31, 2, 2, P.white);
-  r.rect(48, 35, 2, 2, P.ok).rect(51, 35, 2, 2, P.alarm).rect(56, 34, 4, 4, P.warnYellow).rect(57, 35, 2, 2, P.alarm);
+  r.box(panel, 18, 16, 24, { edge: DARK, fill: P.concrete, light: P.concreteLight });
+  r.box(panel + 2, 20, 12, 9, { edge: DARK, fill: P.screenPanel });
+  r.rect(panel + 4, 22, 6, 1, P.coolant).rect(panel + 4, 24, 4, 1, P.ok).rect(panel + 4, 26, 7, 1, P.screenLine);
+  for (let i = 0; i < 4; i++) r.rect(panel + 2 + i * 3, 31, 2, 2, P.white);
+  r.rect(panel + 2, 35, 2, 2, P.ok).rect(panel + 5, 35, 2, 2, P.alarm).rect(panel + 10, 34, 4, 4, P.warnYellow).rect(panel + 11, 35, 2, 2, P.alarm);
   // Typenschild
   r.rect(4, 12, 1, 1, DARK);
   r.rect(30, 12, 14, 4, P.white).rect(31, 13, 5, 1, DARK).rect(37, 13, 6, 1, DARK).rect(31, 14, 9, 1, P.machineGrey);
+  // Späneförderer: Rinne rechts am Sockel
+  if (conveyor) r.box(w - 14, 44, 13, 9, { edge: DARK, fill: '#3d454c', light: P.machineGrey }).rect(w - 12, 46, 9, 1, P.steel).rect(w - 11, 49, 7, 1, P.steel);
   // Signalleuchte: Mast mit drei Feldern (die leuchtende Farbe kommt aus der Szene)
-  r.rect(58, 8, 1, 3, P.machineGrey);
-  r.rect(56, 1, 5, 8, DARK);
-  r.rect(LATHE_LAMP.x, 2, 3, 2, '#5a2018').rect(LATHE_LAMP.x, 4, 3, 2, '#5a4a18').rect(LATHE_LAMP.x, 6, 3, 2, '#22452a');
+  r.rect(lamp + 1, 8, 1, 3, P.machineGrey);
+  r.rect(lamp - 1, 1, 5, 8, DARK);
+  r.rect(lamp, 2, 3, 2, '#5a2018').rect(lamp, 4, 3, 2, '#5a4a18').rect(lamp, 6, 3, 2, '#22452a');
+  return r;
+}
+
+/** Stangenlader: langer Kasten links neben der Maschine, oben das Magazin mit Stangen */
+function barLoader(tiles: number): Raster {
+  const w = tiles * 16;
+  const r = new Raster(w, 56);
+  r.rect(1, 52, w - 2, 4, P.shadow);
+  // Füße und Kasten
+  r.rect(3, 46, 3, 7, DARK).rect(w - 6, 46, 3, 7, DARK);
+  r.box(0, 26, w, 22, { edge: DARK, fill: '#d9a62a', light: '#f2c94c', dark: '#a87b16' });
+  for (let x = 4; x < w - 4; x += 8) r.rect(x, 40, 4, 2, DARK);
+  // Führungsrohr zur Spindel
+  r.rect(0, 30, w, 4, P.machineGrey).rect(0, 30, w, 1, P.steelLight);
+  // Magazin mit Stangen (schräg liegend)
+  r.box(2, 14, w - 10, 13, { edge: DARK, fill: '#b98a1e', light: '#e0b444' });
+  for (let i = 0; i < Math.floor((w - 14) / 5); i++) r.rect(5 + i * 5, 17 + (i % 2), 4, 3, P.steel).px(5 + i * 5, 17 + (i % 2), P.steelLight);
+  // kleines Bedienteil
+  r.box(w - 9, 16, 8, 9, { edge: DARK, fill: P.concrete }).rect(w - 7, 18, 4, 2, P.ok).rect(w - 7, 21, 2, 2, P.alarm);
   return r;
 }
 
@@ -242,6 +290,11 @@ export const WORKSHOP_SPRITES: readonly PixelSprite[] = [
   gate().toSprite('ws-gate'),
   rug().toSprite('ws-rug'),
   lathe().toSprite('ws-drehmaschine'),
+  lathe(LATHE_COLORS['ws-dl200']).toSprite('ws-dl200'),
+  lathe(LATHE_COLORS['ws-ht160'], 64, true).toSprite('ws-ht160'),
+  lathe(LATHE_COLORS['ws-tc250'], 80, true).toSprite('ws-tc250'),
+  barLoader(2).toSprite('ws-lader-2'),
+  barLoader(3).toSprite('ws-lader-3'),
   shelf().toSprite('ws-lager'),
   bench().toSprite('ws-werkbank'),
   trolley().toSprite('ws-wagen'),

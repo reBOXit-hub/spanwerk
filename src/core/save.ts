@@ -15,6 +15,12 @@ import type { DrawingData, DrawingEntry } from './drawings';
 import type { Upkeep } from '../cnc/upkeep';
 import type { Plates } from './toolStore';
 import { copyLibrary, parseLibrary, type TestbenchState } from './programStore';
+import type { SavedSlot } from './game';
+import { isLoan, type Loan } from './finance';
+import { isLayoutItem, type LayoutItem } from './layout';
+import type { ScrapData } from './scrap';
+import { findMachine } from '../data/machines';
+import { findLoader } from '../data/automation';
 import { parseTutorial, type TutorialData } from './tutorialState';
 
 /**
@@ -63,22 +69,36 @@ export interface SaveData {
   /** null bei älteren Spielständen: dann gelten die Startwerte */
   upkeep: Upkeep | null;
   seed: number | null;
+  /** erste Maschine: Kennung und Automation (fehlt bei älteren Ständen) */
+  firstMachine?: { id: string; loaderId: string | null; catcher: boolean };
+  /** weitere Maschinen (ab M8) */
+  moreMachines?: SavedSlot[];
+  /** Maschine, an der man zuletzt stand (Index) */
+  activeMachine?: number;
+  /** Gebäude und Einrichtung */
+  property?: string;
+  layout?: LayoutItem[];
+  unplaced?: LayoutItem[];
+  loans?: Loan[];
+  scrap?: ScrapData;
+  expansion?: { offered: boolean };
 }
 
 export function createSave(game: Game, savedAt = Date.now()): SaveData {
+  const [first, ...more] = game.machines.map((m) => game.saveSlot(m));
   return {
     version: SAVE_VERSION,
     company: game.company,
     difficulty: game.difficulty.id,
     playSeconds: Math.round(game.playSeconds),
     savedAt,
-    toolTable: structuredClone(game.session.toolTable),
-    workOffsets: structuredClone(game.session.workOffsets),
+    toolTable: first!.toolTable,
+    workOffsets: first!.workOffsets,
     library: copyLibrary(game.library),
-    machine: game.session.saveState(),
-    attachedId: game.attachedOrder?.id ?? null,
-    machineStock: structuredClone(game.machineStock),
-    supplyIndex: game.supplyIndex,
+    machine: first!.machine,
+    attachedId: first!.attachedId,
+    machineStock: first!.machineStock ?? [],
+    supplyIndex: first!.supplyIndex ?? null,
     purchases: game.purchases.map((p) => ({ ...p })),
     tutorial: structuredClone(game.tutorial),
     day: game.clock.day,
@@ -90,14 +110,23 @@ export function createSave(game: Game, savedAt = Date.now()): SaveData {
     plates: { ...game.plates },
     orders: saveOrders(game),
     drawings: structuredClone({ entries: game.drawings.entries, practice: game.drawings.practice }),
-    zeros: game.session.saveZeros(),
-    upkeep: { ...game.session.upkeep },
+    zeros: first!.zeros,
+    upkeep: first!.upkeep,
     seed: game.seed,
+    firstMachine: { id: game.machines[0]!.id, loaderId: first!.loaderId, catcher: first!.catcher },
+    moreMachines: more,
+    activeMachine: game.machines.indexOf(game.active),
+    property: game.property.id,
+    layout: game.layout.map((i) => ({ ...i })),
+    unplaced: game.unplaced.map((i) => ({ ...i })),
+    loans: game.loans.map((l) => ({ ...l })),
+    scrap: game.scrap.save(),
+    expansion: { ...game.expansion },
   };
 }
 
 function saveOrders(game: Game): OrderBookData {
-  game.syncOrder();
+  game.syncOrders();
   return structuredClone({ orders: game.orders.orders, mails: game.orders.mails, reputation: game.orders.reputation });
 }
 
@@ -149,6 +178,48 @@ export function parseSave(text: string | null): SaveData | null {
     upkeep: parseUpkeep(data.upkeep),
     seed: isNumber(data.seed) ? data.seed : null,
     plates: isRecord(data.plates) ? (Object.fromEntries(Object.entries(data.plates).filter(([, n]) => isNumber(n) && n >= 0)) as Plates) : null,
+    ...(isRecord(data.firstMachine) && typeof data.firstMachine.id === 'string'
+      ? { firstMachine: { id: data.firstMachine.id, loaderId: findLoader(data.firstMachine.loaderId as string) ? (data.firstMachine.loaderId as string) : null, catcher: data.firstMachine.catcher === true } }
+      : {}),
+    moreMachines: Array.isArray(data.moreMachines) ? data.moreMachines.map(parseSlot).filter((m): m is SavedSlot => m !== null) : [],
+    activeMachine: isNumber(data.activeMachine) ? Math.max(0, Math.floor(data.activeMachine)) : 0,
+    ...(typeof data.property === 'string' ? { property: data.property } : {}),
+    layout: Array.isArray(data.layout) ? data.layout.filter(isLayoutItem) : [],
+    unplaced: Array.isArray(data.unplaced) ? data.unplaced.filter(isLayoutItem) : [],
+    loans: Array.isArray(data.loans) ? data.loans.filter(isLoan) : [],
+    ...(isRecord(data.scrap) ? { scrap: parseScrap(data.scrap) } : {}),
+    expansion: { offered: isRecord(data.expansion) && data.expansion.offered === true },
+  };
+}
+
+function parseKg(value: unknown): Record<string, number> {
+  return isRecord(value) ? (Object.fromEntries(Object.entries(value).filter(([, kg]) => isNumber(kg) && kg >= 0)) as Record<string, number>) : {};
+}
+
+function parseScrap(value: Record<string, unknown>): ScrapData {
+  return { chips: parseKg(value.chips), scrap: parseKg(value.scrap), sold: isNumber(value.sold) ? value.sold : 0 };
+}
+
+/** Weitere Maschine aus dem Spielstand; null = unbrauchbar */
+function parseSlot(value: unknown): SavedSlot | null {
+  if (!isRecord(value) || typeof value.id !== 'string' || typeof value.machineId !== 'string') return null;
+  const data = findMachine(value.machineId);
+  if (!data) return null;
+  const zeros = parseZeros(value.zeros);
+  const machineZeros = isRecord(value.machine) ? parseZeros(value.machine.zeros) : null;
+  return {
+    id: value.id,
+    machineId: value.machineId,
+    toolTable: normalizeToolTable(value.toolTable, data.turretSlots),
+    workOffsets: isRecord(value.workOffsets) ? normalizeWorkOffsets(value.workOffsets) : null,
+    machine: parseMachine(value.machine, machineZeros),
+    attachedId: isNumber(value.attachedId) ? value.attachedId : null,
+    machineStock: Array.isArray(value.machineStock) ? value.machineStock.filter(isSupply) : [],
+    ...(isNumber(value.supplyIndex) || value.supplyIndex === null ? { supplyIndex: value.supplyIndex } : {}),
+    zeros,
+    upkeep: parseUpkeep(value.upkeep),
+    loaderId: typeof value.loaderId === 'string' && findLoader(value.loaderId) ? value.loaderId : null,
+    catcher: value.catcher === true,
   };
 }
 
